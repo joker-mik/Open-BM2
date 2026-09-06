@@ -42,6 +42,14 @@ data class Bm2State(
     val live: LiveData? = null,
     val historyCount: Int? = null,
     val history: List<HistorySample> = emptyList(),
+    val historyLoading: Boolean = false,
+    val historyRequestedCount: Int? = null,
+    val historyReceivedBytes: Int = 0,
+    val historyRawBytes: Int = 0,
+    val historyZeroBlocks: Int = 0,
+    val historyTrailingBytes: Int = 0,
+    val historyHeaderHex: String = "",
+    val historyRawSaved: Boolean = false,
     val statusText: String = "Bereit",
     val debugLine: String = "",
 )
@@ -57,6 +65,7 @@ class Bm2BleClient(private val context: Context) {
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
     private var notifyCharacteristic: BluetoothGattCharacteristic? = null
     private var historyMode = false
+    private var lastHistoryProgressBytes = 0
     private val historyBuffer = ByteArrayOutputStream()
 
     private val scanCallback = object : ScanCallback() {
@@ -101,24 +110,44 @@ class Bm2BleClient(private val context: Context) {
         if (!hasBlePermissions()) return
         stopScan()
         closeGatt()
-        _state.value = _state.value.copy(connecting = true, connected = false, deviceName = device.name, statusText = "Verbinde …")
+        _state.value = _state.value.copy(
+            connecting = true,
+            connected = false,
+            deviceName = device.name,
+            statusText = "Verbinde …",
+        )
         gatt = device.device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
     }
 
-    fun readHistory() {
-        val count = _state.value.historyCount
-        if (!_state.value.connected) return
-        if (count == null) {
+    /**
+     * Reads history from the BM2. maxPoints == null means all currently stored points.
+     * Useful presets from the documented two-minute grid are 720 (~24 h) and 5040 (~7 days).
+     */
+    fun readHistory(maxPoints: Int? = null) {
+        if (!_state.value.connected || historyMode) return
+
+        val available = _state.value.historyCount
+        if (available == null) {
             send(Bm2Protocol.cmdHistoryCount)
             _state.value = _state.value.copy(statusText = "Lese History-Anzahl …")
-        } else {
-            requestHistory(count)
+            return
         }
+
+        val requested = when (maxPoints) {
+            null -> available
+            else -> maxPoints.coerceAtLeast(1).coerceAtMost(available)
+        }
+        requestHistory(requested)
     }
 
     fun disconnect() {
         closeGatt()
-        _state.value = _state.value.copy(connected = false, connecting = false, statusText = "Getrennt")
+        _state.value = _state.value.copy(
+            connected = false,
+            connecting = false,
+            historyLoading = false,
+            statusText = "Getrennt",
+        )
     }
 
     fun close() {
@@ -134,12 +163,19 @@ class Bm2BleClient(private val context: Context) {
                     _state.value = _state.value.copy(connecting = false, statusText = "Verbunden, lese Dienste …")
                     gatt.discoverServices()
                 }
+
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     writeCharacteristic = null
                     notifyCharacteristic = null
                     historyMode = false
                     historyBuffer.reset()
-                    _state.value = _state.value.copy(connected = false, connecting = false, statusText = "Verbindung getrennt ($status)")
+                    lastHistoryProgressBytes = 0
+                    _state.value = _state.value.copy(
+                        connected = false,
+                        connecting = false,
+                        historyLoading = false,
+                        statusText = "Verbindung getrennt ($status)",
+                    )
                 }
             }
         }
@@ -171,18 +207,22 @@ class Bm2BleClient(private val context: Context) {
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             if (descriptor.uuid != CCCD_UUID) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                _state.value = _state.value.copy(connected = true, connecting = false, statusText = "BM2 verbunden – warte auf Livedaten")
-                // Query only the small history counter on connect. Do not start the large
-                // history transfer automatically: it can keep the monitor busy and hide
-                // the normal F5 live stream. History is fetched only after the user taps
-                // "History lesen".
+                _state.value = _state.value.copy(
+                    connected = true,
+                    connecting = false,
+                    statusText = "BM2 verbunden – warte auf Livedaten",
+                )
                 send(Bm2Protocol.cmdHistoryCount)
             } else {
                 _state.value = _state.value.copy(statusText = "Notifications konnten nicht aktiviert werden: $status")
             }
         }
 
-        override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+        ) {
             handleNotification(value)
         }
 
@@ -197,41 +237,133 @@ class Bm2BleClient(private val context: Context) {
             debug("RX invalid AES length=${encrypted.size}")
             return
         }
-        debug("RX enc=${Bm2Protocol.toHex(encrypted)} plain=${Bm2Protocol.toHex(plain)}")
 
-        // F5 is intentionally routed first because live frames may arrive while a
-        // multipart response is in progress.
-        Bm2Protocol.parseLive(plain)?.let {
-            _state.value = _state.value.copy(live = it, statusText = "Livedaten empfangen")
+        // During a large history transfer, keep Logcat complete but do not force a Compose
+        // redraw for every packet merely to update the debug card.
+        debug(
+            "RX enc=${Bm2Protocol.toHex(encrypted)} plain=${Bm2Protocol.toHex(plain)}",
+            updateUi = !historyMode,
+        )
+
+        // F5 must win over multipart history routing because live frames can be interleaved.
+        Bm2Protocol.parseLive(plain)?.let { live ->
+            val statusText = if (_state.value.historyLoading) {
+                _state.value.statusText
+            } else {
+                "Livedaten empfangen"
+            }
+            _state.value = _state.value.copy(live = live, statusText = statusText)
             return
         }
 
         Bm2Protocol.parseHistoryCount(plain)?.let { count ->
             _state.value = _state.value.copy(
                 historyCount = count,
-                statusText = "BM2 verbunden – $count History-Punkte verfügbar",
+                statusText = if (_state.value.historyLoading) {
+                    _state.value.statusText
+                } else {
+                    "BM2 verbunden – $count History-Punkte verfügbar"
+                },
             )
             return
         }
 
-        if (historyMode || startsWith(plain, HISTORY_START)) {
+        if (historyMode || plain.indexOfSequence(HISTORY_START) >= 0) {
             historyMode = true
             historyBuffer.write(plain)
+
+            val received = historyBuffer.size()
+            if (received > MAX_HISTORY_TRANSFER_BYTES) {
+                abortHistory("History abgebrochen: Transfer zu groß")
+                return
+            }
+
+            if (received - lastHistoryProgressBytes >= HISTORY_PROGRESS_STEP_BYTES) {
+                lastHistoryProgressBytes = received
+                _state.value = _state.value.copy(
+                    historyReceivedBytes = received,
+                    statusText = "History: ${_state.value.historyRequestedCount ?: "?"} Punkte · ${received / 1024} KiB empfangen",
+                )
+            }
+
             val all = historyBuffer.toByteArray()
             if (all.indexOfSequence(HISTORY_END) >= 0) {
-                val parsed = Bm2Protocol.parseHistoryTransfer(all)
-                historyMode = false
-                historyBuffer.reset()
-                _state.value = _state.value.copy(history = parsed, statusText = "${parsed.size} History-Punkte gelesen")
+                finishHistory(all)
             }
         }
     }
 
+    private fun finishHistory(rawTransfer: ByteArray) {
+        val parsed = Bm2Protocol.parseHistoryTransfer(rawTransfer)
+        if (parsed == null) {
+            abortHistory("History-Antwort unvollständig oder unbekannt")
+            return
+        }
+
+        val rawSaved = runCatching {
+            context.openFileOutput(HISTORY_RAW_FILENAME, Context.MODE_PRIVATE).use { output ->
+                output.write(rawTransfer)
+            }
+        }.isSuccess
+
+        historyMode = false
+        historyBuffer.reset()
+        lastHistoryProgressBytes = 0
+
+        val requested = _state.value.historyRequestedCount
+        val quality = buildString {
+            if (parsed.zeroBlocks > 0) append(" · ${parsed.zeroBlocks} Nullblöcke")
+            if (parsed.trailingBytes > 0) append(" · ${parsed.trailingBytes} Restbytes")
+        }
+        _state.value = _state.value.copy(
+            history = parsed.samples,
+            historyLoading = false,
+            historyReceivedBytes = rawTransfer.size,
+            historyRawBytes = rawTransfer.size,
+            historyZeroBlocks = parsed.zeroBlocks,
+            historyTrailingBytes = parsed.trailingBytes,
+            historyHeaderHex = parsed.headerHex,
+            historyRawSaved = rawSaved,
+            statusText = "History fertig: ${parsed.samples.size}${requested?.let { "/$it" } ?: ""} Punkte$quality",
+        )
+        debug(
+            "History complete raw=${rawTransfer.size} samples=${parsed.samples.size} zeroBlocks=${parsed.zeroBlocks} trailing=${parsed.trailingBytes} header=${parsed.headerHex}",
+        )
+    }
+
+    private fun abortHistory(message: String) {
+        historyMode = false
+        historyBuffer.reset()
+        lastHistoryProgressBytes = 0
+        _state.value = _state.value.copy(
+            historyLoading = false,
+            statusText = message,
+        )
+        debug(message)
+    }
+
     private fun requestHistory(count: Int) {
-        val safeCount = count.coerceIn(0, 0xFFFFFF)
+        if (count <= 0) {
+            _state.value = _state.value.copy(history = emptyList(), statusText = "Keine History-Punkte vorhanden")
+            return
+        }
+
+        val safeCount = count.coerceIn(1, 0xFFFFFF)
         historyMode = true
         historyBuffer.reset()
-        _state.value = _state.value.copy(history = emptyList(), statusText = "Lese $safeCount History-Punkte …")
+        lastHistoryProgressBytes = 0
+        _state.value = _state.value.copy(
+            history = emptyList(),
+            historyLoading = true,
+            historyRequestedCount = safeCount,
+            historyReceivedBytes = 0,
+            historyRawBytes = 0,
+            historyZeroBlocks = 0,
+            historyTrailingBytes = 0,
+            historyHeaderHex = "",
+            historyRawSaved = false,
+            statusText = "Lese $safeCount History-Punkte …",
+        )
         send(Bm2Protocol.historyRequest(safeCount))
     }
 
@@ -283,6 +415,9 @@ class Bm2BleClient(private val context: Context) {
         gatt = null
         writeCharacteristic = null
         notifyCharacteristic = null
+        historyMode = false
+        historyBuffer.reset()
+        lastHistoryProgressBytes = 0
     }
 
     private fun hasBlePermissions(): Boolean {
@@ -294,13 +429,18 @@ class Bm2BleClient(private val context: Context) {
         }
     }
 
-    private fun debug(line: String) {
+    private fun debug(line: String, updateUi: Boolean = true) {
         Log.d(TAG, line)
-        _state.value = _state.value.copy(debugLine = line)
+        if (updateUi) {
+            _state.value = _state.value.copy(debugLine = line)
+        }
     }
 
     companion object {
         private const val TAG = "OpenBM2"
+        private const val MAX_HISTORY_TRANSFER_BYTES = 8 * 1024 * 1024
+        private const val HISTORY_PROGRESS_STEP_BYTES = 4 * 1024
+        private const val HISTORY_RAW_FILENAME = "bm2-history-last.bin"
         private val acceptedNames = setOf("Battery Monitor", "ZX-1689", "Li Battery Monitor")
         private val SERVICE_UUID = UUID.fromString("0000FFF0-0000-1000-8000-00805F9B34FB")
         private val WRITE_UUID = UUID.fromString("0000FFF3-0000-1000-8000-00805F9B34FB")
@@ -310,9 +450,6 @@ class Bm2BleClient(private val context: Context) {
         private val HISTORY_END = byteArrayOf(0xff.toByte(), 0xfe.toByte(), 0xfe.toByte())
     }
 }
-
-private fun startsWith(data: ByteArray, prefix: ByteArray): Boolean =
-    data.size >= prefix.size && prefix.indices.all { data[it] == prefix[it] }
 
 private fun ByteArray.indexOfSequence(needle: ByteArray): Int {
     if (needle.isEmpty() || needle.size > size) return -1
