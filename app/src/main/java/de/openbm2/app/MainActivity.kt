@@ -100,19 +100,24 @@ private fun OpenBm2App(vm: Bm2ViewModel = viewModel()) {
                     LiveCard(state)
                 }
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = vm::readHistory) { Text("History lesen") }
-                        OutlinedButton(onClick = vm::disconnect) { Text("Trennen") }
+                    HistoryControls(state = state, vm = vm)
+                }
+                if (state.historyLoading || state.history.isNotEmpty() || state.historyRawBytes > 0) {
+                    item {
+                        HistorySummary(state)
                     }
                 }
                 if (state.history.isNotEmpty()) {
                     item {
                         Text(
-                            text = "History (${state.history.size})",
+                            text = "Letzte History-Punkte (${minOf(state.history.size, 200)} von ${state.history.size})",
                             style = MaterialTheme.typography.titleMedium,
                         )
                     }
-                    items(state.history.takeLast(100).reversed()) { sample ->
+                    items(
+                        items = state.history.takeLast(200).reversed(),
+                        key = { it.slotIndex },
+                    ) { sample ->
                         HistoryRow(sample)
                     }
                 }
@@ -180,15 +185,80 @@ private fun LiveCard(state: Bm2State) {
 }
 
 @Composable
+private fun HistoryControls(state: Bm2State, vm: Bm2ViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("History", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { vm.readHistory(720) },
+                enabled = !state.historyLoading,
+            ) { Text("24 h") }
+            OutlinedButton(
+                onClick = { vm.readHistory(5040) },
+                enabled = !state.historyLoading,
+            ) { Text("7 Tage") }
+            Button(
+                onClick = { vm.readHistory(null) },
+                enabled = !state.historyLoading,
+            ) { Text("Alle") }
+        }
+        OutlinedButton(onClick = vm::disconnect, enabled = !state.historyLoading) {
+            Text("Trennen")
+        }
+    }
+}
+
+@Composable
+private fun HistorySummary(state: Bm2State) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("History-Status", style = MaterialTheme.typography.titleMedium)
+            if (state.historyLoading) {
+                Text("Angefordert: ${state.historyRequestedCount ?: "?"} Punkte")
+                Text("Empfangen: ${state.historyReceivedBytes / 1024} KiB")
+                Text("Livedaten laufen während des Transfers weiter.", style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text("Ausgewertet: ${state.history.size} Punkte")
+                if (state.historyRawBytes > 0) Text("Rohtransfer: ${state.historyRawBytes} Byte")
+                if (state.historyZeroBlocks > 0) {
+                    Text("00 00 00 00-Blöcke: ${state.historyZeroBlocks} (Rohdaten unverändert gespeichert)")
+                }
+                if (state.historyTrailingBytes > 0) {
+                    Text("Nicht zuordenbare Restbytes: ${state.historyTrailingBytes}")
+                }
+                if (state.historyHeaderHex.isNotBlank()) {
+                    Text("Header: ${state.historyHeaderHex}", style = MaterialTheme.typography.bodySmall)
+                }
+                if (state.historyRawSaved) {
+                    Text("Letzter Rohtransfer intern als bm2-history-last.bin gespeichert.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Text(
+                "Zeitbasis laut Original-App: 2-Minuten-Raster. Absolute Zeitzuordnung wird noch mit realen Captures validiert.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
 private fun HistoryRow(sample: HistorySample) {
     Card(Modifier.fillMaxWidth()) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text("%.2f V".format(sample.voltage))
-            Text(eventName(sample.eventType))
-            Text("raw=${sample.unknown16}", style = MaterialTheme.typography.bodySmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("%.2f V".format(sample.voltage), style = MaterialTheme.typography.titleMedium)
+                Text(eventName(sample.eventType))
+            }
+            Text(
+                "Slot #${sample.slotIndex + 1} · Feld=${sample.unknown16} · raw=%08X".format(sample.rawValue),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }
