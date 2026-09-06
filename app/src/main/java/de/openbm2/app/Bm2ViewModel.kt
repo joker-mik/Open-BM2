@@ -13,7 +13,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun stopScan() = client.stopScan()
     fun connect(device: ScanDevice) = client.connect(device)
     fun disconnect() = client.disconnect()
-    fun readHistory() = client.readHistory()
+    fun readHistory(maxPoints: Int? = null) = client.readHistory(maxPoints)
 
     override fun onCleared() {
         client.close()
