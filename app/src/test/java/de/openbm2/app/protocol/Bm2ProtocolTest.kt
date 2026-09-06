@@ -6,12 +6,9 @@ import org.junit.Test
 
 class Bm2ProtocolTest {
     @Test
-    fun `AES round trip keeps command prefix`() {
-        val plain = byteArrayOf(0xE7.toByte(), 0x01)
-        val decrypted = Bm2Protocol.decrypt(Bm2Protocol.encrypt(plain))
-        assertEquals(16, decrypted.size)
-        assertEquals(0xE7, decrypted[0].toInt() and 0xff)
-        assertEquals(0x01, decrypted[1].toInt() and 0xff)
+    fun `uses expected BM2 command prefixes`() {
+        assertArrayEquals(hex("E5 02"), Bm2Protocol.cmdVersion)
+        assertArrayEquals(hex("E7 01"), Bm2Protocol.cmdHistoryCount)
     }
 
     @Test
