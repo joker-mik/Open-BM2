@@ -171,7 +171,11 @@ class Bm2BleClient(private val context: Context) {
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             if (descriptor.uuid != CCCD_UUID) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                _state.value = _state.value.copy(connected = true, connecting = false, statusText = "BM2 verbunden")
+                _state.value = _state.value.copy(connected = true, connecting = false, statusText = "BM2 verbunden – warte auf Livedaten")
+                // Query only the small history counter on connect. Do not start the large
+                // history transfer automatically: it can keep the monitor busy and hide
+                // the normal F5 live stream. History is fetched only after the user taps
+                // "History lesen".
                 send(Bm2Protocol.cmdHistoryCount)
             } else {
                 _state.value = _state.value.copy(statusText = "Notifications konnten nicht aktiviert werden: $status")
@@ -195,14 +199,18 @@ class Bm2BleClient(private val context: Context) {
         }
         debug("RX enc=${Bm2Protocol.toHex(encrypted)} plain=${Bm2Protocol.toHex(plain)}")
 
+        // F5 is intentionally routed first because live frames may arrive while a
+        // multipart response is in progress.
         Bm2Protocol.parseLive(plain)?.let {
-            _state.value = _state.value.copy(live = it)
+            _state.value = _state.value.copy(live = it, statusText = "Livedaten empfangen")
             return
         }
 
         Bm2Protocol.parseHistoryCount(plain)?.let { count ->
-            _state.value = _state.value.copy(historyCount = count, statusText = "$count History-Punkte verfügbar")
-            if (count > 0) requestHistory(count)
+            _state.value = _state.value.copy(
+                historyCount = count,
+                statusText = "BM2 verbunden – $count History-Punkte verfügbar",
+            )
             return
         }
 
