@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.Context
@@ -25,7 +26,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
 import java.util.UUID
-
 
 data class ScanDevice(
     val name: String,
@@ -121,7 +121,6 @@ class Bm2BleClient(private val context: Context) {
         _state.value = _state.value.copy(connected = false, connecting = false, statusText = "Getrennt")
     }
 
-    @SuppressLint("MissingPermission")
     fun close() {
         stopScan()
         closeGatt()
@@ -131,11 +130,11 @@ class Bm2BleClient(private val context: Context) {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             when (newState) {
-                BluetoothGatt.STATE_CONNECTED -> {
+                BluetoothProfile.STATE_CONNECTED -> {
                     _state.value = _state.value.copy(connecting = false, statusText = "Verbunden, lese Dienste …")
                     gatt.discoverServices()
                 }
-                BluetoothGatt.STATE_DISCONNECTED -> {
+                BluetoothProfile.STATE_DISCONNECTED -> {
                     writeCharacteristic = null
                     notifyCharacteristic = null
                     historyMode = false
