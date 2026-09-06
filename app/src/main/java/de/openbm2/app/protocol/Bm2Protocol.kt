@@ -1,7 +1,5 @@
 package de.openbm2.app.protocol
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -80,7 +78,6 @@ object Bm2Protocol {
         val end = data.indexOfSequence(byteArrayOf(0xff.toByte(), 0xfe.toByte(), 0xfe.toByte()))
         if (start < 0 || end <= start) return emptyList()
 
-        // Report finding: samples begin 16 bytes after the start marker.
         val sampleStart = start + 3 + 16
         if (sampleStart >= end) return emptyList()
 
@@ -103,7 +100,7 @@ object Bm2Protocol {
     fun toHex(data: ByteArray): String = data.toHex()
 
     private fun cipher(mode: Int): Cipher = Cipher.getInstance("AES/CBC/NoPadding").apply {
-        init(mode, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+        init(mode, SecretKeySpec(Bm2Protocol.key, "AES"), IvParameterSpec(Bm2Protocol.iv))
     }
 
     private fun hex(value: String): ByteArray = value
