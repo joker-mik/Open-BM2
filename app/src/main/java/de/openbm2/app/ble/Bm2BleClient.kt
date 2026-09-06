@@ -1,0 +1,316 @@
+package de.openbm2.app.ble
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothGattService
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
+import androidx.core.content.ContextCompat
+import de.openbm2.app.protocol.Bm2Protocol
+import de.openbm2.app.protocol.HistorySample
+import de.openbm2.app.protocol.LiveData
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.ByteArrayOutputStream
+import java.util.UUID
+
+
+data class ScanDevice(
+    val name: String,
+    val address: String,
+    val device: BluetoothDevice,
+)
+
+data class Bm2State(
+    val scanning: Boolean = false,
+    val connecting: Boolean = false,
+    val connected: Boolean = false,
+    val deviceName: String? = null,
+    val devices: List<ScanDevice> = emptyList(),
+    val live: LiveData? = null,
+    val historyCount: Int? = null,
+    val history: List<HistorySample> = emptyList(),
+    val statusText: String = "Bereit",
+    val debugLine: String = "",
+)
+
+class Bm2BleClient(private val context: Context) {
+    private val manager = context.getSystemService(BluetoothManager::class.java)
+    private val adapter: BluetoothAdapter? get() = manager?.adapter
+
+    private val _state = MutableStateFlow(Bm2State())
+    val state: StateFlow<Bm2State> = _state.asStateFlow()
+
+    private var gatt: BluetoothGatt? = null
+    private var writeCharacteristic: BluetoothGattCharacteristic? = null
+    private var notifyCharacteristic: BluetoothGattCharacteristic? = null
+    private var historyMode = false
+    private val historyBuffer = ByteArrayOutputStream()
+
+    private val scanCallback = object : ScanCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val device = result.device
+            val name = result.scanRecord?.deviceName ?: runCatching { device.name }.getOrNull() ?: return
+            if (name !in acceptedNames) return
+
+            val candidate = ScanDevice(name, device.address, device)
+            val merged = (_state.value.devices + candidate).distinctBy { it.address }
+            _state.value = _state.value.copy(devices = merged, statusText = "BM2 gefunden")
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            _state.value = _state.value.copy(scanning = false, statusText = "Scanfehler: $errorCode")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startScan() {
+        if (!hasBlePermissions()) {
+            _state.value = _state.value.copy(statusText = "Bluetooth-Berechtigung fehlt")
+            return
+        }
+        val scanner = adapter?.bluetoothLeScanner ?: run {
+            _state.value = _state.value.copy(statusText = "Bluetooth ist nicht verfügbar")
+            return
+        }
+        _state.value = _state.value.copy(scanning = true, devices = emptyList(), statusText = "Suche nach BM2 …")
+        scanner.startScan(scanCallback)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopScan() {
+        if (hasBlePermissions()) adapter?.bluetoothLeScanner?.stopScan(scanCallback)
+        _state.value = _state.value.copy(scanning = false)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun connect(device: ScanDevice) {
+        if (!hasBlePermissions()) return
+        stopScan()
+        closeGatt()
+        _state.value = _state.value.copy(connecting = true, connected = false, deviceName = device.name, statusText = "Verbinde …")
+        gatt = device.device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+    }
+
+    fun readHistory() {
+        val count = _state.value.historyCount
+        if (!_state.value.connected) return
+        if (count == null) {
+            send(Bm2Protocol.cmdHistoryCount)
+            _state.value = _state.value.copy(statusText = "Lese History-Anzahl …")
+        } else {
+            requestHistory(count)
+        }
+    }
+
+    fun disconnect() {
+        closeGatt()
+        _state.value = _state.value.copy(connected = false, connecting = false, statusText = "Getrennt")
+    }
+
+    @SuppressLint("MissingPermission")
+    fun close() {
+        stopScan()
+        closeGatt()
+    }
+
+    private val gattCallback = object : BluetoothGattCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            when (newState) {
+                BluetoothGatt.STATE_CONNECTED -> {
+                    _state.value = _state.value.copy(connecting = false, statusText = "Verbunden, lese Dienste …")
+                    gatt.discoverServices()
+                }
+                BluetoothGatt.STATE_DISCONNECTED -> {
+                    writeCharacteristic = null
+                    notifyCharacteristic = null
+                    historyMode = false
+                    historyBuffer.reset()
+                    _state.value = _state.value.copy(connected = false, connecting = false, statusText = "Verbindung getrennt ($status)")
+                }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                _state.value = _state.value.copy(statusText = "Service Discovery fehlgeschlagen: $status")
+                return
+            }
+
+            val service: BluetoothGattService = gatt.getService(SERVICE_UUID) ?: run {
+                _state.value = _state.value.copy(statusText = "Kein BM2 FFF0-Service gefunden")
+                gatt.disconnect()
+                return
+            }
+            writeCharacteristic = service.getCharacteristic(WRITE_UUID)
+            notifyCharacteristic = service.getCharacteristic(NOTIFY_UUID)
+            if (writeCharacteristic == null || notifyCharacteristic == null) {
+                _state.value = _state.value.copy(statusText = "FFF3/FFF4 fehlen")
+                gatt.disconnect()
+                return
+            }
+
+            gatt.requestMtu(247)
+            enableNotifications(gatt)
+        }
+
+        override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (descriptor.uuid != CCCD_UUID) return
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                _state.value = _state.value.copy(connected = true, connecting = false, statusText = "BM2 verbunden")
+                send(Bm2Protocol.cmdHistoryCount)
+            } else {
+                _state.value = _state.value.copy(statusText = "Notifications konnten nicht aktiviert werden: $status")
+            }
+        }
+
+        override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+            handleNotification(value)
+        }
+
+        @Deprecated("Deprecated in Android API")
+        override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            handleNotification(characteristic.value ?: return)
+        }
+    }
+
+    private fun handleNotification(encrypted: ByteArray) {
+        val plain = runCatching { Bm2Protocol.decrypt(encrypted) }.getOrElse {
+            debug("RX invalid AES length=${encrypted.size}")
+            return
+        }
+        debug("RX enc=${Bm2Protocol.toHex(encrypted)} plain=${Bm2Protocol.toHex(plain)}")
+
+        Bm2Protocol.parseLive(plain)?.let {
+            _state.value = _state.value.copy(live = it)
+            return
+        }
+
+        Bm2Protocol.parseHistoryCount(plain)?.let { count ->
+            _state.value = _state.value.copy(historyCount = count, statusText = "$count History-Punkte verfügbar")
+            if (count > 0) requestHistory(count)
+            return
+        }
+
+        if (historyMode || startsWith(plain, HISTORY_START)) {
+            historyMode = true
+            historyBuffer.write(plain)
+            val all = historyBuffer.toByteArray()
+            if (all.indexOfSequence(HISTORY_END) >= 0) {
+                val parsed = Bm2Protocol.parseHistoryTransfer(all)
+                historyMode = false
+                historyBuffer.reset()
+                _state.value = _state.value.copy(history = parsed, statusText = "${parsed.size} History-Punkte gelesen")
+            }
+        }
+    }
+
+    private fun requestHistory(count: Int) {
+        val safeCount = count.coerceIn(0, 0xFFFFFF)
+        historyMode = true
+        historyBuffer.reset()
+        _state.value = _state.value.copy(history = emptyList(), statusText = "Lese $safeCount History-Punkte …")
+        send(Bm2Protocol.historyRequest(safeCount))
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun enableNotifications(gatt: BluetoothGatt) {
+        val characteristic = notifyCharacteristic ?: return
+        gatt.setCharacteristicNotification(characteristic, true)
+        val descriptor = characteristic.getDescriptor(CCCD_UUID) ?: run {
+            _state.value = _state.value.copy(statusText = "CCCD fehlt")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+        } else {
+            @Suppress("DEPRECATION")
+            descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            @Suppress("DEPRECATION")
+            gatt.writeDescriptor(descriptor)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun send(plain: ByteArray) {
+        if (!hasBlePermissions()) return
+        val currentGatt = gatt ?: return
+        val characteristic = writeCharacteristic ?: return
+        val encrypted = Bm2Protocol.encrypt(plain)
+        debug("TX plain=${Bm2Protocol.toHex(plain)} enc=${Bm2Protocol.toHex(encrypted)}")
+        if (Build.VERSION.SDK_INT >= 33) {
+            currentGatt.writeCharacteristic(
+                characteristic,
+                encrypted,
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            @Suppress("DEPRECATION")
+            characteristic.value = encrypted
+            @Suppress("DEPRECATION")
+            currentGatt.writeCharacteristic(characteristic)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun closeGatt() {
+        gatt?.disconnect()
+        gatt?.close()
+        gatt = null
+        writeCharacteristic = null
+        notifyCharacteristic = null
+    }
+
+    private fun hasBlePermissions(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun debug(line: String) {
+        Log.d(TAG, line)
+        _state.value = _state.value.copy(debugLine = line)
+    }
+
+    companion object {
+        private const val TAG = "OpenBM2"
+        private val acceptedNames = setOf("Battery Monitor", "ZX-1689", "Li Battery Monitor")
+        private val SERVICE_UUID = UUID.fromString("0000FFF0-0000-1000-8000-00805F9B34FB")
+        private val WRITE_UUID = UUID.fromString("0000FFF3-0000-1000-8000-00805F9B34FB")
+        private val NOTIFY_UUID = UUID.fromString("0000FFF4-0000-1000-8000-00805F9B34FB")
+        private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
+        private val HISTORY_START = byteArrayOf(0xff.toByte(), 0xff.toByte(), 0xfe.toByte())
+        private val HISTORY_END = byteArrayOf(0xff.toByte(), 0xfe.toByte(), 0xfe.toByte())
+    }
+}
+
+private fun startsWith(data: ByteArray, prefix: ByteArray): Boolean =
+    data.size >= prefix.size && prefix.indices.all { data[it] == prefix[it] }
+
+private fun ByteArray.indexOfSequence(needle: ByteArray): Int {
+    if (needle.isEmpty() || needle.size > size) return -1
+    for (i in 0..size - needle.size) {
+        if (needle.indices.all { this[i + it] == needle[it] }) return i
+    }
+    return -1
+}
