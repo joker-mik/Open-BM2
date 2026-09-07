@@ -20,6 +20,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import de.openbm2.app.protocol.BatteryTypeInfo
 import de.openbm2.app.protocol.Bm2Protocol
+import de.openbm2.app.protocol.FirmwareInfo
 import de.openbm2.app.protocol.HistorySample
 import de.openbm2.app.protocol.LiveData
 import de.openbm2.app.protocol.SocCurveInfo
@@ -77,6 +78,7 @@ class Bm2BleClient(private val context: Context) {
     private val historyBuffer = ByteArrayOutputStream()
     private var socCurvePart1: ByteArray? = null
     private var socCurvePart2: ByteArray? = null
+    private var firmwareInfo: FirmwareInfo? = null
 
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
@@ -150,14 +152,18 @@ class Bm2BleClient(private val context: Context) {
         if (!_state.value.connected || historyMode) return
         socCurvePart1 = null
         socCurvePart2 = null
+        firmwareInfo = null
         _state.value = _state.value.copy(
             batteryType = null,
             socCurve = null,
             batteryConfigLoading = true,
-            batteryConfigStatus = "Lese E8 Batterietyp …",
+            batteryConfigStatus = "Lese E5 Firmware + E8 Batterietyp …",
             e9Part1Hex = "",
             e9Part2Hex = "",
         )
+        // E5 is independent from the E8/E9 diagnostic chain. Send both read requests so
+        // an unexpected E5 response can never block the already working E8/E9 path.
+        send(Bm2Protocol.cmdVersion)
         send(Bm2Protocol.cmdBatteryType)
     }
 
@@ -194,6 +200,7 @@ class Bm2BleClient(private val context: Context) {
                     lastHistoryProgressBytes = 0
                     socCurvePart1 = null
                     socCurvePart2 = null
+                    firmwareInfo = null
                     _state.value = _state.value.copy(
                         connected = false,
                         connecting = false,
@@ -274,10 +281,23 @@ class Bm2BleClient(private val context: Context) {
             return
         }
 
+        Bm2Protocol.parseFirmwareVersion(plain)?.let { info ->
+            firmwareInfo = info
+            val suffix = when {
+                _state.value.socCurve != null -> "E8/E9 komplett"
+                _state.value.batteryType != null -> "E8 gelesen; E9 läuft"
+                else -> "E8/E9 läuft"
+            }
+            _state.value = _state.value.copy(
+                batteryConfigStatus = "Firmware ${info.version} (0x${info.versionHex}) · $suffix",
+            )
+            return
+        }
+
         Bm2Protocol.parseBatteryType(plain)?.let { typeInfo ->
             _state.value = _state.value.copy(
                 batteryType = typeInfo,
-                batteryConfigStatus = "E8 gelesen; lese E9 SOC-Kennlinie …",
+                batteryConfigStatus = firmwarePrefix() + "E8 gelesen; lese E9 SOC-Kennlinie …",
             )
             send(Bm2Protocol.cmdSocCurve)
             return
@@ -292,7 +312,7 @@ class Bm2BleClient(private val context: Context) {
             _state.value = _state.value.copy(
                 e9Part1Hex = socCurvePart1?.let(Bm2Protocol::toHex) ?: "",
                 e9Part2Hex = socCurvePart2?.let(Bm2Protocol::toHex) ?: "",
-                batteryConfigStatus = "E9 Teil $e9Part empfangen",
+                batteryConfigStatus = firmwarePrefix() + "E9 Teil $e9Part empfangen",
             )
 
             val part1 = socCurvePart1
@@ -302,7 +322,7 @@ class Bm2BleClient(private val context: Context) {
                 _state.value = _state.value.copy(
                     socCurve = curve,
                     batteryConfigLoading = false,
-                    batteryConfigStatus = if (curve.voltages.size == 11) {
+                    batteryConfigStatus = firmwarePrefix() + if (curve.voltages.size == 11) {
                         "E8/E9 komplett – 11 Kennlinienwerte erkannt"
                     } else {
                         "E8/E9 komplett – Kennlinie noch nicht sicher dekodiert"
@@ -314,7 +334,7 @@ class Bm2BleClient(private val context: Context) {
 
         if (plain.size >= 2 && plain[0] == 0xE9.toByte() && plain[1] == 0x01.toByte()) {
             _state.value = _state.value.copy(
-                batteryConfigStatus = "Unbekannte E9-Antwort: ${Bm2Protocol.toHex(plain)}",
+                batteryConfigStatus = firmwarePrefix() + "Unbekannte E9-Antwort: ${Bm2Protocol.toHex(plain)}",
                 batteryConfigLoading = false,
             )
             return
@@ -347,11 +367,13 @@ class Bm2BleClient(private val context: Context) {
             }
 
             val all = historyBuffer.toByteArray()
-            if (all.indexOfSequence(HISTORY_END) >= 0) {
-                finishHistory(all)
-            }
+            if (all.indexOfSequence(HISTORY_END) >= 0) finishHistory(all)
         }
     }
+
+    private fun firmwarePrefix(): String = firmwareInfo?.let {
+        "Firmware ${it.version} (0x${it.versionHex}) · "
+    } ?: ""
 
     private fun finishHistory(rawTransfer: ByteArray) {
         val parsed = Bm2Protocol.parseHistoryTransfer(rawTransfer)
@@ -469,6 +491,7 @@ class Bm2BleClient(private val context: Context) {
         lastHistoryProgressBytes = 0
         socCurvePart1 = null
         socCurvePart2 = null
+        firmwareInfo = null
     }
 
     private fun hasBlePermissions(): Boolean {
