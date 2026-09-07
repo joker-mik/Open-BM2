@@ -18,9 +18,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
+import de.openbm2.app.protocol.BatteryTypeInfo
 import de.openbm2.app.protocol.Bm2Protocol
 import de.openbm2.app.protocol.HistorySample
 import de.openbm2.app.protocol.LiveData
+import de.openbm2.app.protocol.SocCurveInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,6 +52,12 @@ data class Bm2State(
     val historyTrailingBytes: Int = 0,
     val historyHeaderHex: String = "",
     val historyRawSaved: Boolean = false,
+    val batteryType: BatteryTypeInfo? = null,
+    val socCurve: SocCurveInfo? = null,
+    val batteryConfigLoading: Boolean = false,
+    val batteryConfigStatus: String = "Noch nicht gelesen",
+    val e9Part1Hex: String = "",
+    val e9Part2Hex: String = "",
     val statusText: String = "Bereit",
     val debugLine: String = "",
 )
@@ -67,6 +75,8 @@ class Bm2BleClient(private val context: Context) {
     private var historyMode = false
     private var lastHistoryProgressBytes = 0
     private val historyBuffer = ByteArrayOutputStream()
+    private var socCurvePart1: ByteArray? = null
+    private var socCurvePart2: ByteArray? = null
 
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
@@ -119,10 +129,6 @@ class Bm2BleClient(private val context: Context) {
         gatt = device.device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
     }
 
-    /**
-     * Reads history from the BM2. maxPoints == null means all currently stored points.
-     * Useful presets from the documented two-minute grid are 720 (~24 h) and 5040 (~7 days).
-     */
     fun readHistory(maxPoints: Int? = null) {
         if (!_state.value.connected || historyMode) return
 
@@ -140,12 +146,28 @@ class Bm2BleClient(private val context: Context) {
         requestHistory(requested)
     }
 
+    fun readBatteryConfig() {
+        if (!_state.value.connected || historyMode) return
+        socCurvePart1 = null
+        socCurvePart2 = null
+        _state.value = _state.value.copy(
+            batteryType = null,
+            socCurve = null,
+            batteryConfigLoading = true,
+            batteryConfigStatus = "Lese E8 Batterietyp …",
+            e9Part1Hex = "",
+            e9Part2Hex = "",
+        )
+        send(Bm2Protocol.cmdBatteryType)
+    }
+
     fun disconnect() {
         closeGatt()
         _state.value = _state.value.copy(
             connected = false,
             connecting = false,
             historyLoading = false,
+            batteryConfigLoading = false,
             statusText = "Getrennt",
         )
     }
@@ -170,10 +192,13 @@ class Bm2BleClient(private val context: Context) {
                     historyMode = false
                     historyBuffer.reset()
                     lastHistoryProgressBytes = 0
+                    socCurvePart1 = null
+                    socCurvePart2 = null
                     _state.value = _state.value.copy(
                         connected = false,
                         connecting = false,
                         historyLoading = false,
+                        batteryConfigLoading = false,
                         statusText = "Verbindung getrennt ($status)",
                     )
                 }
@@ -238,32 +263,67 @@ class Bm2BleClient(private val context: Context) {
             return
         }
 
-        // During a large history transfer, keep Logcat complete but do not force a Compose
-        // redraw for every packet merely to update the debug card.
         debug(
             "RX enc=${Bm2Protocol.toHex(encrypted)} plain=${Bm2Protocol.toHex(plain)}",
             updateUi = !historyMode,
         )
 
-        // F5 must win over multipart history routing because live frames can be interleaved.
         Bm2Protocol.parseLive(plain)?.let { live ->
-            val statusText = if (_state.value.historyLoading) {
-                _state.value.statusText
-            } else {
-                "Livedaten empfangen"
-            }
+            val statusText = if (_state.value.historyLoading) _state.value.statusText else "Livedaten empfangen"
             _state.value = _state.value.copy(live = live, statusText = statusText)
+            return
+        }
+
+        Bm2Protocol.parseBatteryType(plain)?.let { typeInfo ->
+            _state.value = _state.value.copy(
+                batteryType = typeInfo,
+                batteryConfigStatus = "E8 gelesen; lese E9 SOC-Kennlinie …",
+            )
+            send(Bm2Protocol.cmdSocCurve)
+            return
+        }
+
+        val e9Part = Bm2Protocol.socCurvePartNumber(plain)
+        if (e9Part != null) {
+            when (e9Part) {
+                1 -> socCurvePart1 = plain.copyOf()
+                2 -> socCurvePart2 = plain.copyOf()
+            }
+            _state.value = _state.value.copy(
+                e9Part1Hex = socCurvePart1?.let(Bm2Protocol::toHex) ?: "",
+                e9Part2Hex = socCurvePart2?.let(Bm2Protocol::toHex) ?: "",
+                batteryConfigStatus = "E9 Teil $e9Part empfangen",
+            )
+
+            val part1 = socCurvePart1
+            val part2 = socCurvePart2
+            if (part1 != null && part2 != null) {
+                val curve = Bm2Protocol.parseSocCurve(part1, part2)
+                _state.value = _state.value.copy(
+                    socCurve = curve,
+                    batteryConfigLoading = false,
+                    batteryConfigStatus = if (curve.voltages.size == 11) {
+                        "E8/E9 komplett – 11 Kennlinienwerte erkannt"
+                    } else {
+                        "E8/E9 komplett – Kennlinie noch nicht sicher dekodiert"
+                    },
+                )
+            }
+            return
+        }
+
+        if (plain.size >= 2 && plain[0] == 0xE9.toByte() && plain[1] == 0x01.toByte()) {
+            _state.value = _state.value.copy(
+                batteryConfigStatus = "Unbekannte E9-Antwort: ${Bm2Protocol.toHex(plain)}",
+                batteryConfigLoading = false,
+            )
             return
         }
 
         Bm2Protocol.parseHistoryCount(plain)?.let { count ->
             _state.value = _state.value.copy(
                 historyCount = count,
-                statusText = if (_state.value.historyLoading) {
-                    _state.value.statusText
-                } else {
-                    "BM2 verbunden – $count History-Punkte verfügbar"
-                },
+                statusText = if (_state.value.historyLoading) _state.value.statusText else "BM2 verbunden – $count History-Punkte verfügbar",
             )
             return
         }
@@ -301,9 +361,7 @@ class Bm2BleClient(private val context: Context) {
         }
 
         val rawSaved = runCatching {
-            context.openFileOutput(HISTORY_RAW_FILENAME, Context.MODE_PRIVATE).use { output ->
-                output.write(rawTransfer)
-            }
+            context.openFileOutput(HISTORY_RAW_FILENAME, Context.MODE_PRIVATE).use { output -> output.write(rawTransfer) }
         }.isSuccess
 
         historyMode = false
@@ -326,19 +384,14 @@ class Bm2BleClient(private val context: Context) {
             historyRawSaved = rawSaved,
             statusText = "History fertig: ${parsed.samples.size}${requested?.let { "/$it" } ?: ""} Punkte$quality",
         )
-        debug(
-            "History complete raw=${rawTransfer.size} samples=${parsed.samples.size} zeroBlocks=${parsed.zeroBlocks} trailing=${parsed.trailingBytes} header=${parsed.headerHex}",
-        )
+        debug("History complete raw=${rawTransfer.size} samples=${parsed.samples.size} zeroBlocks=${parsed.zeroBlocks} trailing=${parsed.trailingBytes} header=${parsed.headerHex}")
     }
 
     private fun abortHistory(message: String) {
         historyMode = false
         historyBuffer.reset()
         lastHistoryProgressBytes = 0
-        _state.value = _state.value.copy(
-            historyLoading = false,
-            statusText = message,
-        )
+        _state.value = _state.value.copy(historyLoading = false, statusText = message)
         debug(message)
     }
 
@@ -393,11 +446,7 @@ class Bm2BleClient(private val context: Context) {
         val encrypted = Bm2Protocol.encrypt(plain)
         debug("TX plain=${Bm2Protocol.toHex(plain)} enc=${Bm2Protocol.toHex(encrypted)}")
         if (Build.VERSION.SDK_INT >= 33) {
-            currentGatt.writeCharacteristic(
-                characteristic,
-                encrypted,
-                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
-            )
+            currentGatt.writeCharacteristic(characteristic, encrypted, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
         } else {
             @Suppress("DEPRECATION")
             characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
@@ -418,6 +467,8 @@ class Bm2BleClient(private val context: Context) {
         historyMode = false
         historyBuffer.reset()
         lastHistoryProgressBytes = 0
+        socCurvePart1 = null
+        socCurvePart2 = null
     }
 
     private fun hasBlePermissions(): Boolean {
@@ -431,9 +482,7 @@ class Bm2BleClient(private val context: Context) {
 
     private fun debug(line: String, updateUi: Boolean = true) {
         Log.d(TAG, line)
-        if (updateUi) {
-            _state.value = _state.value.copy(debugLine = line)
-        }
+        if (updateUi) _state.value = _state.value.copy(debugLine = line)
     }
 
     companion object {
