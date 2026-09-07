@@ -12,6 +12,12 @@ data class LiveData(
     val timeC: Int,
 )
 
+data class FirmwareInfo(
+    val version: Long,
+    val versionHex: String,
+    val rawHex: String,
+)
+
 data class HistorySample(
     val slotIndex: Int,
     val voltage: Float,
@@ -83,6 +89,24 @@ object Bm2Protocol {
         }.getOrNull()
     }
 
+    /** Response according to the reverse-engineering report: FE FE E5 VV VV VV VV ... */
+    fun parseFirmwareVersion(data: ByteArray): FirmwareInfo? {
+        if (data.size < 7) return null
+        val marker = data.indexOfSequence(byteArrayOf(0xfe.toByte(), 0xfe.toByte(), 0xe5.toByte()))
+        if (marker < 0 || marker + 7 > data.size) return null
+        val offset = marker + 3
+        val version = ((data[offset].toLong() and 0xffL) shl 24) or
+            ((data[offset + 1].toLong() and 0xffL) shl 16) or
+            ((data[offset + 2].toLong() and 0xffL) shl 8) or
+            (data[offset + 3].toLong() and 0xffL)
+        val versionHex = data.copyOfRange(offset, offset + 4).toHex()
+        return FirmwareInfo(
+            version = version,
+            versionHex = versionHex,
+            rawHex = data.toHex(),
+        )
+    }
+
     fun parseHistoryCount(data: ByteArray): Int? {
         if (data.size < 4 || data[0] != 0xE7.toByte()) return null
         return ((data[1].toInt() and 0xff) shl 16) or
@@ -116,7 +140,6 @@ object Bm2Protocol {
 
     /**
      * Diagnostic parser for the two E9 01 curve packets.
-     *
      * The report confirms 11 values encoded as three hex nibbles each and accepted in
      * the 10.0..16.0 V range. It does not document the exact nibble offset within the
      * assembled response, so this parser intentionally searches for the first plausible
@@ -178,13 +201,6 @@ object Bm2Protocol {
         )
     }
 
-    /**
-     * Parses one fully assembled E3 history transfer.
-     *
-     * The report describes the actual sample region as beginning 16 bytes after the
-     * FF FF FE start marker. We interpret that as 16 header bytes following the 3-byte
-     * marker, i.e. samples begin at markerStart + 3 + 16. Raw transfer remains intact.
-     */
     fun parseHistoryTransfer(data: ByteArray): HistoryTransfer? {
         val start = data.indexOfSequence(HISTORY_START)
         val end = data.indexOfSequence(HISTORY_END, fromIndex = if (start >= 0) start + HISTORY_START.size else 0)
