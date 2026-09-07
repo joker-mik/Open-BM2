@@ -53,7 +53,7 @@ class Bm2ProtocolTest {
 
     @Test
     fun `heuristically parses 11 E9 curve values`() {
-        val packed = "4B04BA4C44CE4D84E24EC4F650050A51451E52853253C54655055A" // 12.00 .. 13.00 V
+        val packed = "4B04BA4C44CE4D84E24EC4F650050A514" // 12.00 .. 13.00 V
         val part1Payload = packed.substring(0, 20)
         val part2Payload = packed.substring(20) + "0"
         val part1 = hex("E9 01 00 01 $part1Payload 00 00")
