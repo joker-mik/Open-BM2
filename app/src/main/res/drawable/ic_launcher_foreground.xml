@@ -8,20 +8,17 @@
     <group
         android:pivotX="54"
         android:pivotY="54"
-        android:scaleX="0.66"
-        android:scaleY="0.66"
-        android:translateY="6">
+        android:scaleX="0.72"
+        android:scaleY="0.64"
+        android:translateY="3">
 
-        <!-- Symmetric battery silhouette, centered in the adaptive icon safe area -->
         <path
             android:fillColor="#12384A"
             android:pathData="M17,39 C17,34 21,30 26,30 L28,30 L28,24 C28,21 30,19 33,19 L43,19 C46,19 48,21 48,24 L48,30 L60,30 L60,24 C60,21 62,19 65,19 L75,19 C78,19 80,21 80,24 L80,30 L82,30 C87,30 91,34 91,39 L91,78 C91,84 87,88 81,88 L27,88 C21,88 17,84 17,78 Z" />
 
-        <!-- Terminal markings -->
         <path android:fillColor="#FFFFFF" android:pathData="M33,26 L43,26 L43,30 L33,30 Z" />
         <path android:fillColor="#FFFFFF" android:pathData="M68,23 L72,23 L72,27 L76,27 L76,31 L72,31 L72,35 L68,35 L68,31 L64,31 L64,27 L68,27 Z" />
 
-        <!-- ECG line fully inside the battery body -->
         <path
             android:fillColor="@android:color/transparent"
             android:strokeColor="#18E99A"
@@ -30,12 +27,10 @@
             android:strokeLineJoin="round"
             android:pathData="M24,64 L38,64 L44,46 L50,76 L56,57 L62,67 L82,67" />
 
-        <!-- Gauge pulled further inward so the stroke never protrudes beyond the battery -->
         <path android:fillColor="@android:color/transparent" android:strokeColor="#24A9B4" android:strokeWidth="5" android:strokeLineCap="butt" android:pathData="M58,51 C62,47 66,44 71,43" />
         <path android:fillColor="@android:color/transparent" android:strokeColor="#20C99C" android:strokeWidth="5" android:strokeLineCap="butt" android:pathData="M73,42 C77,42 80,43 83,45" />
         <path android:fillColor="@android:color/transparent" android:strokeColor="#24E985" android:strokeWidth="5" android:strokeLineCap="butt" android:pathData="M85,46 C87,49 88,52 88,56" />
 
-        <!-- Gauge needle -->
         <path android:fillColor="#FFFFFF" android:pathData="M70,58 L83,47 L73,61 Z" />
         <path android:fillColor="#FFFFFF" android:pathData="M68,59 C68,56.2 70.2,54 73,54 C75.8,54 78,56.2 78,59 C78,61.8 75.8,64 73,64 C70.2,64 68,61.8 68,59 Z" />
         <path android:fillColor="#12384A" android:pathData="M71,59 C71,57.9 71.9,57 73,57 C74.1,57 75,57.9 75,59 C75,60.1 74.1,61 73,61 C71.9,61 71,60.1 71,59 Z" />
