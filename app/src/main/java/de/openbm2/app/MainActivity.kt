@@ -35,11 +35,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.openbm2.app.ble.Bm2State
 import de.openbm2.app.ble.ScanDevice
 import de.openbm2.app.protocol.HistorySample
+import java.util.Locale
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -185,6 +189,8 @@ private fun ReverseEngineeringTab(
     innerPadding: PaddingValues,
     requestScan: () -> Unit,
 ) {
+    val clipboard = LocalClipboardManager.current
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(innerPadding),
         contentPadding = PaddingValues(16.dp),
@@ -201,14 +207,37 @@ private fun ReverseEngineeringTab(
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Batteriekonfiguration / Reverse Engineering", style = MaterialTheme.typography.titleMedium)
-                        Text("Nur Lesen: E8 01 Batterietyp + E9 01 SOC-/Spannungskennlinie")
+                        Text("Nur Lesen: E5 02 Firmware + E8 01 Batterietyp + E9 01 SOC-/Spannungskennlinie")
                         Button(
                             onClick = vm::readBatteryConfig,
                             enabled = !state.batteryConfigLoading && !state.historyLoading,
                         ) {
-                            Text(if (state.batteryConfigLoading) "Lese …" else "E8 + E9 auslesen")
+                            Text(if (state.batteryConfigLoading) "Lese …" else "E5 + E8 + E9 auslesen")
                         }
                         Text(state.batteryConfigStatus, style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(
+                            onClick = { clipboard.setText(AnnotatedString(buildReClipboardText(state))) },
+                            enabled = hasReData(state),
+                        ) {
+                            Text("RE-Daten kopieren")
+                        }
+                        Text(
+                            "Kopiert Firmware, Batterietyp, Kennlinie, F5-Zeitfelder und Rohdaten als Text.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+
+            state.firmware?.let { info ->
+                item {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("E5 Firmware", style = MaterialTheme.typography.titleMedium)
+                            Text("Version = ${info.version}")
+                            Text("Hex = 0x${info.versionHex}")
+                            Text("Raw: ${info.rawHex}", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }
@@ -234,8 +263,19 @@ private fun ReverseEngineeringTab(
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("E9 SOC-Kennlinie", style = MaterialTheme.typography.titleMedium)
                             if (curve.voltages.size == 11) {
+                                Text("11 Kennlinienpunkte:", style = MaterialTheme.typography.labelLarge)
                                 curve.voltages.forEachIndexed { index, voltage ->
-                                    Text("Index $index${if (index in 0..10) " (~${index * 10}%?)" else ""}: %.2f V".format(voltage))
+                                    val raw = (voltage * 100f).roundToInt()
+                                    Text(
+                                        "Index %2d · ~%3d %%? · raw 0x%03X (%d) · %.2f V".format(
+                                            Locale.US,
+                                            index,
+                                            index * 10,
+                                            raw,
+                                            raw,
+                                            voltage,
+                                        ),
+                                    )
                                 }
                             } else {
                                 Text("Noch keine plausible 11-Punkt-Kennlinie erkannt.")
@@ -395,6 +435,64 @@ private fun HistoryRow(sample: HistorySample) {
         }
     }
 }
+
+private fun hasReData(state: Bm2State): Boolean =
+    state.firmware != null || state.batteryType != null || state.socCurve != null || state.live != null || state.debugLine.isNotBlank()
+
+private fun buildReClipboardText(state: Bm2State): String = buildString {
+    appendLine("Open BM2 RE-Daten")
+    appendLine("Status: ${state.batteryConfigStatus}")
+    state.deviceName?.let { appendLine("Device: $it") }
+
+    state.firmware?.let {
+        appendLine("E5 Firmware: ${it.version} (0x${it.versionHex})")
+        appendLine("E5 raw: ${it.rawHex}")
+    }
+
+    state.batteryType?.let {
+        appendLine("E8 typeRaw=${it.typeRaw} customTypeRaw=${it.customTypeRaw} normalized=${it.typeNormalized}/${it.customTypeNormalized}")
+        appendLine("E8 raw: ${it.rawHex}")
+    }
+
+    state.socCurve?.let { curve ->
+        appendLine("E9 SOC-Kennlinie: ${curve.voltages.size} Punkte")
+        curve.voltages.forEachIndexed { index, voltage ->
+            val raw = (voltage * 100f).roundToInt()
+            appendLine(
+                "E9[$index] assumedSOC=${index * 10}% raw=0x%03X (%d) voltage=%.2fV".format(
+                    Locale.US,
+                    raw,
+                    raw,
+                    voltage,
+                ),
+            )
+        }
+        appendLine("E9 parse: ${curve.parseNote}")
+        appendLine("E9 part1 raw: ${curve.rawPart1Hex}")
+        appendLine("E9 part2 raw: ${curve.rawPart2Hex}")
+    }
+
+    if (state.socCurve == null) {
+        if (state.e9Part1Hex.isNotBlank()) appendLine("E9 part1 raw: ${state.e9Part1Hex}")
+        if (state.e9Part2Hex.isNotBlank()) appendLine("E9 part2 raw: ${state.e9Part2Hex}")
+    }
+
+    state.live?.let {
+        appendLine(
+            "F5: voltage=%.2fV SOC=%d status=%d (%s) timeB=%d timeC=%d".format(
+                Locale.US,
+                it.voltage,
+                it.soc,
+                it.status,
+                statusName(it.status),
+                it.timeB,
+                it.timeC,
+            ),
+        )
+    }
+
+    if (state.debugLine.isNotBlank()) appendLine("Last raw log: ${state.debugLine}")
+}.trim()
 
 private fun statusName(status: Int): String = when (status) {
     1 -> "Batterie OK"
