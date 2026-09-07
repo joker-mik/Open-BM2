@@ -14,6 +14,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun connect(device: ScanDevice) = client.connect(device)
     fun disconnect() = client.disconnect()
     fun readHistory(maxPoints: Int? = null) = client.readHistory(maxPoints)
+    fun readBatteryConfig() = client.readBatteryConfig()
 
     override fun onCleared() {
         client.close()
