@@ -53,6 +53,7 @@ data class Bm2State(
     val historyTrailingBytes: Int = 0,
     val historyHeaderHex: String = "",
     val historyRawSaved: Boolean = false,
+    val firmware: FirmwareInfo? = null,
     val batteryType: BatteryTypeInfo? = null,
     val socCurve: SocCurveInfo? = null,
     val batteryConfigLoading: Boolean = false,
@@ -154,17 +155,17 @@ class Bm2BleClient(private val context: Context) {
         socCurvePart2 = null
         firmwareInfo = null
         _state.value = _state.value.copy(
+            firmware = null,
             batteryType = null,
             socCurve = null,
             batteryConfigLoading = true,
-            batteryConfigStatus = "Lese E5 Firmware + E8 Batterietyp …",
+            batteryConfigStatus = "Lese E5 Firmware …",
             e9Part1Hex = "",
             e9Part2Hex = "",
         )
-        // E5 is independent from the E8/E9 diagnostic chain. Send both read requests so
-        // an unexpected E5 response can never block the already working E8/E9 path.
+        // Deliberately serialize E5 -> E8 -> E9. The BM2 uses WRITE_NO_RESPONSE and
+        // back-to-back commands can otherwise race on some devices.
         send(Bm2Protocol.cmdVersion)
-        send(Bm2Protocol.cmdBatteryType)
     }
 
     fun disconnect() {
@@ -283,14 +284,13 @@ class Bm2BleClient(private val context: Context) {
 
         Bm2Protocol.parseFirmwareVersion(plain)?.let { info ->
             firmwareInfo = info
-            val suffix = when {
-                _state.value.socCurve != null -> "E8/E9 komplett"
-                _state.value.batteryType != null -> "E8 gelesen; E9 läuft"
-                else -> "E8/E9 läuft"
-            }
             _state.value = _state.value.copy(
-                batteryConfigStatus = "Firmware ${info.version} (0x${info.versionHex}) · $suffix",
+                firmware = info,
+                batteryConfigStatus = "Firmware ${info.version} (0x${info.versionHex}) · lese E8 Batterietyp …",
             )
+            if (_state.value.batteryConfigLoading && _state.value.batteryType == null) {
+                send(Bm2Protocol.cmdBatteryType)
+            }
             return
         }
 
