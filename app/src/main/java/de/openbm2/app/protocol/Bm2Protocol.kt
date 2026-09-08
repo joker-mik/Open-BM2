@@ -326,7 +326,6 @@ object Bm2Protocol {
 
     fun estimatedCrankAgeSeconds(block: Int, live: LiveData?): Float? {
         live ?: return null
-        // Corrected V9 interpretation: timeB/timeC are 25 Hz ticks, not seconds.
         val seconds = block * 120f - (live.timeC / 25f) + (live.timeB / 25f)
         return max(0f, seconds)
     }
@@ -358,7 +357,11 @@ object Bm2Protocol {
     fun toHex(data: ByteArray): String = data.toHex()
 
     private fun cipher(mode: Int): Cipher = Cipher.getInstance("AES/CBC/NoPadding").apply {
-        init(mode, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+        init(
+            mode,
+            SecretKeySpec(Bm2Protocol.key, "AES"),
+            IvParameterSpec(Bm2Protocol.iv),
+        )
     }
 
     private fun hex(value: String): ByteArray = value
