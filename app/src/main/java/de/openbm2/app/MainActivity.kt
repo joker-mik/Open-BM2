@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -66,8 +67,6 @@ import de.openbm2.app.protocol.Bm2Protocol
 import de.openbm2.app.protocol.HistorySample
 import java.util.Locale
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.roundToInt
 
 private val AppBlack = Color(0xFF050505)
 private val Panel = Color(0xFF1C1C1E)
@@ -392,12 +391,8 @@ private fun CrankScreen(state: Bm2State, vm: Bm2ViewModel, innerPadding: Padding
                     }
                 }
             }
-            item {
-                CrankChart(result.curve, Modifier.fillMaxWidth().height(260.dp))
-            }
-            item {
-                Button(onClick = vm::readCrankTest, modifier = Modifier.fillMaxWidth()) { Text("Erneut lesen") }
-            }
+            item { CrankChart(result.curve, Modifier.fillMaxWidth().height(260.dp)) }
+            item { Button(onClick = vm::readCrankTest, modifier = Modifier.fillMaxWidth()) { Text("Erneut lesen") } }
         }
     }
 }
@@ -446,9 +441,7 @@ private fun ChargeScreen(state: Bm2State, vm: Bm2ViewModel, innerPadding: Paddin
             }
             item { ChargeResultCard("Ladespannung im Leerlauf", result.idleVoltage) }
             item { ChargeResultCard("Ladespannung bei hoher Drehzahl", result.highVoltage) }
-            item {
-                Button(onClick = vm::startChargeTest, modifier = Modifier.fillMaxWidth()) { Text("Erneut testen") }
-            }
+            item { Button(onClick = vm::startChargeTest, modifier = Modifier.fillMaxWidth()) { Text("Erneut testen") } }
         } else {
             item {
                 Text("Schritt 1", color = BmBlue, style = MaterialTheme.typography.headlineMedium)
