@@ -3,6 +3,7 @@ package de.openbm2.app.protocol
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlin.math.max
 
 data class LiveData(
     val voltage: Float,
@@ -21,7 +22,9 @@ data class FirmwareInfo(
 data class HistorySample(
     val slotIndex: Int,
     val voltage: Float,
-    val unknown16: Int,
+    val unknownNibble: Int,
+    val secondaryRaw: Int,
+    val secondaryVoltage: Float,
     val eventType: Int,
     val rawValue: Long,
 )
@@ -49,6 +52,22 @@ data class SocCurveInfo(
     val parseNote: String,
 )
 
+data class CrankTestInfo(
+    val block: Int,
+    val crankVoltage: Float,
+    val status: Int,
+    val curve: List<Float>,
+    val curveMinimum: Float?,
+    val rawHex: String,
+)
+
+data class ChargeTestInfo(
+    val status: Int,
+    val idleVoltage: Float,
+    val highVoltage: Float,
+    val rawHex: String,
+)
+
 object Bm2Protocol {
     private val key = byteArrayOf(
         0x6c, 0x65, 0x61, 0x67, 0x65, 0x6e, 0x64, 0xff.toByte(),
@@ -57,6 +76,9 @@ object Bm2Protocol {
     private val iv = ByteArray(16)
 
     val cmdVersion = hex("E5 02")
+    val cmdCrankTest = hex("E6 01")
+    val cmdChargeStage1 = hex("E1")
+    val cmdChargeStage2 = hex("E2")
     val cmdHistoryCount = hex("E7 01")
     val cmdBatteryType = hex("E8 01")
     val cmdSocCurve = hex("E9 01")
@@ -68,11 +90,22 @@ object Bm2Protocol {
         return cipher(Cipher.ENCRYPT_MODE).doFinal(padded)
     }
 
+    /**
+     * V9 history captures show that every 16-byte BLE/AES block is encrypted with a
+     * fresh all-zero IV. Single-block packets are unchanged by this distinction.
+     */
     fun decrypt(encrypted: ByteArray): ByteArray {
         require(encrypted.isNotEmpty() && encrypted.size % 16 == 0) {
             "BM2 ciphertext must contain complete AES blocks"
         }
-        return cipher(Cipher.DECRYPT_MODE).doFinal(encrypted)
+        val output = ByteArray(encrypted.size)
+        var offset = 0
+        while (offset < encrypted.size) {
+            val clear = cipher(Cipher.DECRYPT_MODE).doFinal(encrypted, offset, 16)
+            clear.copyInto(output, destinationOffset = offset)
+            offset += 16
+        }
+        return output
     }
 
     fun parseLive(data: ByteArray): LiveData? {
@@ -89,7 +122,6 @@ object Bm2Protocol {
         }.getOrNull()
     }
 
-    /** Response according to the reverse-engineering report: FE FE E5 VV VV VV VV ... */
     fun parseFirmwareVersion(data: ByteArray): FirmwareInfo? {
         if (data.size < 7) return null
         val marker = data.indexOfSequence(byteArrayOf(0xfe.toByte(), 0xfe.toByte(), 0xe5.toByte()))
@@ -99,10 +131,9 @@ object Bm2Protocol {
             ((data[offset + 1].toLong() and 0xffL) shl 16) or
             ((data[offset + 2].toLong() and 0xffL) shl 8) or
             (data[offset + 3].toLong() and 0xffL)
-        val versionHex = data.copyOfRange(offset, offset + 4).toHex()
         return FirmwareInfo(
             version = version,
-            versionHex = versionHex,
+            versionHex = data.copyOfRange(offset, offset + 4).toHex(),
             rawHex = data.toHex(),
         )
     }
@@ -127,6 +158,17 @@ object Bm2Protocol {
         )
     }
 
+    fun batteryTypeLabel(info: BatteryTypeInfo?): String = when (info?.typeNormalized) {
+        1 -> "Gewöhnliche 12-V-Blei-Säure-Batterie"
+        2 -> "AGM-Batterie"
+        3 -> when (info.customTypeNormalized) {
+            1 -> "Benutzerdefiniert · intelligenter Batteriealgorithmus"
+            2 -> "Benutzerdefiniert · Spannung entspricht Leistung"
+            else -> "Benutzerdefinierter Akku"
+        }
+        else -> "Batterietyp unbekannt"
+    }
+
     fun socCurvePartNumber(data: ByteArray): Int? {
         if (data.size < 4 || data[0] != 0xE9.toByte() || data[1] != 0x01.toByte() || data[2] != 0x00.toByte()) {
             return null
@@ -138,13 +180,6 @@ object Bm2Protocol {
         }
     }
 
-    /**
-     * Diagnostic parser for the two E9 01 curve packets.
-     * The report confirms 11 values encoded as three hex nibbles each and accepted in
-     * the 10.0..16.0 V range. It does not document the exact nibble offset within the
-     * assembled response, so this parser intentionally searches for the first plausible
-     * run of 11 values. Raw packet hex is always retained for later validation.
-     */
     fun parseSocCurve(part1: ByteArray, part2: ByteArray): SocCurveInfo {
         val raw1 = part1.toHex()
         val raw2 = part2.toHex()
@@ -172,12 +207,12 @@ object Bm2Protocol {
                     values += raw / 100f
                 }
                 if (plausible) {
-                    val mode = if (candidateIndex == 0) "raw payload" else "payload with trailing AES zero bytes ignored for heuristic"
+                    val mode = if (candidateIndex == 0) "raw payload" else "payload without AES zero padding"
                     return SocCurveInfo(
                         voltages = values,
                         rawPart1Hex = raw1,
                         rawPart2Hex = raw2,
-                        parseNote = "Heuristic: 11 plausible 3-nibble values at nibble offset $start ($mode)",
+                        parseNote = "11 plausible 3-nibble values at nibble offset $start ($mode)",
                     )
                 }
             }
@@ -201,20 +236,23 @@ object Bm2Protocol {
         )
     }
 
+    /**
+     * Real V9 capture: 16-byte header total from FF FF FE, followed by four-byte
+     * samples VVV K YYY E. History is newest-first. Event 2 = engine start,
+     * event 3 = engine stop. For event 2, YYY matched the measured crank voltage.
+     */
     fun parseHistoryTransfer(data: ByteArray): HistoryTransfer? {
         val start = data.indexOfSequence(HISTORY_START)
         val end = data.indexOfSequence(HISTORY_END, fromIndex = if (start >= 0) start + HISTORY_START.size else 0)
         if (start < 0 || end <= start) return null
 
-        val sampleStart = start + HISTORY_START.size + HISTORY_HEADER_BYTES
+        val sampleStart = start + HISTORY_HEADER_TOTAL_BYTES
         if (sampleStart > end) return null
 
-        val headerEnd = minOf(sampleStart, data.size)
-        val headerHex = data.copyOfRange(start, headerEnd).toHex()
+        val headerHex = data.copyOfRange(start, minOf(sampleStart, data.size)).toHex()
         val payload = data.copyOfRange(sampleStart, end)
         val completeBytes = payload.size - (payload.size % HISTORY_SAMPLE_BYTES)
         val trailingBytes = payload.size - completeBytes
-
         val samples = ArrayList<HistorySample>(completeBytes / HISTORY_SAMPLE_BYTES)
         var zeroBlocks = 0
 
@@ -230,7 +268,8 @@ object Bm2Protocol {
             }
 
             val voltageRaw = (b0 shl 4) or (b1 shr 4)
-            val unknown16 = ((b1 and 0x0f) shl 12) or (b2 shl 4) or (b3 shr 4)
+            val unknownNibble = b1 and 0x0f
+            val secondaryRaw = (b2 shl 4) or (b3 shr 4)
             val rawValue = ((b0.toLong() and 0xff) shl 24) or
                 ((b1.toLong() and 0xff) shl 16) or
                 ((b2.toLong() and 0xff) shl 8) or
@@ -239,7 +278,9 @@ object Bm2Protocol {
             samples += HistorySample(
                 slotIndex = offset / HISTORY_SAMPLE_BYTES,
                 voltage = voltageRaw / 100f,
-                unknown16 = unknown16,
+                unknownNibble = unknownNibble,
+                secondaryRaw = secondaryRaw,
+                secondaryVoltage = secondaryRaw / 100f,
                 eventType = b3 and 0x0f,
                 rawValue = rawValue,
             )
@@ -254,21 +295,83 @@ object Bm2Protocol {
         )
     }
 
+    fun parseCrankTest(data: ByteArray): CrankTestInfo? {
+        val start = data.indexOfSequence(CRANK_START)
+        val end = data.indexOfSequence(HISTORY_END, fromIndex = if (start >= 0) start + 2 else 0)
+        if (start < 0 || end <= start) return null
+        val body = data.copyOfRange(start, end)
+        val h = body.toHex()
+        if (h.length < 12) return null
+        return runCatching {
+            val block = h.substring(4, 8).toInt(16)
+            val crankRaw = h.substring(8, 11).toInt(16)
+            val status = h.substring(11, 12).toInt(16)
+            val curveText = h.substring(12)
+            val curve = ArrayList<Float>(curveText.length / 3)
+            var pos = 0
+            while (pos + 3 <= curveText.length) {
+                curve += curveText.substring(pos, pos + 3).toInt(16) / 100f
+                pos += 3
+            }
+            CrankTestInfo(
+                block = block,
+                crankVoltage = crankRaw / 100f,
+                status = status,
+                curve = curve,
+                curveMinimum = curve.minOrNull(),
+                rawHex = data.copyOfRange(start, minOf(end + 3, data.size)).toHex(),
+            )
+        }.getOrNull()
+    }
+
+    fun estimatedCrankAgeSeconds(block: Int, live: LiveData?): Float? {
+        live ?: return null
+        // Corrected V9 interpretation: timeB/timeC are 25 Hz ticks, not seconds.
+        val seconds = block * 120f - (live.timeC / 25f) + (live.timeB / 25f)
+        return max(0f, seconds)
+    }
+
+    fun isChargeStage1Ack(data: ByteArray): Boolean =
+        data.size >= 3 && data[0] == 0xFE.toByte() && data[1] == 0xFE.toByte() && data[2] == 0xFE.toByte()
+
+    fun parseChargeTest(data: ByteArray): ChargeTestInfo? {
+        if (data.size < 5 || data[0] != 0xFE.toByte() || isChargeStage1Ack(data)) return null
+        val h = data.toHex()
+        if (h.length < 10) return null
+        return runCatching {
+            ChargeTestInfo(
+                status = h.substring(2, 4).toInt(16),
+                idleVoltage = h.substring(4, 7).toInt(16) / 100f,
+                highVoltage = h.substring(7, 10).toInt(16) / 100f,
+                rawHex = data.toHex(),
+            )
+        }.getOrNull()
+    }
+
+    fun eventName(eventType: Int): String = when (eventType) {
+        0 -> "Messpunkt"
+        2 -> "Motorstart"
+        3 -> "Motor aus"
+        else -> "Ereignis $eventType"
+    }
+
     fun toHex(data: ByteArray): String = data.toHex()
 
     private fun cipher(mode: Int): Cipher = Cipher.getInstance("AES/CBC/NoPadding").apply {
-        init(mode, SecretKeySpec(Bm2Protocol.key, "AES"), IvParameterSpec(Bm2Protocol.iv))
+        init(mode, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
     }
 
     private fun hex(value: String): ByteArray = value
         .replace(" ", "")
         .chunked(2)
+        .filter { it.length == 2 }
         .map { it.toInt(16).toByte() }
         .toByteArray()
 
     private val HISTORY_START = byteArrayOf(0xff.toByte(), 0xff.toByte(), 0xfe.toByte())
     private val HISTORY_END = byteArrayOf(0xff.toByte(), 0xfe.toByte(), 0xfe.toByte())
-    private const val HISTORY_HEADER_BYTES = 16
+    private val CRANK_START = byteArrayOf(0xf4.toByte(), 0xff.toByte())
+    private const val HISTORY_HEADER_TOTAL_BYTES = 16
     private const val HISTORY_SAMPLE_BYTES = 4
     private const val SOC_CURVE_POINTS = 11
     private const val SOC_CURVE_MIN_RAW = 1000
