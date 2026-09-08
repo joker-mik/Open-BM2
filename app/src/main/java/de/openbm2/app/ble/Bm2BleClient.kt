@@ -20,6 +20,8 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import de.openbm2.app.protocol.BatteryTypeInfo
 import de.openbm2.app.protocol.Bm2Protocol
+import de.openbm2.app.protocol.ChargeTestInfo
+import de.openbm2.app.protocol.CrankTestInfo
 import de.openbm2.app.protocol.FirmwareInfo
 import de.openbm2.app.protocol.HistorySample
 import de.openbm2.app.protocol.LiveData
@@ -41,6 +43,7 @@ data class Bm2State(
     val connecting: Boolean = false,
     val connected: Boolean = false,
     val deviceName: String? = null,
+    val deviceAddress: String? = null,
     val devices: List<ScanDevice> = emptyList(),
     val live: LiveData? = null,
     val historyCount: Int? = null,
@@ -60,6 +63,13 @@ data class Bm2State(
     val batteryConfigStatus: String = "Noch nicht gelesen",
     val e9Part1Hex: String = "",
     val e9Part2Hex: String = "",
+    val crankTest: CrankTestInfo? = null,
+    val crankLoading: Boolean = false,
+    val crankEstimatedAgeSeconds: Float? = null,
+    val chargeTest: ChargeTestInfo? = null,
+    val chargePhase: Int = 0,
+    val chargeStatusText: String = "Bereit",
+    val chargeStage2StartedAtMillis: Long? = null,
     val statusText: String = "Bereit",
     val debugLine: String = "",
 )
@@ -74,9 +84,15 @@ class Bm2BleClient(private val context: Context) {
     private var gatt: BluetoothGatt? = null
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
     private var notifyCharacteristic: BluetoothGattCharacteristic? = null
+
     private var historyMode = false
+    private var pendingHistoryRequest: Int? = null
     private var lastHistoryProgressBytes = 0
     private val historyBuffer = ByteArrayOutputStream()
+
+    private var crankMode = false
+    private val crankBuffer = ByteArrayOutputStream()
+
     private var socCurvePart1: ByteArray? = null
     private var socCurvePart2: ByteArray? = null
     private var firmwareInfo: FirmwareInfo? = null
@@ -127,30 +143,27 @@ class Bm2BleClient(private val context: Context) {
             connecting = true,
             connected = false,
             deviceName = device.name,
+            deviceAddress = device.address,
             statusText = "Verbinde …",
         )
         gatt = device.device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
     }
 
     fun readHistory(maxPoints: Int? = null) {
-        if (!_state.value.connected || historyMode) return
-
+        if (!_state.value.connected || historyMode || crankMode || _state.value.chargePhase != 0) return
         val available = _state.value.historyCount
         if (available == null) {
+            pendingHistoryRequest = maxPoints ?: ALL_HISTORY
             send(Bm2Protocol.cmdHistoryCount)
             _state.value = _state.value.copy(statusText = "Lese History-Anzahl …")
             return
         }
-
-        val requested = when (maxPoints) {
-            null -> available
-            else -> maxPoints.coerceAtLeast(1).coerceAtMost(available)
-        }
+        val requested = if (maxPoints == null) available else maxPoints.coerceIn(1, available)
         requestHistory(requested)
     }
 
     fun readBatteryConfig() {
-        if (!_state.value.connected || historyMode) return
+        if (!_state.value.connected || historyMode || crankMode || _state.value.chargePhase != 0) return
         socCurvePart1 = null
         socCurvePart2 = null
         firmwareInfo = null
@@ -163,9 +176,32 @@ class Bm2BleClient(private val context: Context) {
             e9Part1Hex = "",
             e9Part2Hex = "",
         )
-        // Deliberately serialize E5 -> E8 -> E9. The BM2 uses WRITE_NO_RESPONSE and
-        // back-to-back commands can otherwise race on some devices.
         send(Bm2Protocol.cmdVersion)
+    }
+
+    fun readCrankTest() {
+        if (!_state.value.connected || historyMode || crankMode || _state.value.chargePhase != 0) return
+        crankMode = true
+        crankBuffer.reset()
+        _state.value = _state.value.copy(
+            crankLoading = true,
+            crankTest = null,
+            crankEstimatedAgeSeconds = null,
+            statusText = "Lese letzten Startvorgang …",
+        )
+        send(Bm2Protocol.cmdCrankTest)
+    }
+
+    fun startChargeTest() {
+        if (!_state.value.connected || historyMode || crankMode || _state.value.chargePhase != 0) return
+        _state.value = _state.value.copy(
+            chargeTest = null,
+            chargePhase = 1,
+            chargeStatusText = "Leerlaufmessung wird vorbereitet …",
+            chargeStage2StartedAtMillis = null,
+            statusText = "Ladetest läuft",
+        )
+        send(Bm2Protocol.cmdChargeStage1)
     }
 
     fun disconnect() {
@@ -175,6 +211,8 @@ class Bm2BleClient(private val context: Context) {
             connecting = false,
             historyLoading = false,
             batteryConfigLoading = false,
+            crankLoading = false,
+            chargePhase = 0,
             statusText = "Getrennt",
         )
     }
@@ -194,19 +232,16 @@ class Bm2BleClient(private val context: Context) {
                 }
 
                 BluetoothProfile.STATE_DISCONNECTED -> {
+                    resetModes()
                     writeCharacteristic = null
                     notifyCharacteristic = null
-                    historyMode = false
-                    historyBuffer.reset()
-                    lastHistoryProgressBytes = 0
-                    socCurvePart1 = null
-                    socCurvePart2 = null
-                    firmwareInfo = null
                     _state.value = _state.value.copy(
                         connected = false,
                         connecting = false,
                         historyLoading = false,
                         batteryConfigLoading = false,
+                        crankLoading = false,
+                        chargePhase = 0,
                         statusText = "Verbindung getrennt ($status)",
                     )
                 }
@@ -243,8 +278,9 @@ class Bm2BleClient(private val context: Context) {
                 _state.value = _state.value.copy(
                     connected = true,
                     connecting = false,
-                    statusText = "BM2 verbunden – warte auf Livedaten",
+                    statusText = "BM2 verbunden – lade 24-h-History",
                 )
+                pendingHistoryRequest = AUTO_HISTORY_POINTS
                 send(Bm2Protocol.cmdHistoryCount)
             } else {
                 _state.value = _state.value.copy(statusText = "Notifications konnten nicht aktiviert werden: $status")
@@ -273,13 +309,49 @@ class Bm2BleClient(private val context: Context) {
 
         debug(
             "RX enc=${Bm2Protocol.toHex(encrypted)} plain=${Bm2Protocol.toHex(plain)}",
-            updateUi = !historyMode,
+            updateUi = !historyMode && !crankMode,
         )
 
         Bm2Protocol.parseLive(plain)?.let { live ->
-            val statusText = if (_state.value.historyLoading) _state.value.statusText else "Livedaten empfangen"
-            _state.value = _state.value.copy(live = live, statusText = statusText)
+            val keepStatus = _state.value.historyLoading || _state.value.crankLoading || _state.value.chargePhase != 0
+            _state.value = _state.value.copy(
+                live = live,
+                statusText = if (keepStatus) _state.value.statusText else "Livedaten empfangen",
+            )
             return
+        }
+
+        if (crankMode || plain.indexOfSequence(CRANK_START) >= 0) {
+            if (!crankMode) {
+                crankMode = true
+                crankBuffer.reset()
+            }
+            crankBuffer.write(plain)
+            val all = crankBuffer.toByteArray()
+            if (all.indexOfSequence(TRANSFER_END) >= 0) finishCrank(all)
+            return
+        }
+
+        if (_state.value.chargePhase == 1 && Bm2Protocol.isChargeStage1Ack(plain)) {
+            _state.value = _state.value.copy(
+                chargePhase = 2,
+                chargeStatusText = "Jetzt auf ca. 2500 U/min erhöhen und etwa 5 s halten …",
+                chargeStage2StartedAtMillis = System.currentTimeMillis(),
+            )
+            send(Bm2Protocol.cmdChargeStage2)
+            return
+        }
+
+        if (_state.value.chargePhase == 2) {
+            Bm2Protocol.parseChargeTest(plain)?.let { result ->
+                _state.value = _state.value.copy(
+                    chargeTest = result,
+                    chargePhase = 0,
+                    chargeStatusText = if (result.status == 1) "Ladesystem in Ordnung" else "Ladesystem prüfen",
+                    statusText = "Ladetest abgeschlossen",
+                )
+                return
+            }
         }
 
         Bm2Protocol.parseFirmwareVersion(plain)?.let { info ->
@@ -297,7 +369,7 @@ class Bm2BleClient(private val context: Context) {
         Bm2Protocol.parseBatteryType(plain)?.let { typeInfo ->
             _state.value = _state.value.copy(
                 batteryType = typeInfo,
-                batteryConfigStatus = firmwarePrefix() + "E8 gelesen; lese E9 SOC-Kennlinie …",
+                batteryConfigStatus = firmwarePrefix() + "E8 gelesen; lese E9 Kennlinie …",
             )
             send(Bm2Protocol.cmdSocCurve)
             return
@@ -332,24 +404,25 @@ class Bm2BleClient(private val context: Context) {
             return
         }
 
-        if (plain.size >= 2 && plain[0] == 0xE9.toByte() && plain[1] == 0x01.toByte()) {
-            _state.value = _state.value.copy(
-                batteryConfigStatus = firmwarePrefix() + "Unbekannte E9-Antwort: ${Bm2Protocol.toHex(plain)}",
-                batteryConfigLoading = false,
-            )
-            return
-        }
-
         Bm2Protocol.parseHistoryCount(plain)?.let { count ->
             _state.value = _state.value.copy(
                 historyCount = count,
-                statusText = if (_state.value.historyLoading) _state.value.statusText else "BM2 verbunden – $count History-Punkte verfügbar",
+                statusText = "BM2 verbunden – $count History-Slots verfügbar",
             )
+            val pending = pendingHistoryRequest
+            pendingHistoryRequest = null
+            if (pending != null && count > 0) {
+                val requested = if (pending == ALL_HISTORY) count else pending.coerceIn(1, count)
+                requestHistory(requested)
+            }
             return
         }
 
         if (historyMode || plain.indexOfSequence(HISTORY_START) >= 0) {
-            historyMode = true
+            if (!historyMode) {
+                historyMode = true
+                historyBuffer.reset()
+            }
             historyBuffer.write(plain)
 
             val received = historyBuffer.size()
@@ -367,8 +440,26 @@ class Bm2BleClient(private val context: Context) {
             }
 
             val all = historyBuffer.toByteArray()
-            if (all.indexOfSequence(HISTORY_END) >= 0) finishHistory(all)
+            if (all.indexOfSequence(TRANSFER_END) >= 0) finishHistory(all)
         }
+    }
+
+    private fun finishCrank(raw: ByteArray) {
+        val parsed = Bm2Protocol.parseCrankTest(raw)
+        crankMode = false
+        crankBuffer.reset()
+        if (parsed == null) {
+            _state.value = _state.value.copy(crankLoading = false, statusText = "Starttest konnte nicht dekodiert werden")
+            return
+        }
+        val age = Bm2Protocol.estimatedCrankAgeSeconds(parsed.block, _state.value.live)
+        _state.value = _state.value.copy(
+            crankTest = parsed,
+            crankLoading = false,
+            crankEstimatedAgeSeconds = age,
+            statusText = "Starttest gelesen",
+        )
+        debug("Crank complete block=${parsed.block} voltage=${parsed.crankVoltage} status=${parsed.status} curve=${parsed.curve.size} age=$age")
     }
 
     private fun firmwarePrefix(): String = firmwareInfo?.let {
@@ -391,10 +482,6 @@ class Bm2BleClient(private val context: Context) {
         lastHistoryProgressBytes = 0
 
         val requested = _state.value.historyRequestedCount
-        val quality = buildString {
-            if (parsed.zeroBlocks > 0) append(" · ${parsed.zeroBlocks} Nullblöcke")
-            if (parsed.trailingBytes > 0) append(" · ${parsed.trailingBytes} Restbytes")
-        }
         _state.value = _state.value.copy(
             history = parsed.samples,
             historyLoading = false,
@@ -404,9 +491,13 @@ class Bm2BleClient(private val context: Context) {
             historyTrailingBytes = parsed.trailingBytes,
             historyHeaderHex = parsed.headerHex,
             historyRawSaved = rawSaved,
-            statusText = "History fertig: ${parsed.samples.size}${requested?.let { "/$it" } ?: ""} Punkte$quality",
+            statusText = "History fertig: ${parsed.samples.size}${requested?.let { "/$it" } ?: ""} Punkte",
         )
         debug("History complete raw=${rawTransfer.size} samples=${parsed.samples.size} zeroBlocks=${parsed.zeroBlocks} trailing=${parsed.trailingBytes} header=${parsed.headerHex}")
+
+        if (_state.value.batteryType == null && !_state.value.batteryConfigLoading) {
+            readBatteryConfig()
+        }
     }
 
     private fun abortHistory(message: String) {
@@ -486,12 +577,19 @@ class Bm2BleClient(private val context: Context) {
         gatt = null
         writeCharacteristic = null
         notifyCharacteristic = null
-        historyMode = false
-        historyBuffer.reset()
-        lastHistoryProgressBytes = 0
+        resetModes()
         socCurvePart1 = null
         socCurvePart2 = null
         firmwareInfo = null
+    }
+
+    private fun resetModes() {
+        historyMode = false
+        pendingHistoryRequest = null
+        historyBuffer.reset()
+        lastHistoryProgressBytes = 0
+        crankMode = false
+        crankBuffer.reset()
     }
 
     private fun hasBlePermissions(): Boolean {
@@ -513,13 +611,16 @@ class Bm2BleClient(private val context: Context) {
         private const val MAX_HISTORY_TRANSFER_BYTES = 8 * 1024 * 1024
         private const val HISTORY_PROGRESS_STEP_BYTES = 4 * 1024
         private const val HISTORY_RAW_FILENAME = "bm2-history-last.bin"
+        private const val AUTO_HISTORY_POINTS = 720
+        private const val ALL_HISTORY = Int.MAX_VALUE
         private val acceptedNames = setOf("Battery Monitor", "ZX-1689", "Li Battery Monitor")
         private val SERVICE_UUID = UUID.fromString("0000FFF0-0000-1000-8000-00805F9B34FB")
         private val WRITE_UUID = UUID.fromString("0000FFF3-0000-1000-8000-00805F9B34FB")
         private val NOTIFY_UUID = UUID.fromString("0000FFF4-0000-1000-8000-00805F9B34FB")
         private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
         private val HISTORY_START = byteArrayOf(0xff.toByte(), 0xff.toByte(), 0xfe.toByte())
-        private val HISTORY_END = byteArrayOf(0xff.toByte(), 0xfe.toByte(), 0xfe.toByte())
+        private val CRANK_START = byteArrayOf(0xf4.toByte(), 0xff.toByte())
+        private val TRANSFER_END = byteArrayOf(0xff.toByte(), 0xfe.toByte(), 0xfe.toByte())
     }
 }
 
