@@ -10,12 +10,9 @@ Konfidenzsprache: **Bestaetigt**, **Glaube ich**, **Unsicher**, **Weiss ich nich
 
 1. [Grundlage, Hardware, BLE und AES](00_04.md)
 2. [Advertising und F5-Livedaten](05_06.md)
-3. [Befehle, Firmware, Crank und History](07_10.md)
-4. [Batterietyp, SOC-Kennlinie und Ladetest](11_13.md)
-5. [MEMS, reale Zeitreihe und Original-App](14_16.md)
-6. [Advertising-first-Architektur, Datenmodell und Fehlerstrategie](17_19.md)
-7. [OTA, Varianten und offene Felder](20_22.md)
-8. [Naechste Schritte, Referenzen und Schlussfolgerung](23_25.md)
+3. [Befehle, Firmware, Crank, History, Batterietyp, SOC und Ladetest](07_13.md)
+4. [MEMS, reale Zeitreihe, Original-App, Advertising-first-Architektur und Datenmodell](14_19.md)
+5. [OTA, Varianten, offene Felder und naechste Schritte](20_25.md)
 
 ## Leitentscheidung fuer Open BM2
 
