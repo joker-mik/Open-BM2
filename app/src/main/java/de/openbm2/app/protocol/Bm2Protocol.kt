@@ -11,6 +11,7 @@ data class LiveData(
     val soc: Int,
     val timeB: Int,
     val timeC: Int,
+    val activityFlag: Int = 0,
 )
 
 data class FirmwareInfo(
@@ -118,6 +119,7 @@ object Bm2Protocol {
                 soc = h.substring(6, 8).toInt(16),
                 timeB = h.substring(8, 12).toInt(16),
                 timeC = h.substring(12, 16).toInt(16),
+                activityFlag = if (data.size > 8) data[8].toInt() and 0xff else 0,
             )
         }.getOrNull()
     }
@@ -348,7 +350,7 @@ object Bm2Protocol {
     }
 
     fun eventName(eventType: Int): String = when (eventType) {
-        0 -> "Messpunkt"
+        0, 1 -> "Messpunkt"
         2 -> "Motorstart"
         3 -> "Motor aus"
         else -> "Ereignis $eventType"
