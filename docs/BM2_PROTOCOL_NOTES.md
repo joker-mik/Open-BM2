@@ -1,6 +1,6 @@
 # Open BM2 – Protokoll- und Entwicklungsnotizen
 
-Stand: 2026-09-08
+Stand: 2026-09-09
 
 Dieses Dokument sammelt die bisher bekannten technischen Details zum BM2 und trennt bewusst zwischen bestätigten Erkenntnissen, plausiblen Annahmen und offenen Punkten. Es soll beim Weiterentwickeln von Open-BM2 als technische Referenz dienen.
 
@@ -348,6 +348,8 @@ eventType    = byte3 & 0x0F
 **Bestätigt:** Bei Start-Ereignissen (`E=2`) hat `YYY` in einem realen Capture zur gemessenen Startspannung gepasst.
 
 **Unsicher:** Bedeutung von `K` und Bedeutung von `YYY` bei allen anderen Ereignistypen.
+
+**Unsicher:** Ob die interne Erkennung von `E=2`/`E=3` ausschließlich aus dem Spannungsverlauf entsteht oder zusätzlich den im BM2 vorhandenen MEMS-Beschleunigungssensor verwendet. Der Sensor ist hardwareseitig belegt; eine direkte Zuordnung zur OEM-Ereignislogik ist bisher nicht nachgewiesen. Siehe Abschnitt 19.
 
 ## 7.6 Reihenfolge und Zeitbasis
 
@@ -777,6 +779,9 @@ UnknownFrame
 7. Ereignistypen außer `0`, `2`, `3` sammeln.
 8. E8/E9 mit verschiedenen Batterietyp-Einstellungen vergleichen.
 9. E1/E2 vollständig mit Hersteller-App mitschneiden.
+10. Beschleunigungssensor gezielt testen: konstante Versorgung + Vibration sowie Spannungsprofil ohne Bewegung gegeneinander vergleichen.
+11. Prüfen, ob MEMS-Bewegung `timeC`, F5-Status oder History-Events beeinflusst.
+12. In V8/V9-Firmware nach I2C-Zugriffen auf Adresse `0x18` sowie P0.4/P0.5/P0.1 suchen.
 
 ## BM6/BM200/BT2020
 
@@ -795,6 +800,7 @@ UnknownFrame
 
 - haxrob: „BM2 – Reversing the BLE protocol of the BM2 Battery Monitor“
 - KrystianD: `bm2-battery-monitor` auf GitHub
+- FREESCALE009: `bm2-cc2541` auf GitHub – CC2541-/BM2-Hardware, ADC P0.7 und MEMS-I2C-Beispielcode
 - JeffWDH: `bm6-battery-monitor` auf GitHub
 - tarball.ca: „Reverse engineering the BM6 BLE battery monitor“
 - Waldmensch1: `BatteryGuard` auf GitHub, BM6/BM200/intAct Battery Guard
@@ -811,3 +817,147 @@ Wenn nur fünf Dinge hängen bleiben sollen:
 3. **History:** `E7 01` -> Count, `E3 ...count` -> Transfer, 16-Byte-Header, 4-Byte-Samples `VVV/K/YYY/E`, newest-first.
 4. **Start:** `E6 01`, Antwort ab `F4 FF`; nie ohne Timeout auf einen Endmarker warten.
 5. **BM6 ist nicht einfach BM2:** gleiche GATT-UUIDs, aber anderer AES-Key und anderes Live-Protokoll (`D1 55 07`, Temperatur im Frame).
+
+---
+
+# 19. Hardware: Beschleunigungssensor / MEMS
+
+## 19.1 Hardware-Nachweis
+
+**Bestätigt durch das öffentliche Projekt `FREESCALE009/bm2-cc2541`:** Mindestens eine BM2-Hardwarevariante enthält neben dem CC2541 und dem Spannungsteiler einen über I2C erreichbaren MEMS-Beschleunigungssensor. Das Projekt beschreibt ihn als Bosch-BMA250E-kompatibel und enthält auf realer BM2-Hardware getesteten I2C-Code.
+
+Belegte Leitungen der untersuchten Hardware:
+
+```text
+CC2541 P0.4 -> MEMS SCL
+CC2541 P0.5 -> MEMS SDA
+CC2541 P0.1 -> MEMS INTA   (laut Hardwarebeschreibung des Projekts)
+CC2541 P0.7 -> Batterie-Spannungsteiler / ADC
+```
+
+Der Beispielcode verwendet für den MEMS die 7-Bit-I2C-Adresse `0x18`. Auf dem Bus erscheinen deshalb die 8-Bit-Adressbytes:
+
+```text
+0x30 = write  (0x18 << 1)
+0x31 = read   (0x18 << 1 | 1)
+```
+
+## 19.2 Identifikation und Register
+
+**Bestätigt im öffentlichen BM2-I2C-Beispielcode:** Zuerst wird Register `0x00` gelesen. Bei Chip-ID `0xFA` wird der Sensor als BMA250E-kompatible Variante behandelt.
+
+Konfiguration dieses Pfads:
+
+```text
+Register 0x0F = 0x05  -> Beschleunigungsbereich +/-4 g
+Register 0x10 = 0x0D  -> Bandbreite 250 Hz
+Register 0x11 = 0x00  -> Normal Mode
+```
+
+Regelmäßig gelesene Werte:
+
+```text
+0x02 / 0x03 -> X-Achse LSB/MSB
+0x04 / 0x05 -> Y-Achse LSB/MSB
+0x06 / 0x07 -> Z-Achse LSB/MSB
+0x08        -> interne Sensortemperatur
+```
+
+Das öffentliche Beispiel liest diese Werte einmal pro Sekunde und legt X/Y/Z, Temperatur und Sensor-ID in den BLE-Advertising-Daten ab. Damit ist nachgewiesen, dass der Sensor auf der BM2-Platine elektrisch angebunden und vom CC2541 aus auslesbar ist.
+
+**Wichtig:** Der Beispielcode enthält zusätzlich einen zweiten Registerpfad für eine andere/kompatible MEMS-Variante, falls die Chip-ID nicht `0xFA` ist. Deshalb sollte für Produktionsgeräte nicht blind angenommen werden, dass jede Hardwarecharge exakt denselben Bosch-Chip trägt.
+
+## 19.3 Wird der Sensor von der originalen BM2-Firmware ausgewertet?
+
+**Weiß ich nicht / derzeit nicht bewiesen.**
+
+Der Hardware-Nachweis ist deutlich stärker als der Nachweis der OEM-Softwarefunktion. Der Autor des öffentlichen Projekts vermutet, dass der Beschleunigungssensor zur Erkennung von Motorvibrationen verwendet wird. Diese Aussage ist dort ausdrücklich eine Vermutung und kein Beleg für die originale Leagend/BM2-Firmware.
+
+Unsere bisherige statische Untersuchung der heruntergeladenen V8-Images A/B hat keine lesbaren Strings wie `BMA`, `MEMS`, `accelerometer`, `motion`, `vibration` oder `I2C` ergeben. Das ist bei einem kompilierten/gestrippten CC2541-8051-Image allerdings **kein Gegenbeweis**. Die relevanten Zugriffe können vollständig als Maschinenkode ohne Symbole vorliegen.
+
+Im bisher entschlüsselten OEM-BLE-Protokoll wurde ebenfalls noch kein direktes X/Y/Z-Feld gefunden:
+
+```text
+F5 -> Spannung, Status, SOC, timeB, timeC
+E3/E7 -> History
+E6 -> Start-/Crank-Daten
+E1/E2 -> Ladetest
+```
+
+Falls die OEM-Firmware den MEMS nutzt, geschieht das nach heutigem Kenntnisstand wahrscheinlich **intern im Gerät** und nicht als direkt übertragener Beschleunigungswert.
+
+## 19.4 Mögliche Funktionen des MEMS
+
+Folgende Verwendungen sind technisch plausibel, aber nicht bestätigt:
+
+1. **Wake/Sleep-Steuerung:** Bewegung weckt den BM2 oder verhindert Tiefschlaf.
+2. **Motorlauf-/Fahrterkennung:** Vibrationen helfen, laufenden Motor bzw. Fahrzeugbewegung von einem externen Ladegerät zu unterscheiden.
+3. **Plausibilisierung von Start/Stop:** Spannungseinbruch/-anstieg wird mit Bewegung kombiniert.
+4. **Diebstahl-/Bewegungserkennung:** bei manchen Produktvarianten denkbar, im untersuchten App-Protokoll bisher nicht gefunden.
+
+Gerade für `History Event 2 = Motorstart` und `Event 3 = Motor aus` ist eine Beteiligung des MEMS interessant. **Es gibt dafür bisher aber keinen Beweis.** Dass ein `Event 3` in einem 2-Minuten-Historyslot mit etwa 12,94 V gespeichert wurde, lässt allein keine Aussage über den Erkennungsmechanismus zu, weil Ereignis und regulärer Slot-Spannungswert nicht denselben exakten Zeitpunkt repräsentieren müssen.
+
+## 19.5 Bedeutung für eine Ladereglerdiagnose
+
+Für eine Diagnose wie „Ladespannung auffällig niedrig, obwohl der Motor läuft“ wäre ein belastbarer Motorlaufzustand sehr wertvoll. Eine reine Spannungsregel wie `>13 V = Motor läuft` ist ungeeignet, weil Smart-Charging-Systeme zeitweise bis in den Bereich der Batteriespannung abregeln können und ein externes Ladegerät umgekehrt hohe Spannung bei abgestelltem Motor erzeugen kann.
+
+**Glaube ich:** Falls der BM2 den MEMS tatsächlich intern zur Motorlauf-/Bewegungserkennung auswertet, könnte diese Information indirekt in History-Events, `timeC` oder einem bislang nicht verstandenen Statusfeld stecken. Das ist eine wichtige offene Forschungsrichtung für Open-BM2.
+
+## 19.6 Empfohlene Versuche zur Klärung
+
+Ein sauberer A/B-Test kann die Sensorrolle weitgehend trennen:
+
+### Test A – Vibration ohne Spannungsprofil
+
+```text
+Versorgung konstant etwa 12,6 V
+BM2 zunächst absolut ruhig
+anschließend BM2 mechanisch mit motorähnlicher Vibration anregen
+F5/timeB/timeC und anschließend History vergleichen
+```
+
+Wenn dabei Start-/Stop-Ereignisse oder ein reproduzierbarer interner Zustandswechsel entstehen, wäre eine MEMS-Beteiligung stark gestützt.
+
+### Test B – Spannungsprofil ohne Bewegung
+
+BM2 auf dem Tisch vollständig ruhig lassen und mit Labornetzteil ein Motorprofil simulieren:
+
+```text
+12,6 V -> kurzer Einbruch -> 14,4 V -> 12,6 V
+```
+
+Wenn `Event 2/3` auch ohne jede mechanische Bewegung zuverlässig erzeugt werden, ist Spannung allein mindestens ausreichend. Wenn nicht, wird die MEMS-Hypothese deutlich stärker.
+
+### Test C – Motor läuft bei niedriger Ladespannung
+
+Bei einem realen Fahrzeug einen Zeitraum erfassen, in dem der Motor sicher läuft, die Lichtmaschine/Smart-Charging-Regelung aber nur etwa `12,8...13,3 V` liefert. Danach prüfen:
+
+- bleibt ein geräteinterner Laufzustand erkennbar?
+- wann entsteht `Event 3`?
+- verändert sich `timeC`?
+- gibt es Unterschiede im F5-Status trotz gleicher Spannung?
+
+### Test D – Firmwareanalyse
+
+Für die OEM-V8/V9-Firmware gezielt nach 8051-Maschinenkode suchen, der zu den belegten Hardwarezugriffen passt:
+
+```text
+I2C-Adresse 0x18 / Busbytes 0x30, 0x31
+Port P0.4 / P0.5
+mögliche Interruptleitung P0.1
+Chip-ID-Register 0x00
+Chip-ID 0xFA
+BMA250E-Register 0x02..0x11
+```
+
+Ein belastbarer Nachweis wäre eine zusammenhängende Routine, die diese Register initialisiert/liest und deren Ergebnis anschließend in die Ereignis- oder Energiesparlogik einfließt.
+
+## 19.7 Zwischenfazit
+
+**Bestätigt:** Ein MEMS-Beschleunigungssensor ist auf untersuchter BM2-Hardware vorhanden und vom CC2541 über I2C auslesbar.
+
+**Bestätigt:** Die öffentliche Ersatzfirmware kann X/Y/Z und Sensortemperatur lesen und über BLE ausgeben.
+
+**Unsicher:** Ob und wie die originale BM2-Firmware diese Werte verwendet.
+
+**Besonders interessant:** Die Sensorhardware bietet eine plausible Erklärung dafür, wie der BM2 Motorlauf oder Bewegung auch dann erkennen könnte, wenn die Bordspannung allein keine eindeutige Aussage erlaubt. Das muss mit gezielten Versuchen oder einer tieferen 8051-Firmwareanalyse bewiesen werden.
