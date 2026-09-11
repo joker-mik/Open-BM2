@@ -1,6 +1,6 @@
 # Open BM2 - Kanonische technische Referenz
 
-Stand: 2026-09-11, Dokumentversion 3.3. Kapitel 1 bis 25 behalten ihren bisherigen Aufbau; Kapitel 26 praezisiert die Aussagen zu E9 03, MEMS-Referenzaktualisierung und den letzten zwei Startkurven. Zusaetzlich wurde Advertising Byte 15 fuer V8 erneut global nachverfolgt.
+Stand: 2026-09-11, Dokumentversion 3.4. Kapitel 14/15 wurden um die vollstaendigere MEMS-Wirkungskette und den realen V9-Schreibtischbefund ergaenzt. Die Referenz trennt jetzt klar zwischen intern verarbeiteter Bewegung und direkt uebertragenen Telegrammfeldern.
 
 Diese Referenz konsolidiert die Erkenntnisse aus V8-Firmware, V9-HCI-Snoop, BM2-3.8.0-Android-App und gezielten Original-Maschinencode-Replays. Konfidenzsprache: **Bestaetigt**, **Glaube ich**, **Unsicher**, **Weiss ich nicht**. Code-Replay ist kein Hardwaretest und kein vollstaendiger V9-Nachweis.
 
@@ -20,7 +20,9 @@ Diese Referenz konsolidiert die Erkenntnisse aus V8-Firmware, V9-HCI-Snoop, BM2-
 - Advertising Byte 13 ist **Starttest-Bewertung**, kein History-Event. Bytes 11..12 sind die gespeicherte Startspannung.
 - Advertising Byte 15 wird vom bekannten V8-Builder nicht beschrieben. Ein zunaechst auffaelliger vermeintlicher XDATA-Zugriff auf `0x18F6` bei FILE `0x7445` wurde als False Positive aufgeloest; im gesamten untersuchten V8-B-Image wurde kein direkter `MOV DPTR,#0x18F6` gefunden. **Glaube ich mit hoher Sicherheit:** Byte 15 ist reserviert und normal `0x00`; die allgemeine Pufferinitialisierung ist nicht vollstaendig nachgewiesen.
 - F5 `activityFlag=1` ist **kein sicherer Motorlaufbeweis**. Hohe gemittelte Spannung kann in V8 ohne Bewegung das Flag setzen.
-- MEMS-Bewegung liefert im geprueften Pfad einen booleschen Rueckgabewert und setzt den Inaktivitaetszaehler zurueck. Grenzen +/-13 interner Einheiten sind durch gezielte Replays geprueft; keine RPM-Messung.
+- **MEMS-Bewegung wird in V8 intern verarbeitet:** der Bewegungspruefer liefert einen booleschen Befund; bei positivem Befund wird der Inaktivitaetszaehler zurueckgesetzt. Dadurch kann die Abschaltung des internen Aktivzustands und damit `activityFlag`/Stop-History verzoegert werden.
+- **Die Bewegung selbst ist in den bisher rekonstruierten regulaeren Telegrammen nicht direkt sichtbar:** keine X/Y/Z-Werte, kein `motion`-Bit und kein uebertragener Bewegungszaehler. Nur indirekte Folgewirkungen koennen in `activityFlag` bzw. spaeterer History erscheinen.
+- Im realen V9-Schreibtischtest 2026-09-11 folgten Status 4 und `activityFlag` der Versorgungsspannung; oberhalb ungefaehr 13,35 V wurden beide aktiv, unter ungefaehr 13,25 V wieder inaktiv. Ruetteln/Bewegen bei etwa 13,25 V erzeugte keine sichtbare Aenderung der beobachteten Telegrammfelder. Daher derzeit **kein nutzbares direktes Bewegungssignal fuer die App**.
 - `E9 03` und das woertliche `E9 E3` sind im untersuchten **V8-Dispatcher nicht implementiert**. Der dortige Handler behandelt 01 und 02; kein belegter Reset. V9 bleibt gesondert zu pruefen.
 - Die letzten zwei angezeigten Startkurven werden in der Original-APK aus der lokalen Tabelle `crank_test`, sortiert nach test_time absteigend und begrenzt auf zwei, geladen. Kein Beweis fuer zwei Kurvenspeicher im BM2.
 - Im V8-Historywriter ist `K=1` konstant und `YYY=0x111` bei Normal/Stop fest aufgebaut; beim Start steht dort die gespeicherte Startspannung.
