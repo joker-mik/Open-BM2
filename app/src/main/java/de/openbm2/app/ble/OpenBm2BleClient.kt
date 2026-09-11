@@ -13,6 +13,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -40,6 +41,8 @@ data class OpenBm2State(
     val deviceName: String? = null,
     val deviceAddress: String? = null,
     val devices: List<ScanDevice> = emptyList(),
+    val scanResultCount: Int = 0,
+    val scanBm2Count: Int = 0,
     val advertisement: ReAdvertisement? = null,
     val advertisementReceivedAtMillis: Long? = null,
     val live: LiveData? = null,
@@ -89,19 +92,12 @@ class OpenBm2BleClient(private val context: Context) {
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            val device = result.device
-            val raw = result.scanRecord?.bytes
-            val adv = raw?.let { ReAdvertising.parse(it, device.address) }
-            val name = result.scanRecord?.deviceName ?: runCatching { device.name }.getOrNull() ?: if (adv != null) "BM2" else return
-            if (name !in ACCEPTED_NAMES && adv == null) return
-            val candidate = ScanDevice(name, device.address, device)
-            val merged = (_state.value.devices + candidate).distinctBy { it.address }
-            _state.value = _state.value.copy(
-                devices = merged,
-                advertisement = adv ?: _state.value.advertisement,
-                advertisementReceivedAtMillis = if (adv != null) System.currentTimeMillis() else _state.value.advertisementReceivedAtMillis,
-                statusText = "BM2 gefunden",
-            )
+            receiveScan(result)
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onBatchScanResults(results: MutableList<ScanResult>) {
+            results.forEach(::receiveScan)
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -110,18 +106,88 @@ class OpenBm2BleClient(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
+    private fun receiveScan(result: ScanResult) {
+        val old = _state.value
+        if (!old.scanning) return
+
+        val device = result.device
+        val raw = result.scanRecord?.bytes
+        val adv = raw?.let { ReAdvertising.parse(it, device.address) }
+        val advertisedName = result.scanRecord?.deviceName
+        val systemName = runCatching { device.name }.getOrNull()
+        val rawName = advertisedName ?: systemName
+        val nameLooksLikeBm2 = rawName?.let { name ->
+            ACCEPTED_NAMES.any { it.equals(name, ignoreCase = true) } ||
+                name.contains("BM2", ignoreCase = true) ||
+                name.contains("Battery Monitor", ignoreCase = true)
+        } == true
+        val isBm2 = adv != null || nameLooksLikeBm2
+        val displayName = rawName?.takeIf { it.isNotBlank() }
+            ?: if (isBm2) "BM2" else "Unbenanntes BLE-Gerät"
+        val candidate = ScanDevice(displayName, device.address, device)
+
+        val withoutSame = old.devices.filterNot { it.address.equals(device.address, ignoreCase = true) }
+        val merged = (if (isBm2) listOf(candidate) + withoutSame else withoutSame + candidate)
+            .take(MAX_SCAN_DEVICES)
+        val resultCount = old.scanResultCount + 1
+        val bm2Count = old.scanBm2Count + if (isBm2) 1 else 0
+
+        _state.value = old.copy(
+            devices = merged,
+            scanResultCount = resultCount,
+            scanBm2Count = bm2Count,
+            advertisement = adv ?: old.advertisement,
+            advertisementReceivedAtMillis = if (adv != null) System.currentTimeMillis() else old.advertisementReceivedAtMillis,
+            statusText = if (isBm2) {
+                "BM2 gefunden · BLE-Pakete $resultCount"
+            } else {
+                "BLE-Empfang $resultCount · BM2 noch nicht eindeutig erkannt"
+            },
+        )
+    }
+
+    @SuppressLint("MissingPermission")
     fun startScan() {
         if (!hasBlePermissions()) {
             _state.value = _state.value.copy(statusText = "Bluetooth-Berechtigung fehlt")
             return
         }
-        val scanner = adapter?.bluetoothLeScanner ?: run {
-            _state.value = _state.value.copy(statusText = "Bluetooth ist nicht verfügbar")
+        val bt = adapter
+        if (bt == null || !bt.isEnabled) {
+            _state.value = _state.value.copy(scanning = false, statusText = "Bluetooth ist ausgeschaltet")
+            return
+        }
+        val scanner = bt.bluetoothLeScanner ?: run {
+            _state.value = _state.value.copy(statusText = "Bluetooth-LE-Scanner ist nicht verfügbar")
             return
         }
         runCatching { scanner.stopScan(scanCallback) }
-        _state.value = _state.value.copy(scanning = true, devices = emptyList(), statusText = "Suche nach BM2 …")
-        scanner.startScan(scanCallback)
+        _state.value = _state.value.copy(
+            scanning = true,
+            devices = emptyList(),
+            scanResultCount = 0,
+            scanBm2Count = 0,
+            statusText = "Suche nach BM2 …",
+        )
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setReportDelay(0L)
+            .build()
+        runCatching {
+            scanner.startScan(emptyList(), settings, scanCallback)
+        }.onFailure { error ->
+            _state.value = _state.value.copy(scanning = false, statusText = "Scan konnte nicht gestartet werden: ${error.message ?: error.javaClass.simpleName}")
+            return
+        }
+
+        handler.postDelayed({
+            val current = _state.value
+            if (current.scanning && current.scanResultCount == 0) {
+                _state.value = current.copy(
+                    statusText = "Noch kein BLE-Paket empfangen · Bluetooth/Nearby-Berechtigung prüfen",
+                )
+            }
+        }, SCAN_DIAGNOSTIC_DELAY_MS)
     }
 
     @SuppressLint("MissingPermission")
@@ -356,6 +422,8 @@ class OpenBm2BleClient(private val context: Context) {
         private const val KEY_HISTORY_UPDATED = "history_updated"
         private const val HISTORY_RAW_FILENAME = "bm2-history-last.bin"
         private const val MAX_HISTORY_TRANSFER_BYTES = 8 * 1024 * 1024
+        private const val MAX_SCAN_DEVICES = 40
+        private const val SCAN_DIAGNOSTIC_DELAY_MS = 8000L
         private const val ALL_HISTORY = Int.MAX_VALUE
         private const val CRANK_TIMEOUT_MS = 3000L
         private const val CRANK_QUIET_WINDOW_MS = 250L
