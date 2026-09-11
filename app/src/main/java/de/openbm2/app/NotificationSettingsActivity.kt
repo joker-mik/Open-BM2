@@ -126,11 +126,27 @@ private fun NotificationSettingsScreen(onBack: () -> Unit) {
             )
         }
 
+        SettingCard(
+            title = "Ladespannung ungenuegend",
+            checked = config.insufficientChargingEnabled,
+            onChecked = { save(config.copy(insufficientChargingEnabled = it)) },
+        ) {
+            Text("Warnung, wenn BM2-Aktivzustand mindestens 30 s anliegt und Status nicht 4 ist.", color = Color.LightGray)
+        }
+
+        SettingCard(
+            title = "Spannung zu hoch",
+            checked = config.overVoltageEnabled,
+            onChecked = { save(config.copy(overVoltageEnabled = it)) },
+        ) {
+            Text("Warnung bei mehr als 15,00 V. Kein automatischer Reglerdefekt-Nachweis.", color = Color.LightGray)
+        }
+
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF20262E))) {
             Column(Modifier.padding(14.dp)) {
                 Text("Hintergrundmodus", fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
-                Text("Broadcast wird ohne GATT passiv ueberwacht. Eine GATT-Synchronisation soll nur kurz bei einer plausiblen aktiven Phase erfolgen und danach wieder trennen.", color = Color.LightGray)
+                Text("Broadcast wird ohne GATT passiv ueberwacht. Fuer die 30-s-Aktivregel ist F5/GATT erforderlich; Status 4 und Activity-Flag sind kein sicherer Motorlaufnachweis.", color = Color.LightGray)
             }
         }
     }
