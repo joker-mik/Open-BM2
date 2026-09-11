@@ -10,8 +10,8 @@ android {
         applicationId = "de.openbm2.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 20
-        versionName = "0.5.0-alpha1"
+        versionCode = 21
+        versionName = "0.5.0-alpha2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
