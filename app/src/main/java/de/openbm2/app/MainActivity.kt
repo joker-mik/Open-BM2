@@ -216,10 +216,10 @@ private fun SettingsScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingVa
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Geräteinformationen", fontWeight = FontWeight.Bold)
                     if (state.connected) {
-                        Text(state.firmware?.let { "Firmware ${it.version}" } ?: "Firmware noch nicht gelesen")
+                        Text(state.firmware?.let { "Firmware ${it.version} · Quelle: E5/GATT" } ?: state.advertisement?.let { "Firmware V${it.firmware} · Quelle: Broadcast" } ?: "Firmware noch nicht gelesen")
                         Button(onClick = vm::readFirmware) { Text("Firmware lesen") }
                     } else {
-                        Text("Firmware nur bei Verbindung verfügbar", color = Color.Gray)
+                        Text(state.advertisement?.let { "Firmware V${it.firmware} · Quelle: Broadcast" } ?: "Firmware: warte auf Broadcast", color = if (state.advertisement != null) Color.LightGray else Color.Gray)
                     }
                     Text("History lokal: ${state.history.size} Punkte")
                     state.historyLastUpdatedMillis?.let { Text("Stand ${formatDate(it)}", color = Color.LightGray) }
@@ -281,9 +281,9 @@ private fun VoltageScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingVal
                             Text("Batterietyp: ${batteryTypeName(adv.batteryType)} (${adv.batteryType})")
                             Text("Startbezogener Wert: %.2f V".format(Locale.US, adv.savedCrankVoltage))
                             Text("Startbewertung: ${adv.crankStatus}")
+                            Text("Firmware: V${adv.firmware}")
                             Text("Unbekanntes Byte 15: ${adv.unknown15}")
                             Text("Empfangen ${ageSeconds(state.advertisementReceivedAtMillis)}", color = Warn, fontSize = 12.sp)
-                            Text("Firmware wird hier bewusst nicht aus dem Broadcast angezeigt.", color = Color.Gray, fontSize = 12.sp)
                         } else {
                             Text("Warte auf Broadcast des gespeicherten BM2 …", color = Color.LightGray)
                             Text(state.statusText, color = Color.Gray, fontSize = 12.sp)
