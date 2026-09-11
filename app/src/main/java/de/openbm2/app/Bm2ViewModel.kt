@@ -3,19 +3,73 @@ package de.openbm2.app
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import de.openbm2.app.background.BackgroundAlertEvaluator
 import de.openbm2.app.background.BackgroundBleMonitor
 import de.openbm2.app.ble.OpenBm2BleClient
 import de.openbm2.app.ble.ScanDevice
+import de.openbm2.app.protocol.Bm2Protocol
+import de.openbm2.app.protocol.CrankTestInfo
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
+
+data class StoredCrankTest(
+    val fetchedAtMillis: Long,
+    val deviceAddress: String?,
+    val block: Int,
+    val crankVoltage: Float,
+    val status: Int,
+    val curve: List<Float>,
+    val curveMinimum: Float?,
+    val rawHex: String,
+)
+
+data class TripRecord(
+    val startMillis: Long,
+    val endMillis: Long,
+    val durationMinutes: Int,
+)
 
 class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private val client = OpenBm2BleClient(application)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Application.MODE_PRIVATE)
+    private val crankPrefs = application.getSharedPreferences(CRANK_PREFS, Application.MODE_PRIVATE)
 
     val state = client.state
 
+    private val _crankHistory = MutableStateFlow(loadCrankHistory())
+    val crankHistory = _crankHistory.asStateFlow()
+
+    private val _languageMode = MutableStateFlow(prefs.getString(KEY_LANGUAGE, LANGUAGE_SYSTEM) ?: LANGUAGE_SYSTEM)
+    val languageMode = _languageMode.asStateFlow()
+
     init {
         BackgroundBleMonitor.startForPreferredDevice(application)
+        viewModelScope.launch {
+            var lastCrankRaw: String? = null
+            var lastLiveAt: Long? = null
+            client.state.collect { s ->
+                val crank = s.crankTest
+                if (crank != null && crank.rawHex.isNotBlank() && crank.rawHex != lastCrankRaw) {
+                    saveCrank(crank)
+                    lastCrankRaw = crank.rawHex
+                }
+                if (s.live != null && s.liveReceivedAtMillis != null && s.liveReceivedAtMillis != lastLiveAt) {
+                    BackgroundAlertEvaluator.evaluateLive(
+                        context = application,
+                        voltage = s.live.voltage,
+                        status = s.live.status,
+                        activityFlag = s.live.activityFlag,
+                        now = s.liveReceivedAtMillis,
+                    )
+                    lastLiveAt = s.liveReceivedAtMillis
+                }
+            }
+        }
     }
 
     val preferredAddress: String?
@@ -61,6 +115,18 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         prefs.edit().putString(KEY_DEVICE_DISPLAY_NAME, clean).apply()
     }
 
+    fun setLanguageMode(mode: String) {
+        val value = if (mode in setOf(LANGUAGE_SYSTEM, LANGUAGE_DE, LANGUAGE_EN)) mode else LANGUAGE_SYSTEM
+        prefs.edit().putString(KEY_LANGUAGE, value).apply()
+        _languageMode.value = value
+    }
+
+    fun isGerman(): Boolean = when (_languageMode.value) {
+        LANGUAGE_DE -> true
+        LANGUAGE_EN -> false
+        else -> Locale.getDefault().language.equals("de", ignoreCase = true)
+    }
+
     fun forgetPreferredDevice() {
         BackgroundBleMonitor.stop(getApplication())
         prefs.edit()
@@ -71,29 +137,131 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         client.disconnect()
     }
 
+    fun trips(): List<TripRecord> {
+        val s = state.value
+        val anchor = s.historyLastUpdatedMillis ?: return emptyList()
+        val events = s.history
+            .filter { it.eventType == 2 || it.eventType == 3 }
+            .map { it to (anchor - it.slotIndex * 120_000L) }
+            .sortedBy { it.second }
+        val out = mutableListOf<TripRecord>()
+        var pendingStart: Long? = null
+        for ((sample, time) in events) {
+            if (sample.eventType == 2) {
+                pendingStart = time
+            } else if (sample.eventType == 3) {
+                val start = pendingStart
+                if (start != null && time >= start) {
+                    out += TripRecord(start, time, ((time - start) / 60_000L).toInt())
+                    pendingStart = null
+                }
+            }
+        }
+        return out.sortedByDescending { it.startMillis }
+    }
+
     fun exportHistoryCsv(uri: Uri): Boolean = runCatching {
-        val app = getApplication<Application>()
         val samples = state.value.history
-        val output = requireNotNull(app.contentResolver.openOutputStream(uri, "w"))
-        output.bufferedWriter(Charsets.UTF_8).use { writer ->
+        openWriter(uri).use { writer ->
             writer.appendLine("slot_newest_first,age_minutes,voltage_v,secondary_v,event_type,event_name,raw_hex")
             samples.forEach { sample ->
-                writer.appendLine(
-                    String.format(
-                        Locale.US,
-                        "%d,%d,%.2f,%.2f,%d,%s,%08X",
-                        sample.slotIndex,
-                        sample.slotIndex * 2,
-                        sample.voltage,
-                        sample.secondaryVoltage,
-                        sample.eventType,
-                        de.openbm2.app.protocol.Bm2Protocol.eventName(sample.eventType).replace(',', ';'),
-                        sample.rawValue,
-                    ),
-                )
+                writer.appendLine(String.format(Locale.US, "%d,%d,%.2f,%.2f,%d,%s,%08X", sample.slotIndex, sample.slotIndex * 2, sample.voltage, sample.secondaryVoltage, sample.eventType, Bm2Protocol.eventName(sample.eventType).replace(',', ';'), sample.rawValue))
             }
         }
     }.isSuccess
+
+    fun exportCrankCsv(uri: Uri): Boolean = runCatching {
+        openWriter(uri).use { writer ->
+            writer.appendLine("fetched_at_ms,device_address,block,bm2_start_v,status,curve_min_v,curve_samples_v,raw_hex")
+            _crankHistory.value.forEach { item ->
+                val curve = item.curve.joinToString(";") { String.format(Locale.US, "%.2f", it) }
+                writer.appendLine(String.format(Locale.US, "%d,%s,%d,%.2f,%d,%s,%s,%s", item.fetchedAtMillis, item.deviceAddress.orEmpty(), item.block, item.crankVoltage, item.status, item.curveMinimum?.let { String.format(Locale.US, "%.2f", it) }.orEmpty(), curve, item.rawHex))
+            }
+        }
+    }.isSuccess
+
+    fun exportTripsCsv(uri: Uri): Boolean = runCatching {
+        openWriter(uri).use { writer ->
+            writer.appendLine("start_ms,end_ms,duration_minutes,source_note")
+            trips().forEach { trip ->
+                writer.appendLine("${trip.startMillis},${trip.endMillis},${trip.durationMinutes},derived_from_2_minute_history")
+            }
+        }
+    }.isSuccess
+
+    fun clearCrankHistory() {
+        crankPrefs.edit().clear().apply()
+        _crankHistory.value = emptyList()
+    }
+
+    fun localStorageBytes(): Long {
+        val app = getApplication<Application>()
+        return app.filesDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    private fun openWriter(uri: Uri) = requireNotNull(getApplication<Application>().contentResolver.openOutputStream(uri, "w")).bufferedWriter(Charsets.UTF_8)
+
+    private fun saveCrank(info: CrankTestInfo) {
+        val old = _crankHistory.value
+        if (old.any { it.rawHex == info.rawHex }) return
+        val item = StoredCrankTest(
+            fetchedAtMillis = System.currentTimeMillis(),
+            deviceAddress = preferredAddress,
+            block = info.block,
+            crankVoltage = info.crankVoltage,
+            status = info.status,
+            curve = info.curve,
+            curveMinimum = info.curveMinimum,
+            rawHex = info.rawHex,
+        )
+        val updated = (listOf(item) + old).take(5)
+        persistCrankHistory(updated)
+        _crankHistory.value = updated
+    }
+
+    private fun loadCrankHistory(): List<StoredCrankTest> = runCatching {
+        val text = crankPrefs.getString(KEY_CRANK_ITEMS, null) ?: return@runCatching emptyList()
+        val array = JSONArray(text)
+        buildList {
+            for (i in 0 until array.length()) {
+                val o = array.getJSONObject(i)
+                val ca = o.optJSONArray("curve") ?: JSONArray()
+                val curve = buildList { for (j in 0 until ca.length()) add(ca.optDouble(j).toFloat()) }
+                add(
+                    StoredCrankTest(
+                        fetchedAtMillis = o.optLong("fetchedAtMillis"),
+                        deviceAddress = o.optString("deviceAddress").takeIf { it.isNotBlank() },
+                        block = o.optInt("block"),
+                        crankVoltage = o.optDouble("crankVoltage").toFloat(),
+                        status = o.optInt("status"),
+                        curve = curve,
+                        curveMinimum = if (o.isNull("curveMinimum")) null else o.optDouble("curveMinimum").toFloat(),
+                        rawHex = o.optString("rawHex"),
+                    ),
+                )
+            }
+        }.take(5)
+    }.getOrDefault(emptyList())
+
+    private fun persistCrankHistory(items: List<StoredCrankTest>) {
+        val array = JSONArray()
+        items.take(5).forEach { item ->
+            val curve = JSONArray()
+            item.curve.forEach { curve.put(it.toDouble()) }
+            array.put(
+                JSONObject()
+                    .put("fetchedAtMillis", item.fetchedAtMillis)
+                    .put("deviceAddress", item.deviceAddress.orEmpty())
+                    .put("block", item.block)
+                    .put("crankVoltage", item.crankVoltage.toDouble())
+                    .put("status", item.status)
+                    .put("curve", curve)
+                    .put("curveMinimum", item.curveMinimum?.toDouble() ?: JSONObject.NULL)
+                    .put("rawHex", item.rawHex),
+            )
+        }
+        crankPrefs.edit().putString(KEY_CRANK_ITEMS, array.toString()).apply()
+    }
 
     private fun savePreferredDevice(device: ScanDevice) {
         prefs.edit()
@@ -107,10 +275,16 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         client.close()
     }
 
-    private companion object {
-        const val PREFS_NAME = "openbm2_user"
-        const val KEY_DEVICE_ADDRESS = "preferred_device_address"
-        const val KEY_DEVICE_BT_NAME = "preferred_device_bt_name"
-        const val KEY_DEVICE_DISPLAY_NAME = "preferred_device_display_name"
+    companion object {
+        const val LANGUAGE_SYSTEM = "system"
+        const val LANGUAGE_DE = "de"
+        const val LANGUAGE_EN = "en"
+        private const val PREFS_NAME = "openbm2_user"
+        private const val CRANK_PREFS = "openbm2_crank_history"
+        private const val KEY_CRANK_ITEMS = "items_json"
+        private const val KEY_DEVICE_ADDRESS = "preferred_device_address"
+        private const val KEY_DEVICE_BT_NAME = "preferred_device_bt_name"
+        private const val KEY_DEVICE_DISPLAY_NAME = "preferred_device_display_name"
+        private const val KEY_LANGUAGE = "language_mode"
     }
 }
