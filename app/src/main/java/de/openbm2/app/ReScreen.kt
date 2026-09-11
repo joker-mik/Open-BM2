@@ -37,14 +37,6 @@ private val ReGood = Color(0xFF6BCB77)
 private val ReWarn = Color(0xFFFFB14A)
 private val ReAccent = Color(0xFF4AA8FF)
 
-/**
- * Reverse-engineering view used for controlled BM2 bench and vehicle tests.
- *
- * The clock is intentionally visible with milliseconds so screenshots can be
- * correlated with Android HCI-snoop timestamps. All values shown here are raw
- * or near-raw protocol values; no engine-running claim is made from a single
- * field yet.
- */
 @Composable
 internal fun ReScreen(state: OpenBm2State, innerPadding: PaddingValues) {
     var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -58,43 +50,24 @@ internal fun ReScreen(state: OpenBm2State, innerPadding: PaddingValues) {
     val live = state.live
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(innerPadding)
-            .background(ReBackground),
+        modifier = Modifier.fillMaxSize().padding(innerPadding).background(ReBackground),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = RePanel),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Card(colors = CardDefaults.cardColors(containerColor = RePanel), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("RE · Testmonitor", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(
-                        formatReClock(nowMillis),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = ReAccent,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        "Handyzeit · HH:mm:ss.SSS · als Zeitanker für HCI-Snoop/Screenshot",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.LightGray,
-                    )
+                    Text(formatReClock(nowMillis), style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Monospace, color = ReAccent, fontWeight = FontWeight.Bold)
+                    Text("Verborgener Diagnosebereich · nicht die normale Startansicht", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                 }
             }
         }
 
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = RePanel),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Card(colors = CardDefaults.cardColors(containerColor = RePanel), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("F5 · heiße Werte", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("F5 · Rohzustand", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     if (live == null) {
                         Text("Noch kein F5 empfangen", color = ReWarn)
                     } else {
@@ -110,32 +83,18 @@ internal fun ReScreen(state: OpenBm2State, innerPadding: PaddingValues) {
         }
 
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = RePanel2),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Card(colors = CardDefaults.cardColors(containerColor = RePanel2), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Verbindung / Rohdaten", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Verbindung", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     ReValueRow("GATT", if (state.connected) "verbunden" else "getrennt")
                     ReValueRow("Gerät", state.deviceAddress ?: "-")
-                    Text("Letzte Protokollzeile", color = Color.LightGray, style = MaterialTheme.typography.labelMedium)
-                    Text(
-                        state.debugLine.ifBlank { "-" },
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.LightGray,
-                    )
+                    ReValueRow("Status", state.statusText)
                 }
             }
         }
 
         item {
-            Text(
-                "Für die Versuche bitte diesen Bildschirm fotografieren, wenn ein interessanter Übergang passiert. " +
-                    "activityFlag wird vorerst bewusst als Rohwert gezeigt; die Motorlauf-Semantik wird erst nach den A/B-Tests fest benannt.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.LightGray,
-            )
+            Text("activityFlag bleibt bewusst ein BM2-Rohzustand. Es ist weder ein direktes Bewegungsbit noch ein sicherer Motorlaufnachweis.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
         }
     }
 }
@@ -144,19 +103,14 @@ internal fun ReScreen(state: OpenBm2State, innerPadding: PaddingValues) {
 private fun ReValueRow(label: String, value: String, highlight: Boolean = false) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, color = Color.LightGray)
-        Text(
-            value,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = if (highlight) FontWeight.Bold else FontWeight.Normal,
-            color = if (highlight) ReGood else Color.White,
-        )
+        Text(value, fontFamily = FontFamily.Monospace, fontWeight = if (highlight) FontWeight.Bold else FontWeight.Normal, color = if (highlight) ReGood else Color.White)
     }
 }
 
 private fun reStatusLabel(status: Int): String = when (status) {
     1 -> "normal / nicht ladend"
-    2 -> "niedrig / Startphase möglich"
-    3 -> "leer"
+    2 -> "Batterie niedrig"
+    3 -> "Batterie leer"
     4 -> "Ladung erkannt"
     else -> "unbekannt"
 }
@@ -167,5 +121,4 @@ private fun reActivityLabel(flag: Int): String = when (flag) {
     else -> "unbekannt"
 }
 
-private fun formatReClock(timeMillis: Long): String =
-    SimpleDateFormat("HH:mm:ss.SSS", Locale.GERMANY).format(Date(timeMillis))
+private fun formatReClock(timeMillis: Long): String = SimpleDateFormat("HH:mm:ss.SSS", Locale.GERMANY).format(Date(timeMillis))
