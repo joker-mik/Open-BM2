@@ -44,6 +44,7 @@ data class OpenBm2State(
     val scanResultCount: Int = 0,
     val scanBm2Count: Int = 0,
     val advertisement: ReAdvertisement? = null,
+    val advertisementAddress: String? = null,
     val advertisementReceivedAtMillis: Long? = null,
     val live: LiveData? = null,
     val liveReceivedAtMillis: Long? = null,
@@ -80,6 +81,7 @@ class OpenBm2BleClient(private val context: Context) {
     private var gatt: BluetoothGatt? = null
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
     private var notifyCharacteristic: BluetoothGattCharacteristic? = null
+    private var scanTargetAddress: String? = null
     private var historyMode = false
     private var pendingHistoryRequest: Int? = null
     private val historyBuffer = ByteArrayOutputStream()
@@ -122,6 +124,8 @@ class OpenBm2BleClient(private val context: Context) {
                 name.contains("Battery Monitor", ignoreCase = true)
         } == true
         val isBm2 = adv != null || nameLooksLikeBm2
+        val matchesTarget = scanTargetAddress == null || device.address.equals(scanTargetAddress, ignoreCase = true)
+        val acceptedAdv = adv?.takeIf { matchesTarget }
         val displayName = rawName?.takeIf { it.isNotBlank() }
             ?: if (isBm2) "BM2" else "Unbenanntes BLE-Gerät"
         val candidate = ScanDevice(displayName, device.address, device)
@@ -132,22 +136,26 @@ class OpenBm2BleClient(private val context: Context) {
         val resultCount = old.scanResultCount + 1
         val bm2Count = old.scanBm2Count + if (isBm2) 1 else 0
 
+        val status = when {
+            acceptedAdv != null -> "Broadcast vom gespeicherten BM2 empfangen"
+            scanTargetAddress != null -> "BLE-Empfang $resultCount · warte auf gespeicherten BM2"
+            isBm2 -> "BM2 gefunden · BLE-Pakete $resultCount"
+            else -> "BLE-Empfang $resultCount · BM2 noch nicht eindeutig erkannt"
+        }
+
         _state.value = old.copy(
             devices = merged,
             scanResultCount = resultCount,
             scanBm2Count = bm2Count,
-            advertisement = adv ?: old.advertisement,
-            advertisementReceivedAtMillis = if (adv != null) System.currentTimeMillis() else old.advertisementReceivedAtMillis,
-            statusText = if (isBm2) {
-                "BM2 gefunden · BLE-Pakete $resultCount"
-            } else {
-                "BLE-Empfang $resultCount · BM2 noch nicht eindeutig erkannt"
-            },
+            advertisement = acceptedAdv ?: old.advertisement,
+            advertisementAddress = if (acceptedAdv != null) device.address else old.advertisementAddress,
+            advertisementReceivedAtMillis = if (acceptedAdv != null) System.currentTimeMillis() else old.advertisementReceivedAtMillis,
+            statusText = status,
         )
     }
 
     @SuppressLint("MissingPermission")
-    fun startScan() {
+    fun startScan(preferredAddress: String? = null) {
         if (!hasBlePermissions()) {
             _state.value = _state.value.copy(statusText = "Bluetooth-Berechtigung fehlt")
             return
@@ -161,13 +169,19 @@ class OpenBm2BleClient(private val context: Context) {
             _state.value = _state.value.copy(statusText = "Bluetooth-LE-Scanner ist nicht verfügbar")
             return
         }
+        scanTargetAddress = preferredAddress
         runCatching { scanner.stopScan(scanCallback) }
-        _state.value = _state.value.copy(
+        val old = _state.value
+        val keepAdvertisement = preferredAddress == null || old.advertisementAddress?.equals(preferredAddress, ignoreCase = true) == true
+        _state.value = old.copy(
             scanning = true,
             devices = emptyList(),
             scanResultCount = 0,
             scanBm2Count = 0,
-            statusText = "Suche nach BM2 …",
+            advertisement = if (keepAdvertisement) old.advertisement else null,
+            advertisementAddress = if (keepAdvertisement) old.advertisementAddress else null,
+            advertisementReceivedAtMillis = if (keepAdvertisement) old.advertisementReceivedAtMillis else null,
+            statusText = if (preferredAddress == null) "Suche nach BM2 …" else "Warte auf Broadcast des gespeicherten BM2 …",
         )
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
@@ -184,7 +198,7 @@ class OpenBm2BleClient(private val context: Context) {
             val current = _state.value
             if (current.scanning && current.scanResultCount == 0) {
                 _state.value = current.copy(
-                    statusText = "Noch kein BLE-Paket empfangen · Bluetooth/Nearby-Berechtigung prüfen",
+                    statusText = "Noch kein BLE-Paket empfangen · Bluetooth/Nearby/Standort prüfen",
                 )
             }
         }, SCAN_DIAGNOSTIC_DELAY_MS)
