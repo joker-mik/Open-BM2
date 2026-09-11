@@ -1,331 +1,93 @@
 BM2 FIRMWARE QUERY
 ==================
 
-Kleines Python-Skript zur Abfrage des Quicklynks-Firmware-Servers
-für den BM2 Battery Monitor.
+Kleines Python-Skript zur Abfrage des Quicklynks-Firmware-Servers fuer den
+BM2 Battery Monitor. Das Skript fuehrt nur die Serverabfrage aus. Es flasht
+keine Firmware und veraendert das BM2 nicht.
 
-Das Skript sendet eine Firmware-Upgrade-Abfrage an den Server und zeigt
-die vom Server angebotene Firmware inklusive Version, Variante,
-Dateiname und Download-URL an.
+WICHTIG ZUM V9-/FEE0-MODUL
+===========================
 
+Der tatsaechlich beobachtete OEM-Request des untersuchten V9-Moduls ist in
+OEM_V9_REQUEST.md dokumentiert. BM2 3.8.0 klassifiziert dieses Modul als
+ptype=bm2ch852. Im beobachteten Request wurde KEIN vflag gesendet.
+
+Alle MAC-Adressen in dieser Dokumentation sind neutrale Beispiele.
 
 VORAUSSETZUNGEN
 ===============
 
-Python 3 wird benötigt.
+Python 3. Zusaetzliche Python-Pakete sind nicht erforderlich; das Skript
+verwendet die Standardbibliothek.
 
-Zusätzliche Python-Pakete sind nicht erforderlich.
-Das Skript verwendet ausschließlich die Python-Standardbibliothek.
-
-Python-Version prüfen:
-
-python --version
-
-
-START
-=====
-
-Einfacher Aufruf mit den Standardwerten:
-
-python .\bm2_firmware_query.py
-
-
-Standardmäßig werden folgende Werte verwendet:
-
-MAC:        20:34:7B:75:C6:45
-vm:         9
-lang:       en
-ptype:      batterymonitor2
-type-code:  c4dd4cd7dc0db51e
-local-zone: 2
-
-
-BEISPIEL MIT EIGENEN PARAMETERN
-===============================
+BEISPIEL FUER DAS V9-/FEE0-PROFIL
+=================================
 
 PowerShell:
 
-python .\bm2_firmware_query.py --mac "20:34:7B:75:C6:45" --vm "7" --vflag "A" --lang "en" --ptype "batterymonitor2" --type-code "c4dd4cd7dc0db51e" --local-zone "2"
+python .\bm2_firmware_query.py --mac "11:22:33:44:55:66" --vm "9" --ptype "bm2ch852" --lang "cn" --type-code "c4dd4cd7dc0db51e" --local-zone "2" --raw
 
+Wichtig: Fuer die moeglichst genaue Nachbildung des beobachteten V9-Requests
+KEIN --vflag ergaenzen. Die OEM-App hatte bei diesem Request keinen
+nichtleeren vflag-Wert.
 
 PARAMETER
 =========
 
 --mac
-    MAC-Adresse des BM2.
-
-    Beispiel:
-    --mac "20:34:7B:75:C6:45"
-
+    BLE-MAC des BM2. In der Repo-Dokumentation nur neutrale Beispiele
+    verwenden, z. B. 11:22:33:44:55:66.
 
 --vm
-    Firmware-Version, die dem Server als aktuell installierte
-    Firmware gemeldet wird.
-
-    Beispiel:
-    --vm "7"
-
-    Wichtig:
-    Der Wert bedeutet NICHT, dass Firmware V7 heruntergeladen
-    werden soll.
-
-    Der Server bekommt damit lediglich mitgeteilt, dass das
-    anfragende Gerät derzeit Firmware V7 besitzt.
-
+    Aktuell installierte Firmwareversion, die dem Server gemeldet wird.
+    Der Wert ist keine gewuenschte Downloadversion.
 
 --vflag
-    Optionaler Firmware-Flag.
-
-    Beispiele:
-    --vflag "A"
-    --vflag "B"
-
-    In bisherigen Tests scheint der Server ungültige oder unbekannte
-    Werte teilweise zu ignorieren bzw. auf Variante A zurückzufallen.
-
+    Optionales A/B-Firmwareflag. Die OEM-App sendet dieses Feld nur, wenn
+    lokal ein nichtleerer Wert vorhanden ist. Beim beobachteten V9-/FEE0-
+    Request war es nicht enthalten.
 
 --lang
-    Sprache der Anfrage.
-
-    Mögliche bekannte Werte:
-
-    en
-    cn
-
-    Beispiel:
-    --lang "en"
-
+    Sprache der Anfrage. Bekannte Appwerte: en oder cn. BM2 3.8.0 verwendet
+    en nur bei englischer Locale, sonst cn.
 
 --ptype
-    Produkttyp.
+    Produkttyp. Bekannte Appwerte:
+      batterymonitor2
+      bm2li
+      bm2ch852
 
-    Standard:
-
-    batterymonitor2
-
-    Weitere aus der BM2-App bekannte Werte:
-
-    bm2li
-    bm2ch852
-
+    Fuer das untersuchte V9-/FEE0-Modul wurde bm2ch852 tatsaechlich von der
+    OEM-App verwendet. vm=9 allein waehlt diesen Typ nicht aus; entscheidend
+    ist die OTA-Serviceerkennung.
 
 --type-code
-    Quicklynks Type-Code.
-
-    Standard:
-
-    c4dd4cd7dc0db51e
-
-    Beispiel:
-
-    --type-code "c4dd4cd7dc0db51e"
-
+    Quicklynks typeCode. Beobachteter/fester Appwert:
+      c4dd4cd7dc0db51e
 
 --local-zone
-    UTC-Zeitzonenoffset.
-
-    Beispiel für UTC+2:
-
-    --local-zone "2"
-
+    UTC-Offset in Stunden. Im beobachteten Request: 2.
 
 --timeout
-    Timeout der Serveranfrage in Sekunden.
-
-    Standard:
-
-    15
-
-    Beispiel:
-
-    --timeout 30
-
+    HTTP-Timeout in Sekunden; nur eine lokale Skriptoption und kein
+    Formularparameter der OEM-App.
 
 --raw
-    Zeigt die komplette JSON-Antwort des Servers an.
-
-    Beispiel:
-
-    python .\bm2_firmware_query.py --vm "7" --raw
-
-
-WICHTIG BEI DEN PARAMETERN
-==========================
-
-Die Kommandozeilenparameter heißen:
-
---type-code
---local-zone
-
-Nicht:
-
---typeCode
---localZone
-
-
-NORMALE ABFRAGE
-===============
-
-Beispiel:
-
-python .\bm2_firmware_query.py --vm "7"
-
-
-Mögliche Ausgabe:
-
-BM2 Firmware-Abfrage
---------------------
-
-MAC: 20:34:7B:75:C6:45
-vm:  7
-
-code:    0
-msgcode: Success
-method:  queryFirmUpgrade
-
-Firmware-Angebot:
-  Version:      8.0
-  Variante:     A
-  Name:         BatteryMonitor2_20220401_V0008_0_A
-  Changelog:    V8
-  Erstellt:     2022-04-20 10:41:58
-  Dateityp:     bin
-  ID:           300
-  Force:        0
-  Download-URL: https://...
-  Pfad:         https://...
-
-
-KOMPLETTE SERVERANTWORT ANZEIGEN
-================================
-
-Für Analysezwecke empfiehlt sich die Option --raw.
-
-Beispiel:
-
-python .\bm2_firmware_query.py --vm "7" --raw
-
-
-Dann wird die komplette JSON-Antwort ausgegeben.
-
-
-BEISPIEL FÜR EINE SERVERANTWORT
-===============================
-
-{
-  "msgcode": "Success",
-  "code": 0,
-  "method": "queryFirmUpgrade",
-  "data": {
-    "ptype": "batterymonitor2",
-    "vflag": "A",
-    "vm": "8.0",
-    "vname": "BatteryMonitor2_20220401_V0008_0_A",
-    "vlog": "V8",
-    "fileType": "bin",
-    "id": 300
-  }
-}
-
-
-VERSCHIEDENE FIRMWAREVERSIONEN TESTEN
-=====================================
-
-Beispiel mit gemeldeter Firmware V1:
-
-python .\bm2_firmware_query.py --vm "1"
-
-
-Beispiel mit gemeldeter Firmware V7:
-
-python .\bm2_firmware_query.py --vm "7"
-
-
-Beispiel mit gemeldeter Firmware V8:
-
-python .\bm2_firmware_query.py --vm "8"
-
-
-Beispiel mit gemeldeter Firmware V9:
-
-python .\bm2_firmware_query.py --vm "9"
-
-
-SERVERLOGIK / BISHERIGE ERKENNTNISSE
-====================================
-
-Bestätigt:
-
-Bei bisherigen Tests wird für den Produkttyp "batterymonitor2"
-bei älteren gemeldeten Firmware-Versionen Firmware V8 angeboten.
-
-
-Bestätigt:
-
-Ein reales BM2-Gerät kann Firmware V9 installiert haben.
-
-
-Bestätigt:
-
-Mit den bisher getesteten Parametern konnte über den bekannten
-Firmware-Server trotzdem maximal Firmware V8 gefunden werden.
-
-
-Bestätigt:
-
-Verschiedene frei gewählte Werte für unter anderem
-
-MAC
-lang
-type-code
-local-zone
-vflag
-
-führten in bisherigen Tests nicht dazu, dass Firmware V9
-angeboten wurde.
-
-
-Beispiel:
-
-Auch ungewöhnliche Werte wie
-
-vflag=C
-
-oder andere beliebige Inhalte führten weiterhin zur
-Serverantwort mit Variante A.
-
-
-Glaube ich:
-
-Variante A scheint bei vielen unbekannten oder nicht passenden
-Parameterkombinationen ein Default- bzw. Fallback-Wert des Servers
-zu sein.
-
-
-Unsicher:
-
-Es ist bisher nicht bekannt, über welchen Serverpfad oder welche
-zusätzlichen Parameter Firmware V9 verteilt wurde oder wird.
-
-
-HILFE ANZEIGEN
-==============
-
-Alle verfügbaren Optionen des Skripts anzeigen:
-
-python .\bm2_firmware_query.py --help
-
+    Gibt die komplette JSON-Antwort aus; nur eine lokale Skriptoption und
+    kein Formularparameter der OEM-App.
+
+OEM-REQUEST UND NICHT GESENDETE FELDER
+======================================
+
+Siehe OEM_V9_REQUEST.md. Dort sind die tatsaechlich gesendeten Felder sowie
+explizit die NICHT im queryFirmUpgrade-Request enthaltenen Angaben wie
+Firmware-Dateiname, downFile, fileType, OTA-UUID, Hardware-Revision,
+Batterietyp, Android-ID oder GPS-Daten aufgefuehrt.
 
 SICHERHEIT
 ==========
 
-Das Skript führt ausschließlich eine Firmware-Abfrage beim
-Quicklynks-Server durch.
-
-Es schreibt keine Firmware auf das BM2-Gerät.
-
-Es verändert keine Einstellungen des BM2.
-
-Es führt kein Firmwareupdate durch.
-
-Der Download einer Firmwaredatei erfolgt ebenfalls nicht automatisch.
+Ein manuell erzwungenes ptype=batterymonitor2 kann einen klassischen V8-Link
+liefern. Das ist kein Kompatibilitaetsnachweis fuer ein Geraet, das die OEM-
+App als bm2ch852 klassifiziert. Keine V8-BIN-Datei auf ein solches Modul
+schreiben.
