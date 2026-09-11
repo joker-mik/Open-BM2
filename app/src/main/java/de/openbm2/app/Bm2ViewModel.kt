@@ -3,6 +3,7 @@ package de.openbm2.app
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import de.openbm2.app.background.BackgroundBleMonitor
 import de.openbm2.app.ble.OpenBm2BleClient
 import de.openbm2.app.ble.ScanDevice
 import java.util.Locale
@@ -12,6 +13,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences(PREFS_NAME, Application.MODE_PRIVATE)
 
     val state = client.state
+
+    init {
+        BackgroundBleMonitor.startForPreferredDevice(application)
+    }
 
     val preferredAddress: String?
         get() = prefs.getString(KEY_DEVICE_ADDRESS, null)
@@ -41,6 +46,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnect() {
         client.disconnect()
         if (preferredAddress != null) client.startScan(preferredAddress)
+        BackgroundBleMonitor.startForPreferredDevice(getApplication())
     }
 
     fun readHistory(maxPoints: Int? = null) = client.readHistory(maxPoints)
@@ -56,6 +62,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun forgetPreferredDevice() {
+        BackgroundBleMonitor.stop(getApplication())
         prefs.edit()
             .remove(KEY_DEVICE_ADDRESS)
             .remove(KEY_DEVICE_BT_NAME)
@@ -93,6 +100,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             .putString(KEY_DEVICE_ADDRESS, device.address)
             .putString(KEY_DEVICE_BT_NAME, device.name)
             .apply()
+        BackgroundBleMonitor.start(getApplication(), device.address)
     }
 
     override fun onCleared() {
