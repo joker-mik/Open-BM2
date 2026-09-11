@@ -10,6 +10,8 @@ data class NotificationConfig(
     val voltageAlarmEnabled: Boolean,
     val warningSoc: Int,
     val criticalSoc: Int,
+    val insufficientChargingEnabled: Boolean,
+    val overVoltageEnabled: Boolean,
 )
 
 object NotificationSettings {
@@ -21,6 +23,8 @@ object NotificationSettings {
     private const val KEY_VOLTAGE_ALARM = "voltage_alarm_enabled"
     private const val KEY_WARNING_SOC = "warning_soc"
     private const val KEY_CRITICAL_SOC = "critical_soc"
+    private const val KEY_INSUFFICIENT_CHARGING = "insufficient_charging_enabled"
+    private const val KEY_OVER_VOLTAGE = "over_voltage_enabled"
 
     fun load(context: Context): NotificationConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -32,6 +36,8 @@ object NotificationSettings {
             voltageAlarmEnabled = p.getBoolean(KEY_VOLTAGE_ALARM, true),
             warningSoc = p.getInt(KEY_WARNING_SOC, 60).coerceIn(1, 99),
             criticalSoc = p.getInt(KEY_CRITICAL_SOC, 30).coerceIn(1, 99),
+            insufficientChargingEnabled = p.getBoolean(KEY_INSUFFICIENT_CHARGING, true),
+            overVoltageEnabled = p.getBoolean(KEY_OVER_VOLTAGE, true),
         )
     }
 
@@ -46,6 +52,8 @@ object NotificationSettings {
             .putBoolean(KEY_VOLTAGE_ALARM, config.voltageAlarmEnabled)
             .putInt(KEY_WARNING_SOC, warning)
             .putInt(KEY_CRITICAL_SOC, critical)
+            .putBoolean(KEY_INSUFFICIENT_CHARGING, config.insufficientChargingEnabled)
+            .putBoolean(KEY_OVER_VOLTAGE, config.overVoltageEnabled)
             .apply()
     }
 }
