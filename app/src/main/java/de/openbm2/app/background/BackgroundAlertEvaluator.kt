@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -18,6 +19,9 @@ object BackgroundAlertEvaluator {
     private const val CHANNEL = "openbm2_alerts"
     private const val OVER_VOLTAGE_THRESHOLD = 15.0f
     private const val ACTIVITY_WARN_DELAY_MS = 30_000L
+
+    fun evaluate(context: Context, voltage: Float, soc: Int, status: Int, crankVoltage: Float, crankStatus: Int, now: Long) =
+        evaluateBroadcast(context, voltage, soc, status, crankVoltage, crankStatus, now)
 
     fun evaluateBroadcast(context: Context, voltage: Float, soc: Int, status: Int, crankVoltage: Float, crankStatus: Int, now: Long) {
         val cfg = NotificationSettings.load(context)
@@ -80,22 +84,12 @@ object BackgroundAlertEvaluator {
             return
         }
         if (!p.getBoolean("activity_bad_notified", false) && now - since >= ACTIVITY_WARN_DELAY_MS) {
-            notify(
-                context,
-                1005,
-                "BM2: Ladespannung ungenügend",
-                String.format(Locale.US, "Aktivzustand >30 s, Status %d, %.2f V", status, voltage),
-            )
+            notify(context, 1005, "BM2: Ladespannung ungenügend", String.format(Locale.US, "Aktivzustand >30 s, Status %d, %.2f V", status, voltage))
             p.edit().putBoolean("activity_bad_notified", true).apply()
         }
     }
 
-    private fun evaluateOverVoltage(
-        context: Context,
-        voltage: Float,
-        cfg: NotificationConfig,
-        p: android.content.SharedPreferences,
-    ) {
+    private fun evaluateOverVoltage(context: Context, voltage: Float, cfg: NotificationConfig, p: SharedPreferences) {
         if (!cfg.overVoltageEnabled) {
             p.edit().putBoolean("over_voltage_notified", false).apply()
             return
@@ -114,12 +108,7 @@ object BackgroundAlertEvaluator {
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Open BM2 Meldungen", NotificationManager.IMPORTANCE_DEFAULT))
         }
-        val openApp = PendingIntent.getActivity(
-            context,
-            0,
-            Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val openApp = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_more)
             .setContentTitle(title)
