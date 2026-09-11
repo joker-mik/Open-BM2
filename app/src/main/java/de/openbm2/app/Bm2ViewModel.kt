@@ -25,6 +25,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             ?: "Mein BM2"
 
     fun scan() = client.startScan()
+    fun scanPreferredBroadcast() = client.startScan(preferredAddress)
     fun stopScan() = client.stopScan()
 
     fun connect(device: ScanDevice, rememberDevice: Boolean = true) {
@@ -37,7 +38,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         client.connectAddress(address, preferredBluetoothName ?: preferredDisplayName)
     }
 
-    fun disconnect() = client.disconnect()
+    fun disconnect() {
+        client.disconnect()
+        if (preferredAddress != null) client.startScan(preferredAddress)
+    }
+
     fun readHistory(maxPoints: Int? = null) = client.readHistory(maxPoints)
     fun readFirmware() = client.readFirmware()
     fun readCrankTest() = client.readCrankTest()
