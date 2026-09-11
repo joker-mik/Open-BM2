@@ -1,6 +1,7 @@
 package de.openbm2.app
 
 import android.Manifest
+import android.content.Intent
 import android.graphics.Paint as AndroidPaint
 import android.os.Build
 import android.os.Bundle
@@ -105,6 +106,7 @@ private fun OpenBm2App(vm: Bm2ViewModel = viewModel()) {
     var settings by remember { mutableStateOf(false) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result.values.all { it }) {
             if (vm.preferredAddress != null) vm.scanPreferredBroadcast() else vm.scan()
@@ -132,6 +134,7 @@ private fun OpenBm2App(vm: Bm2ViewModel = viewModel()) {
             Text("Open BM2", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(20.dp))
             Text("Uebersicht", modifier = Modifier.fillMaxWidth().clickable { settings = false; page = 0; scope.launch { drawer.close() } }.padding(20.dp))
             Text("Geraet & Einstellungen", modifier = Modifier.fillMaxWidth().clickable { settings = true; scope.launch { drawer.close() } }.padding(20.dp))
+            Text("Meldungen", modifier = Modifier.fillMaxWidth().clickable { context.startActivity(Intent(context, NotificationSettingsActivity::class.java)); scope.launch { drawer.close() } }.padding(20.dp))
             Spacer(Modifier.height(12.dp))
             Text("Offline - keine Internet-Berechtigung", color = Good, modifier = Modifier.padding(20.dp))
         }
