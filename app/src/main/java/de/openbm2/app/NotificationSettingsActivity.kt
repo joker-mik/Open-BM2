@@ -1,6 +1,7 @@
 package de.openbm2.app
 
 import android.Manifest
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -55,7 +56,7 @@ class NotificationSettingsActivity : ComponentActivity() {
 @Composable
 private fun NotificationSettingsScreen(onBack: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val userPrefs = context.getSharedPreferences("openbm2_user", MODE_PRIVATE)
+    val userPrefs = context.getSharedPreferences("openbm2_user", Context.MODE_PRIVATE)
     val languageMode = userPrefs.getString("language_mode", Bm2ViewModel.LANGUAGE_SYSTEM) ?: Bm2ViewModel.LANGUAGE_SYSTEM
     val german = when (languageMode) {
         Bm2ViewModel.LANGUAGE_DE -> true
