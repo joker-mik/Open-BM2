@@ -1,0 +1,157 @@
+name: V8 Byte15 XREF
+
+on:
+  push:
+    branches: [ analysis-v8-byte15 ]
+    paths:
+      - '.github/workflows/v8-byte15-xref.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  xref:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download known V8-B firmware
+        shell: bash
+        run: |
+          set -euxo pipefail
+          URL='https://api.quicklynks.com/v1/versionInterface?method=downFile&fileName=20220420/1516608136880984064_BatteryMonitor2_20220401_V0008_0_B.bin'
+          curl -L --fail --retry 3 --connect-timeout 20 "$URL" -o v8b.bin
+          stat -c 'size=%s' v8b.bin
+          sha256sum v8b.bin
+          test "$(stat -c%s v8b.bin)" = '126976'
+          test "$(sha256sum v8b.bin | awk '{print $1}')" = '28d67e656e7f55021376366d7f69b3a7ed642ca2e11df7003af27f173206ccfd'
+
+      - name: Install 8051 disassembler
+        run: python3 -m pip install --disable-pip-version-check py8051
+
+      - name: Global XREF and dataflow-oriented scan
+        shell: bash
+        run: |
+          python3 - <<'PY' > xref.txt
+          from pathlib import Path
+          import hashlib
+          import py8051
+
+          data = Path('v8b.bin').read_bytes()
+          print('BM2 V8-B advertising buffer XREF')
+          print('size', len(data))
+          print('sha256', hashlib.sha256(data).hexdigest())
+          print()
+
+          def find_all(needle):
+              p = 0
+              out = []
+              while True:
+                  p = data.find(needle, p)
+                  if p < 0:
+                      return out
+                  out.append(p)
+                  p += 1
+
+          def hexdump(start, end):
+              start=max(0,start); end=min(len(data),end)
+              for p in range(start, end, 16):
+                  b=data[p:min(end,p+16)]
+                  print(f'{p:06X}: ' + ' '.join(f'{x:02X}' for x in b))
+
+          def disasm_window(hit, before=24, after=48):
+              # Start at the known MOV-DPTR opcode itself so alignment at the XREF is certain.
+              s=hit
+              e=min(len(data),hit+after)
+              chunk=data[s:e]
+              try:
+                  for ins in py8051.disasm(chunk.decode('latin1'), s):
+                      print(str(ins))
+              except Exception as ex:
+                  print('disasm error:', repr(ex))
+
+          print('== Exact direct MOV DPTR,#18F6 ==')
+          hits_f6=find_all(bytes([0x90,0x18,0xF6]))
+          print('count',len(hits_f6),[f'0x{x:06X}' for x in hits_f6])
+          for h in hits_f6:
+              hexdump(h-24,h+64)
+              disasm_window(h)
+              print()
+
+          print('== Exact direct MOV DPTR,#18E7 ==')
+          hits_e7=find_all(bytes([0x90,0x18,0xE7]))
+          print('count',len(hits_e7),[f'0x{x:06X}' for x in hits_e7])
+          for h in hits_e7:
+              hexdump(h-32,h+96)
+              disasm_window(h, after=96)
+              print()
+
+          print('== All MOV DPTR,#18xx in/near advertising buffer 18D0..190F ==')
+          near=[]
+          for p in range(len(data)-2):
+              if data[p]==0x90 and data[p+1]==0x18 and 0xD0 <= data[p+2] <= 0xFF:
+                  near.append((p,(0x18<<8)|data[p+2]))
+              elif data[p]==0x90 and data[p+1]==0x19 and data[p+2] <= 0x0F:
+                  near.append((p,(0x19<<8)|data[p+2]))
+          for p,a in near:
+              mark='*BUFFER*' if 0x18E7 <= a <= 0x18F6 else ''
+              print(f'file 0x{p:06X}: MOV DPTR,#0x{a:04X} {mark}')
+          print('count',len(near))
+          print()
+
+          print('== Split DPL/DPH immediate-load candidates for 18F6 and 18E7 ==')
+          # MOV direct,#imm: 75 direct imm. DPL=82, DPH=83.
+          for target in (0x18E7,0x18F6):
+              lo=target & 0xff; hi=target>>8
+              cands=[]
+              for p in range(len(data)-12):
+                  window=data[p:p+12]
+                  has_dpl=bytes([0x75,0x82,lo]) in window
+                  has_dph=bytes([0x75,0x83,hi]) in window
+                  if has_dpl and has_dph:
+                      cands.append(p)
+              # coalesce nearby duplicate windows
+              uniq=[]
+              for p in cands:
+                  if not uniq or p-uniq[-1] > 12:
+                      uniq.append(p)
+              print(f'target 0x{target:04X}:', [f'0x{x:06X}' for x in uniq])
+              for h in uniq:
+                  hexdump(h-16,h+48)
+          print()
+
+          print('== Builder region 0x04E80..0x04F80 raw and forced linear disassembly ==')
+          hexdump(0x04E80,0x04F80)
+          try:
+              for ins in py8051.disasm(data[0x04E80:0x04F80].decode('latin1'),0x04E80):
+                  print(str(ins))
+          except Exception as ex:
+              print('disasm error:',repr(ex))
+          print()
+
+          print('== Direct 18E7..18F6 target histogram ==')
+          hist={a:[] for a in range(0x18E7,0x18F7)}
+          for p in range(len(data)-2):
+              if data[p]==0x90:
+                  a=(data[p+1]<<8)|data[p+2]
+                  if a in hist:
+                      hist[a].append(p)
+          for a,ps in hist.items():
+              print(f'0x{a:04X}: {len(ps)}', ' '.join(f'0x{x:06X}' for x in ps))
+
+          print()
+          print('== Nearby literal length 0x10 around direct 18E7 references ==')
+          for h in hits_e7:
+              s=max(0,h-32); e=min(len(data),h+80)
+              for p in range(s,e):
+                  if data[p] in (0x10,0x0F,0x11):
+                      print(f'E7xref 0x{h:06X}: byte 0x{data[p]:02X} at file 0x{p:06X}')
+          PY
+          cat xref.txt
+
+      - name: Upload analysis text
+        uses: actions/upload-artifact@v4
+        with:
+          name: v8-byte15-xref
+          path: xref.txt
+          if-no-files-found: error
