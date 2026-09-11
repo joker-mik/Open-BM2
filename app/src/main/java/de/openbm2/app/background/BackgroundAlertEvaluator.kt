@@ -16,8 +16,10 @@ import java.util.Locale
 
 object BackgroundAlertEvaluator {
     private const val CHANNEL = "openbm2_alerts"
+    private const val OVER_VOLTAGE_THRESHOLD = 15.0f
+    private const val ACTIVITY_WARN_DELAY_MS = 30_000L
 
-    fun evaluate(context: Context, voltage: Float, soc: Int, status: Int, crankVoltage: Float, crankStatus: Int, now: Long) {
+    fun evaluateBroadcast(context: Context, voltage: Float, soc: Int, status: Int, crankVoltage: Float, crankStatus: Int, now: Long) {
         val cfg = NotificationSettings.load(context)
         val p = context.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)
 
@@ -37,7 +39,7 @@ object BackgroundAlertEvaluator {
 
         if (cfg.unusualStartEnabled && crankStatus != 1) {
             val fingerprint = "${(crankVoltage * 100).toInt()}:$crankStatus"
-            val cooldown = cfg.unusualStartCooldownHours * 3600000L
+            val cooldown = cfg.unusualStartCooldownHours * 3_600_000L
             if (fingerprint != p.getString("last_crank_fp", null) && now - p.getLong("last_crank_notify", 0L) >= cooldown) {
                 notify(context, 1002, "BM2: Ungewöhnlicher Startvorgang", String.format(Locale.US, "Startwert %.2f V · Bewertung %d", crankVoltage, crankStatus))
                 p.edit().putLong("last_crank_notify", now).apply()
@@ -46,12 +48,64 @@ object BackgroundAlertEvaluator {
         }
 
         if (cfg.voltageReportEnabled) {
-            val interval = cfg.voltageReportHours * 3600000L
+            val interval = cfg.voltageReportHours * 3_600_000L
             if (now - p.getLong("last_voltage_report", 0L) >= interval) {
                 notify(context, 1003, "BM2 Spannungsstatus", String.format(Locale.US, "%.2f V · SOC %d%% · Status %d", voltage, soc, status))
                 p.edit().putLong("last_voltage_report", now).apply()
             }
         }
+
+        evaluateOverVoltage(context, voltage, cfg, p)
+    }
+
+    fun evaluateLive(context: Context, voltage: Float, status: Int, activityFlag: Int, now: Long) {
+        val cfg = NotificationSettings.load(context)
+        val p = context.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)
+        evaluateOverVoltage(context, voltage, cfg, p)
+
+        if (!cfg.insufficientChargingEnabled) {
+            p.edit().remove("activity_bad_since").putBoolean("activity_bad_notified", false).apply()
+            return
+        }
+
+        val bad = activityFlag == 1 && status != 4
+        if (!bad) {
+            p.edit().remove("activity_bad_since").putBoolean("activity_bad_notified", false).apply()
+            return
+        }
+
+        val since = p.getLong("activity_bad_since", 0L)
+        if (since == 0L) {
+            p.edit().putLong("activity_bad_since", now).apply()
+            return
+        }
+        if (!p.getBoolean("activity_bad_notified", false) && now - since >= ACTIVITY_WARN_DELAY_MS) {
+            notify(
+                context,
+                1005,
+                "BM2: Ladespannung ungenügend",
+                String.format(Locale.US, "Aktivzustand >30 s, Status %d, %.2f V", status, voltage),
+            )
+            p.edit().putBoolean("activity_bad_notified", true).apply()
+        }
+    }
+
+    private fun evaluateOverVoltage(
+        context: Context,
+        voltage: Float,
+        cfg: NotificationConfig,
+        p: android.content.SharedPreferences,
+    ) {
+        if (!cfg.overVoltageEnabled) {
+            p.edit().putBoolean("over_voltage_notified", false).apply()
+            return
+        }
+        val high = voltage > OVER_VOLTAGE_THRESHOLD
+        val notified = p.getBoolean("over_voltage_notified", false)
+        if (high && !notified) {
+            notify(context, 1004, "BM2: Spannung zu hoch", String.format(Locale.US, "%.2f V · über 15,00 V", voltage))
+        }
+        p.edit().putBoolean("over_voltage_notified", high).apply()
     }
 
     private fun notify(context: Context, id: Int, title: String, text: String) {
@@ -70,6 +124,7 @@ object BackgroundAlertEvaluator {
             .setSmallIcon(android.R.drawable.stat_notify_more)
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(openApp)
             .setAutoCancel(true)
             .build()
