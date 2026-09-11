@@ -11,10 +11,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,11 +21,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -45,12 +40,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,12 +51,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
@@ -88,26 +79,11 @@ private val Accent = Color(0xFF4AA8FF)
 private val Good = Color(0xFF6BCB77)
 private val Warn = Color(0xFFFFB14A)
 private val Bad = Color(0xFFFF625A)
-private val Grid = Color(0xFF56606A)
-
-private val OpenBm2Colors = darkColorScheme(
-    primary = Accent,
-    secondary = Good,
-    background = AppBlack,
-    surface = Panel,
-    onPrimary = Color.White,
-    onBackground = Color.White,
-    onSurface = Color.White,
-)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            MaterialTheme(colorScheme = OpenBm2Colors) {
-                OpenBm2App()
-            }
-        }
+        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = AppBlack, surface = Panel)) { OpenBm2App() } }
     }
 }
 
@@ -116,611 +92,168 @@ class MainActivity : ComponentActivity() {
 private fun OpenBm2App(vm: Bm2ViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     var page by remember { mutableIntStateOf(0) }
-    var showSettings by remember { mutableStateOf(false) }
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    var settings by remember { mutableStateOf(false) }
+    val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-        onResult = { result -> if (result.values.all { it }) vm.scan() },
-    )
-
-    fun requestPermissionsAndScan() {
-        val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
-        permissionLauncher.launch(permissions)
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result -> if (result.values.all { it }) vm.scan() }
+    fun scanWithPermission() {
+        val p = if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT) else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        permissionLauncher.launch(p)
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = Panel, modifier = Modifier.fillMaxWidth(0.82f)) {
-                Spacer(Modifier.height(24.dp))
-                Text("Open BM2", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(20.dp))
-                DrawerEntry("Übersicht") {
-                    showSettings = false
-                    scope.launch { drawerState.close() }
-                }
-                DrawerEntry("Gerät & Einstellungen") {
-                    showSettings = true
-                    scope.launch { drawerState.close() }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text("Offline · keine Internet-Berechtigung", color = Good, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(20.dp))
+    ModalNavigationDrawer(drawerState = drawer, drawerContent = {
+        ModalDrawerSheet(drawerContainerColor = Panel) {
+            Spacer(Modifier.height(22.dp)); Text("Open BM2", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(20.dp))
+            Text("Übersicht", modifier = Modifier.fillMaxWidth().clickable { settings = false; scope.launch { drawer.close() } }.padding(20.dp))
+            Text("Gerät & Einstellungen", modifier = Modifier.fillMaxWidth().clickable { settings = true; scope.launch { drawer.close() } }.padding(20.dp))
+            Spacer(Modifier.height(12.dp)); Text("Offline · keine Internet-Berechtigung", color = Good, modifier = Modifier.padding(20.dp))
+        }
+    }) {
+        Scaffold(containerColor = AppBlack, topBar = {
+            TopAppBar(title = { Column { Text(if (settings) "Einstellungen" else vm.preferredDisplayName); Text(connectionLabel(state), fontSize = 12.sp, color = if (state.connected) Good else Color.Gray) } }, navigationIcon = { Text("☰", fontSize = 28.sp, modifier = Modifier.padding(16.dp).clickable { scope.launch { drawer.open() } }) })
+        }, bottomBar = {
+            if (!settings) NavigationBar(containerColor = Color(0xFF11151A)) {
+                listOf("Spannung", "Start", "Ladetest", "Historie").forEachIndexed { i, label -> NavigationBarItem(selected = page == i, onClick = { page = i }, icon = { Text(listOf("V", "↯", "+", "⌁")[i]) }, label = { Text(label) }) }
             }
-        },
-    ) {
-        Scaffold(
-            containerColor = AppBlack,
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(if (showSettings) "Einstellungen" else vm.preferredDisplayName, fontWeight = FontWeight.SemiBold)
-                            Text(connectionLabel(state), style = MaterialTheme.typography.labelSmall, color = connectionColor(state))
-                        }
-                    },
-                    navigationIcon = {
-                        Text(
-                            "☰",
-                            fontSize = 28.sp,
-                            modifier = Modifier.padding(horizontal = 18.dp).clickable { scope.launch { drawerState.open() } },
-                        )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = AppBlack, titleContentColor = Color.White),
-                )
-            },
-            bottomBar = {
-                if (!showSettings) {
-                    NavigationBar(containerColor = Color(0xFF11151A)) {
-                        listOf("Spannung", "Start", "Ladetest", "Historie").forEachIndexed { index, label ->
-                            NavigationBarItem(
-                                selected = page == index,
-                                onClick = { page = index },
-                                icon = { Text(listOf("V", "↯", "+", "⌁")[index], fontSize = 20.sp) },
-                                label = { Text(label, maxLines = 1) },
-                            )
-                        }
-                    }
-                }
-            },
-        ) { innerPadding ->
+        }) { pad ->
             when {
-                showSettings -> SettingsScreen(state, vm, innerPadding, ::requestPermissionsAndScan)
-                !state.connected -> HomeConnectionScreen(state, vm, innerPadding, ::requestPermissionsAndScan)
-                page == 0 -> VoltageScreen(state, vm, innerPadding)
-                page == 1 -> CrankScreen(state, vm, innerPadding)
-                page == 2 -> ChargeScreen(state, vm, innerPadding)
-                else -> HistoryScreen(state, vm, innerPadding)
+                settings -> SettingsScreen(state, vm, pad, ::scanWithPermission)
+                !state.connected -> ConnectionScreen(state, vm, pad, ::scanWithPermission)
+                page == 0 -> VoltageScreen(state, vm, pad)
+                page == 1 -> CrankScreen(state, vm, pad)
+                page == 2 -> ChargeScreen(state, vm, pad)
+                else -> HistoryScreen(state, vm, pad)
             }
         }
     }
 }
 
 @Composable
-private fun DrawerEntry(label: String, onClick: () -> Unit) {
-    Text(
-        label,
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 16.dp),
-    )
-}
-
-@Composable
-private fun HomeConnectionScreen(
-    state: OpenBm2State,
-    vm: Bm2ViewModel,
-    innerPadding: PaddingValues,
-    requestScan: () -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding).background(AppBlack),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item {
-            Text("Batteriemonitor", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text("Ein Gerät einrichten, danach direkt verbinden.", color = Color.LightGray)
-        }
-
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (vm.preferredAddress == null) {
-                        Text("Noch kein Gerät eingerichtet", style = MaterialTheme.typography.titleLarge)
-                        Text("Öffne das Hamburger-Menü oder suche jetzt einmal nach deinem BM2.", color = Color.LightGray)
-                        Button(onClick = requestScan, modifier = Modifier.fillMaxWidth()) { Text("Gerät suchen") }
-                    } else {
-                        Text(vm.preferredDisplayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(vm.preferredBluetoothName ?: "BM2", color = Color.LightGray)
-                        Text(vm.preferredAddress ?: "", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                        Button(onClick = vm::connectPreferred, enabled = !state.connecting, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (state.connecting) "Verbinde …" else "Verbinden")
-                        }
-                    }
-                    Text(state.statusText, style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
-                }
-            }
-        }
-
-        if (state.scanning || state.devices.isNotEmpty()) {
-            item { Text("Geräte in der Nähe", style = MaterialTheme.typography.titleMedium) }
-            items(state.devices, key = { it.address }) { device ->
-                DeviceRow(device) { vm.connect(device) }
-            }
-            if (state.scanning) {
-                item { OutlinedButton(onClick = vm::stopScan, modifier = Modifier.fillMaxWidth()) { Text("Suche stoppen") } }
-            }
-        }
+private fun ConnectionScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingValues, scan: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        state.advertisement?.let { adv -> item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("Broadcast", fontWeight = FontWeight.Bold); Text("%.2f V · %d %% · %s".format(Locale.US, adv.voltage, adv.soc, statusName(adv.status)))
+                Text("Startbezogener Broadcast-Wert %.2f V · Bewertung %d".format(Locale.US, adv.savedCrankVoltage, adv.crankStatus), color = Color.LightGray)
+                Text("Empfangen ${ageSeconds(state.advertisementReceivedAtMillis)}", fontSize = 12.sp, color = Warn)
+            } }
+        } }
+        item { Card(colors = CardDefaults.cardColors(containerColor = Panel)) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (vm.preferredAddress == null) { Text("Noch kein Gerät eingerichtet", fontWeight = FontWeight.Bold); Button(onClick = scan, modifier = Modifier.fillMaxWidth()) { Text("BM2 suchen") } }
+            else { Text(vm.preferredDisplayName, fontWeight = FontWeight.Bold); Text(vm.preferredAddress ?: "", color = Color.Gray); Button(onClick = vm::connectPreferred, enabled = !state.connecting, modifier = Modifier.fillMaxWidth()) { Text(if (state.connecting) "Verbinde …" else "Verbinden") }; OutlinedButton(onClick = scan, modifier = Modifier.fillMaxWidth()) { Text("Broadcast / Geräte suchen") } }
+            Text(state.statusText, fontSize = 12.sp, color = Color.LightGray)
+        } } }
+        items(state.devices, key = { it.address }) { d -> DeviceRow(d) { vm.connect(d) } }
     }
 }
 
 @Composable
-private fun SettingsScreen(
-    state: OpenBm2State,
-    vm: Bm2ViewModel,
-    innerPadding: PaddingValues,
-    requestScan: () -> Unit,
-) {
+private fun SettingsScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingValues, scan: () -> Unit) {
     var name by remember(vm.preferredDisplayName) { mutableStateOf(vm.preferredDisplayName) }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding).background(AppBlack),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Gerät", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    if (vm.preferredAddress == null) {
-                        Text("Kein bevorzugtes Gerät gespeichert", color = Color.LightGray)
-                    } else {
-                        OutlinedTextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            label = { Text("Name in Open BM2") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Button(onClick = { vm.renamePreferredDevice(name) }, modifier = Modifier.fillMaxWidth()) { Text("Name speichern") }
-                        Text("Bluetooth: ${vm.preferredBluetoothName ?: "unbekannt"}", color = Color.LightGray)
-                        Text(vm.preferredAddress ?: "", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                        if (!state.connected) {
-                            OutlinedButton(onClick = vm::connectPreferred, modifier = Modifier.fillMaxWidth()) { Text("Verbindung testen") }
-                        }
-                        TextButton(onClick = vm::forgetPreferredDevice, modifier = Modifier.fillMaxWidth()) { Text("Gerät vergessen", color = Bad) }
-                    }
-                    OutlinedButton(onClick = requestScan, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (state.scanning) "Suche läuft …" else if (vm.preferredAddress == null) "Gerät suchen" else "Gerät wechseln")
-                    }
-                }
-            }
-        }
-
-        if (state.devices.isNotEmpty()) {
-            item { Text("Gefundene Geräte", style = MaterialTheme.typography.titleMedium) }
-            items(state.devices, key = { it.address }) { device -> DeviceRow(device) { vm.connect(device) } }
-        }
-
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Firmware", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(state.firmware?.let { "Version ${it.version}" } ?: "Noch nicht gelesen")
-                    Button(onClick = vm::readFirmware, enabled = state.connected, modifier = Modifier.fillMaxWidth()) { Text("Firmware-Version auslesen") }
-                }
-            }
-        }
-
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Lokale Daten", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("History: ${state.history.size} Punkte")
-                    state.historyLastUpdatedMillis?.let { Text("Zuletzt aktualisiert: ${formatDate(it)}", color = Color.LightGray) }
-                    Text("Filter arbeiten nur mit lokal gespeicherten Daten und lösen keinen neuen BLE-Download aus.", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
-                }
-            }
-        }
+    LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { Card(colors = CardDefaults.cardColors(containerColor = Panel)) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Gerät", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
+            Button(onClick = { vm.renamePreferredDevice(name) }, modifier = Modifier.fillMaxWidth()) { Text("Name speichern") }
+            OutlinedButton(onClick = scan, modifier = Modifier.fillMaxWidth()) { Text("Gerät suchen / wechseln") }
+            TextButton(onClick = vm::forgetPreferredDevice, modifier = Modifier.fillMaxWidth()) { Text("Gerät vergessen", color = Bad) }
+        } } }
+        item { Card(colors = CardDefaults.cardColors(containerColor = Panel)) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Geräteinformationen", fontWeight = FontWeight.Bold); Text(state.firmware?.let { "Firmware ${it.version}" } ?: "Firmware noch nicht gelesen"); Button(onClick = vm::readFirmware, enabled = state.connected) { Text("Firmware lesen") }
+            Text("History lokal: ${state.history.size} Punkte"); state.historyLastUpdatedMillis?.let { Text("Stand ${formatDate(it)}", color = Color.LightGray) }
+        } } }
     }
 }
 
 @Composable
-private fun DeviceRow(device: ScanDevice, onConnect: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(Modifier.weight(1f)) {
-                Text(device.name, fontWeight = FontWeight.SemiBold)
-                Text(device.address, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-            }
-            Button(onClick = onConnect) { Text("Auswählen") }
-        }
-    }
-}
+private fun DeviceRow(device: ScanDevice, select: () -> Unit) { Card(colors = CardDefaults.cardColors(containerColor = Panel2)) { Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) { Column { Text(device.name); Text(device.address, color = Color.Gray, fontSize = 12.sp) }; Button(onClick = select) { Text("Auswählen") } } } }
 
 @Composable
-private fun VoltageScreen(state: OpenBm2State, vm: Bm2ViewModel, innerPadding: PaddingValues) {
+private fun VoltageScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingValues) {
     val live = state.live
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding).background(AppBlack),
-        contentPadding = PaddingValues(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item { VoltageOrb(live?.voltage) }
-        item {
-            Text(
-                if (live == null) "Warte auf Messwert" else statusName(live.status),
-                color = statusColor(live?.status ?: 0),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            live?.let { Text("Ladezustand ${it.soc}%", color = Color.LightGray) }
-        }
-        if (state.history.isNotEmpty()) {
-            item {
-                HistoryChart(
-                    samples = filterByAge(state.history, 24 * 60),
-                    title = "Letzte 24 Stunden · lokal",
-                    modifier = Modifier.fillMaxWidth().height(250.dp),
-                )
-            }
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Gerät", style = MaterialTheme.typography.titleMedium)
-                    Text(state.firmware?.let { "Firmware ${it.version}" } ?: "Firmware noch nicht gelesen", color = Color.LightGray)
-                    Text("History wird nicht automatisch neu geladen.", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                    OutlinedButton(onClick = vm::disconnect, modifier = Modifier.fillMaxWidth()) { Text("Trennen") }
-                }
-            }
-        }
+    LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { Card(colors = CardDefaults.cardColors(containerColor = Panel)) { Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(live?.let { "%.2f V".format(Locale.US, it.voltage) } ?: "--.-- V", fontSize = 46.sp, fontWeight = FontWeight.Bold)
+            Text(live?.let { statusName(it.status) } ?: "Warte auf F5", color = live?.let { statusColor(it.status) } ?: Color.LightGray, fontSize = 22.sp)
+            live?.let { Text("Ladezustand ${it.soc}%"); Text("BM2-Aktivzustand: ${if (it.activityFlag == 1) "aktiv" else "inaktiv"}", color = Color.LightGray); Text("Kein direkter Motorlaufnachweis", fontSize = 12.sp, color = Warn) }
+        } } }
+        if (state.history.isNotEmpty()) item { HistoryChart(state.history.take(720), "Letzte lokale History") }
+        item { OutlinedButton(onClick = vm::disconnect, modifier = Modifier.fillMaxWidth()) { Text("Trennen") } }
     }
 }
 
 @Composable
-private fun VoltageOrb(voltage: Float?) {
-    Box(
-        modifier = Modifier.size(245.dp).border(5.dp, Accent.copy(alpha = 0.5f), CircleShape).background(Accent.copy(alpha = 0.12f), CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            voltage?.let { "%.2f V".format(Locale.US, it) } ?: "--.-- V",
-            fontSize = 44.sp,
-            fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
-@Composable
-private fun CrankScreen(state: OpenBm2State, vm: Bm2ViewModel, innerPadding: PaddingValues) {
-    val result = state.crankTest
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding).background(AppBlack),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        if (state.crankLoading) {
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Letzten Startvorgang lesen", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text(state.crankStageText, color = Color.LightGray)
-                        if (state.crankReceivedBytes > 0) {
-                            Text("Tatsächlich empfangen: ${state.crankReceivedBytes} Byte", color = Accent, fontWeight = FontWeight.SemiBold)
-                        }
-                        Text("Die Abfrage endet nach spätestens 3 Sekunden mit Ergebnis oder Fehlermeldung.", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                    }
-                }
-            }
-        } else if (result == null) {
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Startvorgang", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Text("Der zuletzt im BM2 gespeicherte Startvorgang wird direkt abgefragt.", color = Color.LightGray)
-                        if (state.crankStageText != "Bereit") Text(state.crankStageText, color = Warn)
-                        Button(onClick = vm::readCrankTest, modifier = Modifier.fillMaxWidth()) { Text("Letzten Starttest lesen") }
-                    }
-                }
-            }
-        } else {
-            item {
-                val ok = result.status == 1
-                Text(if (ok) "Startsystem in Ordnung" else "Startspannung prüfen", color = if (ok) Good else Warn, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            }
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Startspannung", style = MaterialTheme.typography.titleMedium)
-                        Text("%.2f V".format(Locale.US, result.crankVoltage), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = if (result.status == 1) Good else Warn)
-                        result.curveMinimum?.let { Text("Kurvenminimum %.2f V".format(Locale.US, it), color = Color.LightGray) }
-                        state.crankEstimatedAgeSeconds?.let { Text("Geschätzt vor %.1f s".format(Locale.US, it), color = Color.LightGray) }
-                    }
-                }
-            }
-            if (result.curve.size >= 2) item { CrankChart(result.curve, Modifier.fillMaxWidth().height(250.dp)) }
+private fun CrankScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingValues) {
+    val r = state.crankTest
+    LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (state.crankLoading) item { Card(colors = CardDefaults.cardColors(containerColor = Panel)) { Column(Modifier.padding(18.dp)) { Text("Startkurve wird gelesen", fontWeight = FontWeight.Bold); LinearProgressIndicator(modifier = Modifier.fillMaxWidth()); Text("${state.crankReceivedBytes} Byte · ${state.crankStageText}", color = Color.LightGray) } } }
+        else if (r == null) item { Card(colors = CardDefaults.cardColors(containerColor = Panel)) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { Text("Letzter Starttest", fontWeight = FontWeight.Bold, fontSize = 22.sp); Text("E6 wird direkt aus dem BM2 gelesen. Broadcast-Werte werden hier nicht verwendet.", color = Color.LightGray); Button(onClick = vm::readCrankTest, modifier = Modifier.fillMaxWidth()) { Text("Starttest lesen") } } } }
+        else {
+            item { Card(colors = CardDefaults.cardColors(containerColor = Panel)) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("BM2-Bewertung ${r.status}", fontWeight = FontWeight.Bold, color = if (r.status == 1) Good else Warn)
+                Text("BM2-Startwert", color = Color.LightGray); Text("%.2f V".format(Locale.US, r.crankVoltage), fontSize = 36.sp, fontWeight = FontWeight.Bold)
+                Text("Tiefster Kurvenwert", color = Color.LightGray); Text(r.curveMinimum?.let { "%.2f V".format(Locale.US, it) } ?: "–", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text("Diese Werte sind nicht zwingend identisch.", fontSize = 12.sp, color = Warn)
+                state.crankEstimatedAgeSeconds?.let { Text("Zeitliche Schätzung: %.1f s".format(Locale.US, it), fontSize = 12.sp, color = Color.LightGray) }
+            } } }
+            if (r.curve.size >= 2) item { LineChart(r.curve, 6f, 15f, "E6-Startkurve") }
             item { OutlinedButton(onClick = vm::readCrankTest, modifier = Modifier.fillMaxWidth()) { Text("Erneut lesen") } }
         }
     }
 }
 
 @Composable
-private fun ChargeScreen(state: OpenBm2State, vm: Bm2ViewModel, innerPadding: PaddingValues) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding).background(AppBlack),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        when {
-            state.chargePhase != 0 -> item {
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (state.chargePhase == 1) "Leerlaufmessung" else "Messung bei höherer Drehzahl", style = MaterialTheme.typography.titleLarge)
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text(state.chargeStatusText, color = Color.LightGray)
-                    }
-                }
+private fun ChargeScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingValues) {
+    LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { Card(colors = CardDefaults.cardColors(containerColor = Panel)) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Ladesystem-Test", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Der Test besteht bewusst aus zwei manuellen Schritten. Open BM2 sendet E2 erst nach deiner Bestätigung.", color = Color.LightGray)
+            when (state.chargePhase) {
+                0 -> if (state.chargeTest == null) Button(onClick = vm::startChargeTest, modifier = Modifier.fillMaxWidth()) { Text("1 · Leerlauf messen") }
+                1 -> { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()); Text("E1: ${state.chargeStatusText}") }
+                2 -> { Text(state.chargeStatusText, color = Good); Text("Drehzahl jetzt erhöhen und stabil halten. Erst dann fortfahren."); Button(onClick = vm::continueChargeTest, modifier = Modifier.fillMaxWidth()) { Text("2 · Hohe Drehzahl messen") } }
+                3 -> { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()); Text("E2: ${state.chargeStatusText}") }
             }
-            state.chargeTest != null -> {
-                val result = state.chargeTest
-                item { ResultVoltageCard("Leerlauf", result.idleVoltage) }
-                item { ResultVoltageCard("Hohe Drehzahl", result.highVoltage) }
-                item { Button(onClick = vm::startChargeTest, modifier = Modifier.fillMaxWidth()) { Text("Erneut testen") } }
-            }
-            else -> item {
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Ladesystem testen", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Text("Motor starten, Scheinwerfer einschalten und den Anweisungen folgen.", color = Color.LightGray)
-                        Button(onClick = vm::startChargeTest, modifier = Modifier.fillMaxWidth()) { Text("Test starten") }
-                    }
-                }
-            }
-        }
+            Text("Status 4/Activity-Flag sind kein sicherer Motorlaufnachweis.", fontSize = 12.sp, color = Warn)
+        } } }
+        state.chargeTest?.let { r -> item { Card(colors = CardDefaults.cardColors(containerColor = Panel)) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) { Text("BM2-Ergebnisstatus ${r.status}", fontWeight = FontWeight.Bold); Text("Leerlauf %.2f V".format(Locale.US, r.idleVoltage), fontSize = 26.sp); Text("Hohe Drehzahl %.2f V".format(Locale.US, r.highVoltage), fontSize = 26.sp); Text("Keine automatische Regler-/Diodendiagnose ohne gesicherten Motorlauf.", color = Warn, fontSize = 12.sp); Button(onClick = vm::startChargeTest, modifier = Modifier.fillMaxWidth()) { Text("Neuen Test starten") } } } } }
     }
 }
 
-@Composable
-private fun ResultVoltageCard(label: String, voltage: Float) {
-    Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp)) {
-            Text(label, style = MaterialTheme.typography.titleMedium)
-            Text("%.2f V".format(Locale.US, voltage), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = Good)
-        }
-    }
-}
-
-private enum class HistoryPeriod(val label: String, val maxAgeMinutes: Int?) {
-    DAY("24 h", 24 * 60),
-    WEEK("7 Tage", 7 * 24 * 60),
-    MONTH("30 Tage", 30 * 24 * 60),
-    ALL("Alle", null),
-}
-
-private enum class HistoryType(val label: String) {
-    ALL("Alle Daten"), EVENTS("Ereignisse"), STARTS("Starts"), STOPS("Stopps"),
-}
+private enum class HistoryType(val label: String) { ALL("Alle"), EVENTS("Ereignisse"), STARTS("Starts"), STOPS("Stopps") }
 
 @Composable
-private fun HistoryScreen(state: OpenBm2State, vm: Bm2ViewModel, innerPadding: PaddingValues) {
+private fun HistoryScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingValues) {
     val context = LocalContext.current
-    var period by remember { mutableStateOf(HistoryPeriod.DAY) }
     var type by remember { mutableStateOf(HistoryType.ALL) }
-
-    val csvExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        if (uri != null) Toast.makeText(context, if (vm.exportHistoryCsv(uri)) "CSV gespeichert" else "Export fehlgeschlagen", Toast.LENGTH_SHORT).show()
-    }
-
-    val periodFiltered = remember(state.history, period) {
-        period.maxAgeMinutes?.let { filterByAge(state.history, it) } ?: state.history
-    }
-    val filtered = remember(periodFiltered, type) {
-        when (type) {
-            HistoryType.ALL -> periodFiltered
-            HistoryType.EVENTS -> periodFiltered.filter { it.eventType == 2 || it.eventType == 3 }
-            HistoryType.STARTS -> periodFiltered.filter { it.eventType == 2 }
-            HistoryType.STOPS -> periodFiltered.filter { it.eventType == 3 }
-        }
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(innerPadding).background(AppBlack),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item {
-            Text("Zeitraum", style = MaterialTheme.typography.titleMedium)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                HistoryPeriod.entries.forEach { p ->
-                    FilterChip(selected = p == period, onClick = { period = p }, label = { Text(p.label) })
-                }
-            }
-        }
-        item {
-            Text("Anzeigen", style = MaterialTheme.typography.titleMedium)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                HistoryType.entries.forEach { t ->
-                    FilterChip(selected = t == type, onClick = { type = t }, label = { Text(t.label) })
-                }
-            }
-        }
-
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Lokale History", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("${state.history.size} gespeichert · ${filtered.size} aktuell angezeigt")
-                    state.historyLastUpdatedMillis?.let { Text("Stand: ${formatDate(it)}", color = Color.LightGray) }
-                    Text("Zeitraum und Ereignisfilter arbeiten lokal. Es wird dabei nichts neu vom BM2 gelesen.", style = MaterialTheme.typography.bodySmall, color = Good)
-                }
-            }
-        }
-
-        if (state.historyLoading) {
-            item {
-                val expected = state.historyRequestedCount?.let { it * 4L + 19L }
-                val progress = expected?.takeIf { it > 0 }?.let { (state.historyReceivedBytes.toFloat() / it.toFloat()).coerceIn(0f, 1f) }
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("History wird vom Gerät aktualisiert …")
-                        if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text("${state.historyReceivedBytes} Byte empfangen${expected?.let { " von ca. $it Byte" } ?: ""}", color = Color.LightGray)
-                    }
-                }
-            }
-        }
-
-        if (periodFiltered.isNotEmpty()) {
-            item { HistoryChart(periodFiltered, "Spannungsverlauf · ${period.label}", Modifier.fillMaxWidth().height(270.dp)) }
-        }
-
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.readHistory(null) }, enabled = state.connected && !state.historyLoading, modifier = Modifier.weight(1f)) { Text("Vom Gerät aktualisieren") }
-                OutlinedButton(onClick = { csvExportLauncher.launch("openbm2-history.csv") }, enabled = state.history.isNotEmpty(), modifier = Modifier.weight(1f)) { Text("CSV") }
-            }
-        }
-
-        if (filtered.isEmpty()) {
-            item { Text("Für diesen Filter liegen keine Daten vor.", color = Color.LightGray) }
-        } else {
-            items(filtered.take(80)) { sample ->
-                Card(colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text(Bm2Protocol.eventName(sample.eventType), color = eventColor(sample.eventType))
-                            Text(ageLabel(sample.slotIndex * 2), style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("%.2f V".format(Locale.US, sample.voltage), fontWeight = FontWeight.SemiBold)
-                            if (sample.eventType == 2 && sample.secondaryVoltage in 4f..18f) {
-                                Text("Start %.2f V".format(Locale.US, sample.secondaryVoltage), style = MaterialTheme.typography.bodySmall, color = Warn)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun filterByAge(samples: List<HistorySample>, maxAgeMinutes: Int): List<HistorySample> =
-    samples.filter { it.slotIndex * 2 <= maxAgeMinutes }
-
-@Composable
-private fun HistoryChart(samples: List<HistorySample>, title: String, modifier: Modifier = Modifier) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color.Black), modifier = modifier) {
-        Column(Modifier.fillMaxSize().padding(10.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge, color = Color.LightGray)
-            Spacer(Modifier.height(6.dp))
-            Canvas(Modifier.fillMaxSize()) {
-                val left = 42.dp.toPx()
-                val top = 8.dp.toPx()
-                val right = size.width - 8.dp.toPx()
-                val bottom = size.height - 24.dp.toPx()
-                val graphW = max(1f, right - left)
-                val graphH = max(1f, bottom - top)
-                val minV = 9f
-                val maxV = 15f
-                fun y(v: Float): Float = bottom - ((v.coerceIn(minV, maxV) - minV) / (maxV - minV)) * graphH
-
-                listOf(9f, 11f, 12f, 13f, 15f).forEach { value ->
-                    val yy = y(value)
-                    drawLine(Grid.copy(alpha = 0.55f), Offset(left, yy), Offset(right, yy), strokeWidth = 1f)
-                }
-                if (samples.size >= 2) {
-                    val chronological = samples.asReversed()
-                    val path = Path()
-                    chronological.forEachIndexed { index, sample ->
-                        val denominator = max(1, chronological.lastIndex).toFloat()
-                        val x = left + graphW * index / denominator
-                        val yy = y(sample.voltage)
-                        if (index == 0) path.moveTo(x, yy) else path.lineTo(x, yy)
-                        if (sample.eventType == 2 || sample.eventType == 3) drawCircle(eventColor(sample.eventType), 3.5.dp.toPx(), Offset(x, yy))
-                    }
-                    drawPath(path, color = Good, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
-                }
-                val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                    color = android.graphics.Color.LTGRAY
-                    textSize = 11.sp.toPx()
-                }
-                drawContext.canvas.nativeCanvas.apply {
-                    drawText("15V", 5.dp.toPx(), y(15f) + 4.dp.toPx(), paint)
-                    drawText("12V", 5.dp.toPx(), y(12f) + 4.dp.toPx(), paint)
-                    drawText("9V", 10.dp.toPx(), y(9f), paint)
-                    drawText("älter", left, size.height - 3.dp.toPx(), paint)
-                    drawText("jetzt", right - 30.dp.toPx(), size.height - 3.dp.toPx(), paint)
-                }
-            }
-        }
+    val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> if (uri != null) Toast.makeText(context, if (vm.exportHistoryCsv(uri)) "CSV gespeichert" else "Export fehlgeschlagen", Toast.LENGTH_SHORT).show() }
+    val filtered = when (type) { HistoryType.ALL -> state.history; HistoryType.EVENTS -> state.history.filter { it.eventType in 2..3 }; HistoryType.STARTS -> state.history.filter { it.eventType == 2 }; HistoryType.STOPS -> state.history.filter { it.eventType == 3 } }
+    LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { HistoryType.entries.forEach { t -> FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.label) }) } } }
+        item { Card(colors = CardDefaults.cardColors(containerColor = Panel)) { Column(Modifier.padding(16.dp)) { Text("Lokale History", fontWeight = FontWeight.Bold); Text("${state.history.size} gespeichert · ${filtered.size} angezeigt"); Text("Filter lösen keinen neuen BLE-Download aus.", color = Good, fontSize = 12.sp) } } }
+        if (state.historyLoading) item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button(onClick = { vm.readHistory(null) }, enabled = !state.historyLoading, modifier = Modifier.weight(1f)) { Text("Aktualisieren") }; OutlinedButton(onClick = { csv.launch("openbm2-history.csv") }, enabled = state.history.isNotEmpty(), modifier = Modifier.weight(1f)) { Text("CSV") } } }
+        items(filtered.take(100)) { s -> Card(colors = CardDefaults.cardColors(containerColor = Panel2)) { Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) { Column { Text(Bm2Protocol.eventName(s.eventType)); Text("vor ~${s.slotIndex * 2} min", color = Color.Gray, fontSize = 12.sp) }; Column { Text("%.2f V".format(Locale.US, s.voltage)); if (s.eventType == 2 && s.secondaryVoltage in 4f..18f) Text("Start %.2f V".format(Locale.US, s.secondaryVoltage), color = Warn) } } } }
     }
 }
 
 @Composable
-private fun CrankChart(curve: List<Float>, modifier: Modifier = Modifier) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color.Black), modifier = modifier) {
-        Canvas(Modifier.fillMaxSize().padding(12.dp)) {
-            if (curve.size < 2) return@Canvas
-            val left = 34.dp.toPx()
-            val top = 10.dp.toPx()
-            val right = size.width - 8.dp.toPx()
-            val bottom = size.height - 28.dp.toPx()
-            fun y(v: Float) = bottom - ((v.coerceIn(6f, 15f) - 6f) / 9f) * (bottom - top)
-            val path = Path()
-            curve.forEachIndexed { index, v ->
-                val x = left + (right - left) * index / max(1, curve.lastIndex).toFloat()
-                if (index == 0) path.moveTo(x, y(v)) else path.lineTo(x, y(v))
-            }
-            drawPath(path, Warn, style = Stroke(width = 2.dp.toPx()))
-        }
-    }
+private fun HistoryChart(samples: List<HistorySample>, title: String) { LineChart(samples.asReversed().map { it.voltage }, 9f, 16f, title) }
+
+@Composable
+private fun LineChart(values: List<Float>, minV: Float, maxV: Float, title: String) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color.Black), modifier = Modifier.fillMaxWidth().height(240.dp)) { Column(Modifier.fillMaxSize().padding(10.dp)) { Text(title, color = Color.LightGray); Canvas(Modifier.fillMaxSize()) {
+        if (values.size < 2) return@Canvas
+        val left = 35.dp.toPx(); val top = 10.dp.toPx(); val right = size.width - 8.dp.toPx(); val bottom = size.height - 22.dp.toPx(); val path = Path()
+        values.forEachIndexed { i, v -> val x = left + (right - left) * i / max(1, values.lastIndex).toFloat(); val y = bottom - ((v.coerceIn(minV, maxV) - minV) / (maxV - minV)) * (bottom - top); if (i == 0) path.moveTo(x, y) else path.lineTo(x, y) }
+        drawPath(path, Good, style = Stroke(width = 2.dp.toPx()))
+        val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.LTGRAY; textSize = 11.sp.toPx() }
+        drawContext.canvas.nativeCanvas.drawText("%.0fV".format(maxV), 2.dp.toPx(), top + 5.dp.toPx(), paint); drawContext.canvas.nativeCanvas.drawText("%.0fV".format(minV), 2.dp.toPx(), bottom, paint)
+    } } }
 }
 
-private fun connectionLabel(state: OpenBm2State): String = when {
-    state.connected -> "● Verbunden"
-    state.connecting -> "◌ Verbinde …"
-    else -> "○ Nicht verbunden"
-}
-
-private fun connectionColor(state: OpenBm2State): Color = when {
-    state.connected -> Good
-    state.connecting -> Accent
-    else -> Color.Gray
-}
-
-private fun statusName(status: Int): String = when (status) {
-    1 -> "Batterie in Ordnung"
-    2 -> "Batterie niedrig"
-    3 -> "Batterie leer"
-    4 -> "Batterie wird geladen"
-    else -> "Status unbekannt"
-}
-
-private fun statusColor(status: Int): Color = when (status) {
-    1, 4 -> Good
-    2 -> Warn
-    3 -> Bad
-    else -> Color.LightGray
-}
-
-private fun eventColor(type: Int): Color = when (type) {
-    2 -> Warn
-    3 -> Accent
-    else -> Color.LightGray
-}
-
-private fun ageLabel(minutes: Int): String = when {
-    minutes < 60 -> "vor ~$minutes min"
-    minutes < 24 * 60 -> "vor ~${minutes / 60} h"
-    else -> "vor ~${minutes / (24 * 60)} Tagen"
-}
-
+private fun statusName(status: Int) = when (status) { 1 -> "Batterie in Ordnung"; 2 -> "Batterie niedrig"; 3 -> "Batterie leer"; 4 -> "Laden erkannt"; else -> "Status $status" }
+private fun statusColor(status: Int) = when (status) { 1, 4 -> Good; 2 -> Warn; 3 -> Bad; else -> Color.LightGray }
+private fun connectionLabel(state: OpenBm2State) = when { state.connected -> "● Verbunden"; state.connecting -> "◌ Verbinde …"; state.scanning -> "◌ Suche …"; else -> "○ Nicht verbunden" }
+private fun ageSeconds(time: Long?): String = time?.let { "vor %.1f s".format(Locale.US, (System.currentTimeMillis() - it).coerceAtLeast(0) / 1000f) } ?: "Zeit unbekannt"
 private fun formatDate(time: Long): String = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(time))

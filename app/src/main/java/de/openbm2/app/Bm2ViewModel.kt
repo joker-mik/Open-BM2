@@ -42,6 +42,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun readFirmware() = client.readFirmware()
     fun readCrankTest() = client.readCrankTest()
     fun startChargeTest() = client.startChargeTest()
+    fun continueChargeTest() = client.continueChargeTest()
 
     fun renamePreferredDevice(name: String) {
         val clean = name.trim().take(40)
@@ -58,22 +59,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         client.disconnect()
     }
 
-    fun exportHistoryRaw(uri: Uri): Boolean = runCatching {
-        val app = getApplication<Application>()
-        app.openFileInput(HISTORY_RAW_FILENAME).use { input ->
-            val output = requireNotNull(app.contentResolver.openOutputStream(uri, "w")) {
-                "Could not open destination"
-            }
-            output.use { input.copyTo(it) }
-        }
-    }.isSuccess
-
     fun exportHistoryCsv(uri: Uri): Boolean = runCatching {
         val app = getApplication<Application>()
         val samples = state.value.history
-        val output = requireNotNull(app.contentResolver.openOutputStream(uri, "w")) {
-            "Could not open destination"
-        }
+        val output = requireNotNull(app.contentResolver.openOutputStream(uri, "w"))
         output.bufferedWriter(Charsets.UTF_8).use { writer ->
             writer.appendLine("slot_newest_first,age_minutes,voltage_v,secondary_v,event_type,event_name,raw_hex")
             samples.forEach { sample ->
@@ -110,6 +99,5 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         const val KEY_DEVICE_ADDRESS = "preferred_device_address"
         const val KEY_DEVICE_BT_NAME = "preferred_device_bt_name"
         const val KEY_DEVICE_DISPLAY_NAME = "preferred_device_display_name"
-        const val HISTORY_RAW_FILENAME = "bm2-history-last.bin"
     }
 }
