@@ -15,6 +15,8 @@ Fuer die neuen Statuszaehlungen wurden nur JSONL-Ereignisse `GATT_RX` vom 11.09.
 
 Zeiten unten sind `callbackEpochMillis` fuer Empfaenge, `epochMillis` fuer Marker, umgerechnet nach Europe/Berlin (UTC+02:00). `localTime` des JSONL-Schreibvorgangs kann wenige Millisekunden spaeter liegen. Abstaende zwischen Empfangszeitstempeln sind nicht gleich der Genauigkeit eines internen Ereigniszeitpunkts. Alle Spannungen stammen vom BM2, nicht aus unabhaengiger Netzteilmessung.
 
+**Datenschutz:** Soweit Advertising-Klartext mit den sechs MAC-Bytes wiedergegeben wird, sind diese Bytes in dieser Repository-Dokumentation durch die neutrale Beispieladresse `11:22:33:44:55:66` ersetzt. Die Mess-/Statusbytes dahinter bleiben unveraendert.
+
 ## 2. Bezeichnungen aus dem Appcode
 
 [MainActivity.kt](../../../app/src/main/java/de/openbm2/app/MainActivity.kt), Funktion `statusName`:
@@ -89,10 +91,10 @@ Grundlage: vorhandene Pruefnotiz `BM2_Startwert_Abgleich_2026-09-11.md`, die dor
 
 `ReTestActivity.receiveScan` befuellt die Zeile "Gespeicherte Startspannung" aus `ReAdvertising.parse`; `connect()` stoppt den Scan. Spaetere F5-/E6-Empfaenge aktualisieren diese Broadcast-Zeile nicht. Daher kann der alte Wert neben einer neueren E6-Kurve stehen. Diese Darstellungsproblematik ist dokumentiert, aber in diesem Commit nicht im Code behoben.
 
-Im ersten Export, Datei `re-1789114868300-c56ff940-237c-44ac-827a-265e3449b774.jsonl`, Zeile 7, steht um 10:21:52,899 im Advertising:
+Im ersten Export, Datei `re-1789114868300-c56ff940-237c-44ac-827a-265e3449b774.jsonl`, Zeile 7, steht um 10:21:52,899 im Advertising. Die ersten sechs Bytes sind anonymisiert, die restlichen Nutzbytes entsprechen dem ausgewerteten Capture:
 
 ```text
-47 e6 75 7b 54 50 04 df 4e 01 01 04 de 01 09 00
+66 55 44 33 22 11 04 df 4e 01 01 04 de 01 09 00
 aktuelle Spannung 04 df -> 12,47 V
 startbezogenes Feld 04 de -> 12,46 V
 ```
