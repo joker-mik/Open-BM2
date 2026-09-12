@@ -1,6 +1,6 @@
 # Open BM2 - Kanonische technische Referenz
 
-Stand: 2026-09-11, Dokumentversion 3.7. Kapitel 5/6 unterscheiden Live-Status, Aktivitaetsflag und Starttest-Bewertung und beschreiben die veraltbare Broadcast-Anzeige. Kapitel 14/15 enthalten den abgeschlossenen Schuettel-Wiederholungstest. Neu dokumentiert sind die E6-Auswahllogik, die Widerlegung eines festen 1-V-Offsets und die Abrufregel, jeden neuen Start einmal per E6 abzuholen und lokal zu sichern.
+Stand: 2026-09-12, Dokumentversion 3.9. Kapitel 5/6 unterscheiden Live-Status, Aktivitaetsflag und Starttest-Bewertung und beschreiben die veraltbare Broadcast-Anzeige. Kapitel 10 trennt nun explizit 2-Minuten-Historyslot, Eventmarker, regulaere Slotspannung und exakten physikalischen Ereigniszeitpunkt. Kapitel 14/15 enthalten den abgeschlossenen Schuettel-Wiederholungstest. Neu dokumentiert sind ausserdem die E6-Auswahllogik, die Widerlegung eines festen 1-V-Offsets und die Abrufregel, jeden neuen Start einmal per E6 abzuholen und lokal zu sichern.
 
 Diese Referenz konsolidiert V8-Firmware, V9-Mitschnitte, BM2-3.8.0-Android-App und gezielte Original-Maschinencode-Replays. Konfidenzsprache: **Bestaetigt**, **Glaube ich**, **Unsicher**, **Weiss ich nicht**. Code-Replay ist kein Hardwaretest und kein vollstaendiger V9-Nachweis.
 
@@ -26,6 +26,7 @@ Diese Referenz konsolidiert V8-Firmware, V9-Mitschnitte, BM2-3.8.0-Android-App u
 - **MEMS-Bewegung wird intern verarbeitet:** Ein positiver Befund kann den Inaktivitaetszaehler zuruecksetzen und damit Aktivitaets-/Stop-Uebergaenge verzoegern. Keine direkt uebertragenen Rohachsen, kein Motion-Bit und kein Bewegungszaehler nachgewiesen.
 - **V9-Vergleich:** 11,029 s Nachlauf ohne Bewegungsmarker, 43,065 s im ersten markierten Versuch und 76,125 s im Wiederholungsversuch bei niedriger Spannung. Das stuetzt stark die indirekte Bewegungswirkung, nicht Motorlauf. Die 17,407 s nach dem letzten AUS-Marker sind keine feste Firmwarekonstante.
 - `timeC` ist ein gespeicherter Zeit-/Phasenanker, kein aktuelles Motorlaufbit.
+- **History-Eventslot:** `E=2`/`E=3` markiert ein geraeteinternes Start-/Stop-Ereignis im 2-Minuten-Slot, aber weder Slotzeit noch `VVV` sind automatisch exakter Ereigniszeitpunkt bzw. Ereignisspannung. Reales V9-Beispiel: Stopslot `50e11113` traegt 12,94 V, obwohl der kontrollierte elektrische Abfall bereits rund 1,5 Minuten frueher im F5-Strom begann. Beim Startslot `5a613802` ist `VVV=14,46 V` der regulaere Slotwert und `YYY=0x380=8,96 V` der startbezogene Wert.
 - **E6-Kopfwert ist nicht das Kurvenminimum.** Im untersuchten V8-Pfad wird der gespeicherte Startwert waehrend des Spannungsverlaufs phasenabhaengig ausgewaehlt und kann bei einem Wiederanstieg ueberschrieben werden. Die gefundene 0,10-V-Konstante ist eine Vergleichsschwelle, kein Ergebnisoffset.
 - **Kein fester 1-V-Offset:** Die fruehere Naehe zu +1 V entstand in der Tischserie durch das grobe 1-V-Raster der Spannungsversorgung. Beim feineren Raster trat z. B. 9,91 V Kopfwert bei 9,70 V Kurvenminimum auf, also 0,21 V Differenz. Open BM2 darf keinen festen Offset anwenden.
 - Im V8-Bewertungszweig bezieht sich die 9,60-V-Grenze auf den gespeicherten E6-Kopf-/Startwert, nicht auf das Rohkurvenminimum.
@@ -36,6 +37,8 @@ Diese Referenz konsolidiert V8-Firmware, V9-Mitschnitte, BM2-3.8.0-Android-App u
 
 ## Audit und App-Grundlage
 
+- [History-Eventslot gegen F5 und OEM-Zeitanzeige](../audits/2026-09-12-history-event-slot/README.md)
+- [Archivierte BM2-Captures vom Fahrzeugtest 2026-09-08](../captures/2026-09-08/README.md)
 - [E6-Startwert-Auswahl, Widerlegung des 1-V-Offsets und Abrufstrategie](../audits/2026-09-11-e6-startwert-auswahl/README.md)
 - [Statuszuordnung, Originalzeilen, Startwert-Aktualitaet und Schuettel-Nachtrag](../audits/2026-09-11-status-startwerte/README.md)
 - [V8-B-Audit mit Serializer- und Aktivitaetsbefunden](../audits/2026-09-09-v8b/README.md)
