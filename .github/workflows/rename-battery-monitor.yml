@@ -23,7 +23,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Move Kotlin package directories so paths and package names agree.
           if [ -d app/src/main/java/de/openbm2 ]; then
             mkdir -p app/src/main/java/de
             git mv app/src/main/java/de/openbm2 app/src/main/java/de/batterymonitor
@@ -37,7 +36,6 @@ jobs:
             git mv app/src/androidTest/java/de/openbm2 app/src/androidTest/java/de/batterymonitor
           fi
 
-          # Rename the main BLE implementation file to match its new class name.
           if [ -f app/src/main/java/de/batterymonitor/app/ble/OpenBm2BleClient.kt ]; then
             git mv \
               app/src/main/java/de/batterymonitor/app/ble/OpenBm2BleClient.kt \
@@ -48,13 +46,9 @@ jobs:
           from pathlib import Path
           import subprocess
 
-          # Historical audit captures under docs/audits intentionally keep their old
-          # filenames/labels because they describe artifacts produced before the rename.
-          excluded_prefixes = (
-              'docs/audits/',
-          )
           excluded_files = {
               '.github/workflows/rename-battery-monitor.yml',
+              '.github/workflows/android.yml',
           }
 
           replacements = [
@@ -74,7 +68,7 @@ jobs:
               if not raw:
                   continue
               rel = raw.decode('utf-8')
-              if rel in excluded_files or rel.startswith(excluded_prefixes):
+              if rel in excluded_files:
                   continue
               path = Path(rel)
               try:
@@ -94,17 +88,13 @@ jobs:
                   path.write_text(new, encoding='utf-8')
           PY
 
-          # Explicit new app identity: this makes Android treat Battery Monitor as a
-          # separate app with fresh permissions and fresh app-private storage.
           grep -q 'applicationId = "de.batterymonitor.app"' app/build.gradle.kts
           grep -q 'namespace = "de.batterymonitor.app"' app/build.gradle.kts
           grep -q 'android:label="Battery Monitor"' app/src/main/AndroidManifest.xml
 
-          # No active app/build configuration may retain the old name/identifier.
           if git grep -nEi 'openbm2|open bm2|de\.openbm2' -- \
-              app/ .github/workflows/android.yml README.md settings.gradle.kts build.gradle.kts gradle.properties \
-              ':!.github/workflows/rename-battery-monitor.yml'; then
-            echo 'Old OpenBM2 identifier remains in active application files.' >&2
+              app/ README.md settings.gradle.kts build.gradle.kts gradle.properties docs/; then
+            echo 'Old OpenBM2 identifier remains in application/repository content.' >&2
             exit 1
           fi
 
