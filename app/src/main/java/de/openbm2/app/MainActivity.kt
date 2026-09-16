@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = AppBlack, surface = Panel)) {
-                OpenBm2App()
+                BatteryMonitorApp()
             }
         }
     }
@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OpenBm2App(vm: Bm2ViewModel = viewModel()) {
+private fun BatteryMonitorApp(vm: Bm2ViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     val languageMode by vm.languageMode.collectAsState()
     val german = when (languageMode) {
@@ -151,7 +151,7 @@ private fun OpenBm2App(vm: Bm2ViewModel = viewModel()) {
         drawerContent = {
             ModalDrawerSheet(drawerContainerColor = Panel) {
                 Spacer(Modifier.height(22.dp))
-                Text("Open BM2", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(20.dp))
+                Text("Battery Monitor", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(20.dp))
                 DrawerEntry(tr("Übersicht", "Overview")) { drawerPage = DrawerPage.NONE; page = 0; scope.launch { drawer.close() } }
                 DrawerEntry(tr("Gerät & Einstellungen", "Device & settings")) { drawerPage = DrawerPage.SETTINGS; scope.launch { drawer.close() } }
                 DrawerEntry(tr("Meldungen", "Notifications")) {
@@ -300,7 +300,7 @@ private fun DeviceRow(device: ScanDevice, german: Boolean, select: () -> Unit) {
 private fun LanguageScreen(vm: Bm2ViewModel, pad: PaddingValues, selected: String, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
     LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text(tr("Standard: Systemsprache. Wenn diese weder Deutsch noch Englisch ist, verwendet Open BM2 Englisch.", "Default: system language. If it is neither German nor English, Open BM2 uses English."), color = Color.LightGray) }
+        item { Text(tr("Standard: Systemsprache. Wenn diese weder Deutsch noch Englisch ist, verwendet Battery Monitor Englisch.", "Default: system language. If it is neither German nor English, Battery Monitor uses English."), color = Color.LightGray) }
         item { LanguageRow("Systemsprache / System language", selected == Bm2ViewModel.LANGUAGE_SYSTEM) { vm.setLanguageMode(Bm2ViewModel.LANGUAGE_SYSTEM) } }
         item { LanguageRow("Deutsch", selected == Bm2ViewModel.LANGUAGE_DE) { vm.setLanguageMode(Bm2ViewModel.LANGUAGE_DE) } }
         item { LanguageRow("English", selected == Bm2ViewModel.LANGUAGE_EN) { vm.setLanguageMode(Bm2ViewModel.LANGUAGE_EN) } }
