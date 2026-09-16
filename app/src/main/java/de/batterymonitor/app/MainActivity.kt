@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -93,7 +94,7 @@ private val Orange = Color(0xFFFF6A00)
 private const val FIVE_MINUTES_MS = 5 * 60 * 1000L
 
 private data class VoltagePoint(val timeMillis: Long, val voltage: Float)
-private enum class DrawerPage { NONE, SETTINGS, LANGUAGE, EXPORT }
+private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, LANGUAGE, EXPORT }
 private enum class HistoryType { ALL, EVENTS, STARTS, STOPS }
 
 class MainActivity : ComponentActivity() {
@@ -124,13 +125,15 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel = viewModel()) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var pendingFullScan by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result.values.all { it }) {
-            if (vm.preferredAddress != null) vm.scanPreferredBroadcast() else vm.scan()
+            if (pendingFullScan) vm.scan() else if (vm.preferredAddress != null) vm.scanPreferredBroadcast() else vm.scan()
         }
     }
 
-    fun scanWithPermission() {
+    fun scanWithPermission(fullScan: Boolean = false) {
+        pendingFullScan = fullScan
         val p = if (Build.VERSION.SDK_INT >= 31) {
             arrayOf(
                 Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -144,6 +147,11 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel = viewModel()) {
 
     LaunchedEffect(Unit) {
         if (vm.preferredAddress != null && !state.connected && !state.connecting) vm.scanPreferredBroadcast()
+    }
+
+    BackHandler(enabled = drawerPage != DrawerPage.NONE) {
+        drawerPage = DrawerPage.NONE
+        page = 0
     }
 
     ModalNavigationDrawer(
@@ -173,16 +181,23 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel = viewModel()) {
                             Text(
                                 when (drawerPage) {
                                     DrawerPage.SETTINGS -> tr("Einstellungen", "Settings")
+                                    DrawerPage.DEVICES -> tr("Bluetooth-Gerät", "Bluetooth device")
+                                    DrawerPage.DEVICE_INFO -> tr("Geräteinformationen", "Device information")
+                                    DrawerPage.BATTERY -> tr("Batterieparameter", "Battery parameters")
                                     DrawerPage.LANGUAGE -> tr("Sprache", "Language")
                                     DrawerPage.EXPORT -> tr("Datenexport", "Data export")
-                                    else -> vm.preferredDisplayName
+                                    DrawerPage.NONE -> vm.preferredDisplayName
                                 },
                             )
                             Text(connectionLabel(state, german), fontSize = 12.sp, color = if (state.connected) Good else Color.Gray)
                         }
                     },
                     navigationIcon = {
-                        Text("☰", fontSize = 27.sp, modifier = Modifier.padding(16.dp).clickable { scope.launch { drawer.open() } })
+                        if (drawerPage == DrawerPage.NONE) {
+                            Text("☰", fontSize = 27.sp, modifier = Modifier.padding(16.dp).clickable { scope.launch { drawer.open() } })
+                        } else {
+                            Text("←", fontSize = 27.sp, modifier = Modifier.padding(16.dp).clickable { drawerPage = DrawerPage.NONE; page = 0 })
+                        }
                     },
                     actions = {
                         if (vm.preferredAddress != null || state.connected) {
@@ -232,7 +247,18 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel = viewModel()) {
             },
         ) { pad ->
             when (drawerPage) {
-                DrawerPage.SETTINGS -> SettingsScreen(state, vm, pad, ::scanWithPermission, german)
+                DrawerPage.SETTINGS -> SettingsHubScreen(
+                    state = state,
+                    vm = vm,
+                    pad = pad,
+                    german = german,
+                    openDevices = { drawerPage = DrawerPage.DEVICES },
+                    openBattery = { drawerPage = DrawerPage.BATTERY },
+                    openDeviceInfo = { drawerPage = DrawerPage.DEVICE_INFO },
+                )
+                DrawerPage.DEVICES -> DeviceSelectionScreen(state, vm, pad, german) { scanWithPermission(true) }
+                DrawerPage.DEVICE_INFO -> DeviceInfoScreen(state, vm, pad, german) { drawerPage = DrawerPage.NONE; page = 0 }
+                DrawerPage.BATTERY -> BatteryParametersScreen(state, vm, pad, german)
                 DrawerPage.LANGUAGE -> LanguageScreen(vm, pad, languageMode, german)
                 DrawerPage.EXPORT -> ExportScreen(vm, pad, german)
                 DrawerPage.NONE -> when (page) {

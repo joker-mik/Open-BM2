@@ -55,6 +55,18 @@ class Bm2ProtocolTest {
     }
 
     @Test
+    fun `builds verified E8 battery type write`() {
+        assertArrayEquals(hex("E8 02 02 01"), Bm2Protocol.batteryTypeWrite(2))
+        assertArrayEquals(hex("E8 02 03 02"), Bm2Protocol.batteryTypeWrite(3, 2))
+    }
+
+    @Test
+    fun `builds verified E9 SOC point write`() {
+        assertArrayEquals(hex("E9 02 04 04 CD"), Bm2Protocol.socCurveWritePoint(40, 12.29f))
+        assertArrayEquals(hex("E9 02 0A 05 0A"), Bm2Protocol.socCurveWritePoint(100, 12.90f))
+    }
+
+    @Test
     fun `recognizes E9 part markers`() {
         assertEquals(1, Bm2Protocol.socCurvePartNumber(hex("E9 01 00 01 00 00")))
         assertEquals(2, Bm2Protocol.socCurvePartNumber(hex("E9 01 00 02 00 00")))

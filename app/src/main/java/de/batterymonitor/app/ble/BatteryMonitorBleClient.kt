@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import de.batterymonitor.app.protocol.BatteryTypeInfo
 import de.batterymonitor.app.protocol.Bm2Protocol
 import de.batterymonitor.app.protocol.ChargeTestInfo
 import de.batterymonitor.app.protocol.CrankTestInfo
@@ -28,6 +29,7 @@ import de.batterymonitor.app.protocol.HistorySample
 import de.batterymonitor.app.protocol.LiveData
 import de.batterymonitor.app.protocol.ReAdvertisement
 import de.batterymonitor.app.protocol.ReAdvertising
+import de.batterymonitor.app.protocol.SocCurveInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +51,10 @@ data class BatteryMonitorState(
     val live: LiveData? = null,
     val liveReceivedAtMillis: Long? = null,
     val firmware: FirmwareInfo? = null,
+    val batteryType: BatteryTypeInfo? = null,
+    val socCurve: SocCurveInfo? = null,
+    val batteryConfigLoading: Boolean = false,
+    val batteryConfigStatus: String = "Noch nicht gelesen",
     val historyCount: Int? = null,
     val history: List<HistorySample> = emptyList(),
     val historyLoading: Boolean = false,
@@ -88,6 +94,8 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var crankMode = false
     private var crankGeneration = 0
     private val crankBuffer = ByteArrayOutputStream()
+    private var socCurvePart1: ByteArray? = null
+    private var socCurvePart2: ByteArray? = null
 
     init { loadCachedHistory() }
 
@@ -131,8 +139,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         val candidate = ScanDevice(displayName, device.address, device)
 
         val withoutSame = old.devices.filterNot { it.address.equals(device.address, ignoreCase = true) }
-        val merged = (if (isBm2) listOf(candidate) + withoutSame else withoutSame + candidate)
-            .take(MAX_SCAN_DEVICES)
+        val merged = if (isBm2) (listOf(candidate) + withoutSame).take(MAX_SCAN_DEVICES) else old.devices
         val resultCount = old.scanResultCount + 1
         val bm2Count = old.scanBm2Count + if (isBm2) 1 else 0
 
@@ -156,6 +163,10 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun startScan(preferredAddress: String? = null) {
+        if (_state.value.connected || _state.value.connecting) {
+            _state.value = _state.value.copy(statusText = "GATT aktiv · BM2 sendet währenddessen keinen Broadcast")
+            return
+        }
         if (!hasBlePermissions()) {
             _state.value = _state.value.copy(statusText = "Bluetooth-Berechtigung fehlt")
             return
@@ -231,6 +242,57 @@ class BatteryMonitorBleClient(private val context: Context) {
         if (canStartOperation()) send(Bm2Protocol.cmdVersion)
     }
 
+    fun readBatteryConfig() {
+        if (!canStartOperation()) return
+        socCurvePart1 = null
+        socCurvePart2 = null
+        _state.value = _state.value.copy(
+            batteryConfigLoading = true,
+            batteryConfigStatus = "Lese E8 Batterietyp …",
+            socCurve = null,
+        )
+        send(Bm2Protocol.cmdBatteryType)
+    }
+
+    fun setBatteryType(type: Int, customType: Int = 1) {
+        if (!canStartOperation()) return
+        val normalizedCustom = customType.coerceIn(1, 2)
+        _state.value = _state.value.copy(
+            batteryConfigLoading = true,
+            batteryConfigStatus = "Schreibe E8 Batterietyp …",
+        )
+        send(Bm2Protocol.batteryTypeWrite(type.coerceIn(1, 3), normalizedCustom))
+        handler.postDelayed({
+            if (_state.value.connected) {
+                socCurvePart1 = null
+                socCurvePart2 = null
+                send(Bm2Protocol.cmdBatteryType)
+            }
+        }, BATTERY_WRITE_READBACK_DELAY_MS)
+    }
+
+    fun saveSocCurve(values: List<Float>) {
+        if (!canStartOperation() || values.size != 11) return
+        _state.value = _state.value.copy(
+            batteryConfigLoading = true,
+            batteryConfigStatus = "Schreibe 11 E9 Kennlinienpunkte …",
+        )
+        values.forEachIndexed { displayIndex, voltage ->
+            val socPercent = 100 - displayIndex * 10
+            handler.postDelayed({
+                if (_state.value.connected) send(Bm2Protocol.socCurveWritePoint(socPercent, voltage.coerceIn(8f, 16f)))
+            }, displayIndex * SOC_WRITE_SPACING_MS)
+        }
+        handler.postDelayed({
+            if (_state.value.connected) {
+                socCurvePart1 = null
+                socCurvePart2 = null
+                _state.value = _state.value.copy(batteryConfigStatus = "Kennlinie geschrieben · lese E9 zurück …")
+                send(Bm2Protocol.cmdSocCurve)
+            }
+        }, values.size * SOC_WRITE_SPACING_MS + BATTERY_WRITE_READBACK_DELAY_MS)
+    }
+
     fun readHistory(maxPoints: Int? = null) {
         if (!canStartOperation()) return
         val available = _state.value.historyCount
@@ -276,7 +338,7 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     fun disconnect() {
         closeGatt()
-        _state.value = _state.value.copy(connected = false, connecting = false, historyLoading = false, crankLoading = false, chargePhase = 0, statusText = "Getrennt")
+        _state.value = _state.value.copy(connected = false, connecting = false, historyLoading = false, batteryConfigLoading = false, crankLoading = false, chargePhase = 0, statusText = "Getrennt")
     }
 
     fun close() { stopScan(); closeGatt() }
@@ -288,7 +350,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> { _state.value = _state.value.copy(connecting = false, statusText = "Verbunden, lese Dienste …"); g.discoverServices() }
-                BluetoothProfile.STATE_DISCONNECTED -> { resetModes(); writeCharacteristic = null; notifyCharacteristic = null; _state.value = _state.value.copy(connected = false, connecting = false, historyLoading = false, crankLoading = false, chargePhase = 0, statusText = "Verbindung getrennt ($status)") }
+                BluetoothProfile.STATE_DISCONNECTED -> { resetModes(); writeCharacteristic = null; notifyCharacteristic = null; _state.value = _state.value.copy(connected = false, connecting = false, historyLoading = false, batteryConfigLoading = false, crankLoading = false, chargePhase = 0, statusText = "Verbindung getrennt ($status)") }
             }
         }
 
@@ -308,6 +370,7 @@ class BatteryMonitorBleClient(private val context: Context) {
                 _state.value = _state.value.copy(connected = true, connecting = false, statusText = if (_state.value.history.isEmpty()) "BM2 verbunden" else "BM2 verbunden · lokale History verfügbar")
                 send(Bm2Protocol.cmdVersion)
                 handler.postDelayed({ if (_state.value.connected && canStartOperation()) send(Bm2Protocol.cmdHistoryCount) }, 180L)
+                handler.postDelayed({ if (_state.value.connected && canStartOperation()) send(Bm2Protocol.cmdBatteryType) }, 360L)
             } else _state.value = _state.value.copy(statusText = "Notifications konnten nicht aktiviert werden: $status")
         }
 
@@ -345,6 +408,35 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
 
         Bm2Protocol.parseFirmwareVersion(plain)?.let { _state.value = _state.value.copy(firmware = it); return }
+        Bm2Protocol.parseBatteryType(plain)?.let { typeInfo ->
+            _state.value = _state.value.copy(
+                batteryType = typeInfo,
+                batteryConfigStatus = if (_state.value.batteryConfigLoading) "E8 gelesen · lese E9 Kennlinie …" else "E8 Batterietyp gelesen",
+            )
+            if (_state.value.batteryConfigLoading) {
+                socCurvePart1 = null
+                socCurvePart2 = null
+                send(Bm2Protocol.cmdSocCurve)
+            }
+            return
+        }
+        val e9Part = Bm2Protocol.socCurvePartNumber(plain)
+        if (e9Part != null) {
+            if (e9Part == 1) socCurvePart1 = plain.copyOf() else socCurvePart2 = plain.copyOf()
+            val part1 = socCurvePart1
+            val part2 = socCurvePart2
+            if (part1 != null && part2 != null) {
+                val curve = Bm2Protocol.parseSocCurve(part1, part2)
+                _state.value = _state.value.copy(
+                    socCurve = curve,
+                    batteryConfigLoading = false,
+                    batteryConfigStatus = if (curve.voltages.size == 11) "E8/E9 vollständig gelesen" else "E9 empfangen · Kennlinie nicht sicher dekodiert",
+                )
+            } else {
+                _state.value = _state.value.copy(batteryConfigStatus = "E9 Teil $e9Part empfangen …")
+            }
+            return
+        }
         Bm2Protocol.parseHistoryCount(plain)?.let { count ->
             _state.value = _state.value.copy(historyCount = count)
             val pending = pendingHistoryRequest; pendingHistoryRequest = null
@@ -441,6 +533,8 @@ class BatteryMonitorBleClient(private val context: Context) {
         private const val ALL_HISTORY = Int.MAX_VALUE
         private const val CRANK_TIMEOUT_MS = 3000L
         private const val CRANK_QUIET_WINDOW_MS = 250L
+        private const val BATTERY_WRITE_READBACK_DELAY_MS = 300L
+        private const val SOC_WRITE_SPACING_MS = 120L
         private val ACCEPTED_NAMES = setOf("Battery Monitor", "ZX-1689", "Li Battery Monitor")
         private val SERVICE_UUID = UUID.fromString("0000FFF0-0000-1000-8000-00805F9B34FB")
         private val WRITE_UUID = UUID.fromString("0000FFF3-0000-1000-8000-00805F9B34FB")

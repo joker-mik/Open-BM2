@@ -38,8 +38,12 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private val client = BatteryMonitorBleClient(application)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Application.MODE_PRIVATE)
     private val crankPrefs = application.getSharedPreferences(CRANK_PREFS, Application.MODE_PRIVATE)
+    private val knownStore = KnownDeviceStore(prefs)
 
     val state = client.state
+
+    private val _knownDevices = MutableStateFlow(knownStore.load())
+    val knownDevices = _knownDevices.asStateFlow()
 
     private val _crankHistory = MutableStateFlow(loadCrankHistory())
     val crankHistory = _crankHistory.asStateFlow()
@@ -52,7 +56,31 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             var lastCrankRaw: String? = null
             var lastLiveAt: Long? = null
+            var transportActive = false
+            var recordedConnectedAddress: String? = null
             client.state.collect { s ->
+                val activeNow = s.connected || s.connecting
+                if (activeNow && !transportActive) BackgroundBleMonitor.stop(application)
+                if (!activeNow && transportActive) BackgroundBleMonitor.startForPreferredDevice(application)
+                transportActive = activeNow
+
+                val address = s.deviceAddress
+                if (s.connected && address != null && !address.equals(recordedConnectedAddress, ignoreCase = true)) {
+                    val existing = knownStore.load().firstOrNull { it.address.equals(address, ignoreCase = true) }
+                    val display = if (preferredAddress.equals(address, ignoreCase = true)) {
+                        prefs.getString(KEY_DEVICE_DISPLAY_NAME, null)
+                    } else existing?.displayName
+                    _knownDevices.value = knownStore.upsertConnected(
+                        address = address,
+                        bluetoothName = s.deviceName ?: existing?.bluetoothName ?: "BM2",
+                        displayName = display,
+                        now = System.currentTimeMillis(),
+                    )
+                    recordedConnectedAddress = address
+                } else if (!s.connected) {
+                    recordedConnectedAddress = null
+                }
+
                 val crank = s.crankTest
                 if (crank != null && crank.rawHex.isNotBlank() && crank.rawHex != lastCrankRaw) {
                     saveCrank(crank)
@@ -83,18 +111,40 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             ?: preferredBluetoothName
             ?: "Mein BM2"
 
-    fun scan() = client.startScan()
+    fun scan() {
+        BackgroundBleMonitor.stop(getApplication())
+        if (state.value.connected || state.value.connecting) client.disconnect()
+        client.startScan()
+    }
+
     fun scanPreferredBroadcast() = client.startScan(preferredAddress)
-    fun stopScan() = client.stopScan()
+
+    fun stopScan() {
+        client.stopScan()
+        if (!state.value.connected && !state.value.connecting) BackgroundBleMonitor.startForPreferredDevice(getApplication())
+    }
 
     fun connect(device: ScanDevice, rememberDevice: Boolean = true) {
+        BackgroundBleMonitor.stop(getApplication())
         if (rememberDevice) savePreferredDevice(device)
         client.connect(device)
     }
 
     fun connectPreferred() {
         val address = preferredAddress ?: return
+        BackgroundBleMonitor.stop(getApplication())
         client.connectAddress(address, preferredBluetoothName ?: preferredDisplayName)
+    }
+
+    fun connectKnownDevice(device: KnownDevice) {
+        BackgroundBleMonitor.stop(getApplication())
+        val editor = prefs.edit()
+            .putString(KEY_DEVICE_ADDRESS, device.address)
+            .putString(KEY_DEVICE_BT_NAME, device.bluetoothName)
+        if (device.displayName.isNullOrBlank()) editor.remove(KEY_DEVICE_DISPLAY_NAME)
+        else editor.putString(KEY_DEVICE_DISPLAY_NAME, device.displayName)
+        editor.apply()
+        client.connectAddress(device.address, device.bluetoothName.ifBlank { device.title })
     }
 
     fun disconnect() {
@@ -105,6 +155,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     fun readHistory(maxPoints: Int? = null) = client.readHistory(maxPoints)
     fun readFirmware() = client.readFirmware()
+    fun readBatteryConfig() = client.readBatteryConfig()
+    fun setBatteryType(type: Int, customType: Int = 1) = client.setBatteryType(type, customType)
+    fun saveSocCurve(values: List<Float>) = client.saveSocCurve(values)
     fun readCrankTest() = client.readCrankTest()
     fun startChargeTest() = client.startChargeTest()
     fun continueChargeTest() = client.continueChargeTest()
@@ -113,6 +166,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val clean = name.trim().take(40)
         if (clean.isEmpty()) return
         prefs.edit().putString(KEY_DEVICE_DISPLAY_NAME, clean).apply()
+        preferredAddress?.let { _knownDevices.value = knownStore.updateDisplayName(it, clean) }
     }
 
     fun setLanguageMode(mode: String) {
@@ -129,12 +183,19 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     fun forgetPreferredDevice() {
         BackgroundBleMonitor.stop(getApplication())
+        val oldAddress = preferredAddress
         prefs.edit()
             .remove(KEY_DEVICE_ADDRESS)
             .remove(KEY_DEVICE_BT_NAME)
             .remove(KEY_DEVICE_DISPLAY_NAME)
             .apply()
+        if (oldAddress != null) _knownDevices.value = knownStore.remove(oldAddress)
         client.disconnect()
+    }
+
+    fun removeKnownDevice(address: String) {
+        if (preferredAddress.equals(address, ignoreCase = true)) forgetPreferredDevice()
+        else _knownDevices.value = knownStore.remove(address)
     }
 
     fun trips(): List<TripRecord> {
@@ -264,11 +325,12 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun savePreferredDevice(device: ScanDevice) {
-        prefs.edit()
+        val oldAddress = preferredAddress
+        val editor = prefs.edit()
             .putString(KEY_DEVICE_ADDRESS, device.address)
             .putString(KEY_DEVICE_BT_NAME, device.name)
-            .apply()
-        BackgroundBleMonitor.start(getApplication(), device.address)
+        if (oldAddress == null || !oldAddress.equals(device.address, ignoreCase = true)) editor.remove(KEY_DEVICE_DISPLAY_NAME)
+        editor.apply()
     }
 
     override fun onCleared() {

@@ -4,6 +4,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 data class LiveData(
     val voltage: Float,
@@ -169,6 +170,25 @@ object Bm2Protocol {
             else -> "Benutzerdefinierter Akku"
         }
         else -> "Batterietyp unbekannt"
+    }
+
+    fun batteryTypeWrite(type: Int, customType: Int = 1): ByteArray {
+        require(type in 1..3)
+        require(customType in 1..2)
+        val custom = if (type == 3) customType else 1
+        return byteArrayOf(0xE8.toByte(), 0x02, type.toByte(), custom.toByte())
+    }
+
+    fun socCurveWritePoint(socPercent: Int, voltage: Float): ByteArray {
+        require(socPercent in 0..100 && socPercent % 10 == 0)
+        require(voltage in 8.0f..16.0f)
+        val index = socPercent / 10
+        val raw = (voltage * 100f).roundToInt().coerceIn(0, 0xffff)
+        return byteArrayOf(
+            0xE9.toByte(), 0x02, index.toByte(),
+            ((raw shr 8) and 0xff).toByte(),
+            (raw and 0xff).toByte(),
+        )
     }
 
     fun socCurvePartNumber(data: ByteArray): Int? {
