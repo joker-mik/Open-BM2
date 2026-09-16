@@ -1,0 +1,530 @@
+package de.batterymonitor.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import de.batterymonitor.app.ble.BatteryMonitorState
+import de.batterymonitor.app.ble.ScanDevice
+import de.batterymonitor.app.protocol.Bm2Protocol
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+
+private val SettingsBackground = Color(0xFF07090C)
+private val SettingsPanel = Color(0xFF15191F)
+private val SettingsPanel2 = Color(0xFF20262E)
+private val SettingsAccent = Color(0xFF4AA8FF)
+private val SettingsGood = Color(0xFF6BCB77)
+private val SettingsWarn = Color(0xFFFFB14A)
+private val SettingsBad = Color(0xFFFF625A)
+private val DefaultSocCurve = listOf(12.90f, 12.80f, 12.70f, 12.60f, 12.50f, 12.40f, 12.30f, 12.20f, 12.10f, 12.00f, 11.90f)
+
+@Composable
+internal fun SettingsHubScreen(
+    state: BatteryMonitorState,
+    vm: Bm2ViewModel,
+    pad: PaddingValues,
+    german: Boolean,
+    openDevices: () -> Unit,
+    openBattery: () -> Unit,
+    openDeviceInfo: () -> Unit,
+) {
+    fun tr(de: String, en: String) = if (german) de else en
+    val typeLabel = state.batteryType?.let(Bm2Protocol::batteryTypeLabel)
+        ?: state.advertisement?.batteryType?.let { batteryTypeShortLabel(it, german) }
+        ?: tr("Noch nicht gelesen", "Not read yet")
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(pad).background(SettingsBackground),
+        contentPadding = PaddingValues(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        item {
+            SettingsMenuRow(
+                title = tr("Bluetooth-Gerät", "Bluetooth device"),
+                subtitle = vm.preferredAddress?.let { "${vm.preferredDisplayName} · $it" }
+                    ?: tr("Kein BM2 ausgewählt", "No BM2 selected"),
+                onClick = openDevices,
+            )
+        }
+        item {
+            SettingsMenuRow(
+                title = tr("Batterieparameter", "Battery parameters"),
+                subtitle = typeLabel,
+                onClick = openBattery,
+            )
+        }
+        item {
+            SettingsMenuRow(
+                title = tr("Geräteinformationen", "Device information"),
+                subtitle = state.firmware?.let { "Firmware ${it.version}" }
+                    ?: state.deviceAddress
+                    ?: tr("Noch nicht verbunden", "Not connected yet"),
+                onClick = openDeviceInfo,
+            )
+        }
+        item {
+            Spacer(Modifier.height(18.dp))
+            Text(
+                if (state.connected) {
+                    tr(
+                        "GATT ist verbunden. Das BM2 sendet während dieser Verbindung keine Broadcast-Pakete; die Anzeige verwendet deshalb F5-Livedaten.",
+                        "GATT is connected. The BM2 does not advertise while this connection is active, so the app uses F5 live data.",
+                    )
+                } else {
+                    tr(
+                        "Ohne GATT verwendet Battery Monitor die Broadcast-Daten des ausgewählten BM2.",
+                        "Without GATT, Battery Monitor uses advertising data from the selected BM2.",
+                    )
+                },
+                color = if (state.connected) SettingsGood else Color.LightGray,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsMenuRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).background(SettingsPanel).padding(horizontal = 20.dp, vertical = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(title, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = Color.LightGray, fontSize = 13.sp)
+        }
+        Text("›", fontSize = 30.sp, color = Color.Gray)
+    }
+}
+
+@Composable
+internal fun DeviceSelectionScreen(
+    state: BatteryMonitorState,
+    vm: Bm2ViewModel,
+    pad: PaddingValues,
+    german: Boolean,
+    scanAll: () -> Unit,
+) {
+    fun tr(de: String, en: String) = if (german) de else en
+    val known by vm.knownDevices.collectAsState()
+    val preferred = vm.preferredAddress
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(pad).background(SettingsBackground),
+        contentPadding = PaddingValues(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Text(
+                tr("Ausgewähltes Gerät", "Selected device"),
+                color = Color.LightGray,
+                fontSize = 14.sp,
+            )
+        }
+
+        if (preferred == null) {
+            item { EmptyDeviceCard(tr("Noch kein BM2 ausgewählt", "No BM2 selected yet")) }
+        } else {
+            val current = known.firstOrNull { it.address.equals(preferred, ignoreCase = true) }
+            item {
+                KnownDeviceCard(
+                    title = current?.title ?: vm.preferredDisplayName,
+                    address = preferred,
+                    detail = when {
+                        state.connected && state.deviceAddress.equals(preferred, true) -> tr("GATT verbunden · F5 live", "GATT connected · F5 live")
+                        state.connecting && state.deviceAddress.equals(preferred, true) -> tr("Verbindungsaufbau …", "Connecting …")
+                        else -> tr("Ausgewählt · Broadcastbetrieb", "Selected · advertising mode")
+                    },
+                    selected = true,
+                    onClick = vm::connectPreferred,
+                )
+            }
+        }
+
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = scanAll, enabled = !state.connecting, modifier = Modifier.weight(1f)) {
+                    Text(if (state.connected) tr("Anderes BM2 suchen", "Find another BM2") else tr("BM2 suchen", "Find BM2"))
+                }
+                if (state.scanning) {
+                    OutlinedButton(onClick = vm::stopScan, modifier = Modifier.weight(1f)) { Text(tr("Scan stoppen", "Stop scan")) }
+                }
+            }
+        }
+        if (state.scanning) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+
+        if (state.devices.isNotEmpty()) {
+            item { SectionLabel(tr("Geräte in der Nähe", "Nearby devices")) }
+            items(state.devices, key = { "near-${it.address}" }) { device ->
+                NearbyDeviceCard(device, selected = device.address.equals(preferred, true), german = german) {
+                    vm.connect(device)
+                }
+            }
+        }
+
+        item { SectionLabel(tr("Verbindungsverlauf", "Connection history")) }
+        val history = known.filterNot { it.address.equals(preferred, ignoreCase = true) }
+        if (history.isEmpty()) {
+            item { EmptyDeviceCard(tr("Noch kein weiteres Gerät in der Chronik", "No other device in the history yet")) }
+        } else {
+            items(history, key = { "known-${it.address}" }) { device ->
+                KnownDeviceCard(
+                    title = device.title,
+                    address = device.address,
+                    detail = device.lastConnectedMillis.takeIf { it > 0L }?.let {
+                        tr("Zuletzt verbunden: ", "Last connected: ") + formatKnownDeviceDate(it)
+                    } ?: tr("Gespeichertes BM2", "Saved BM2"),
+                    selected = false,
+                    onClick = { vm.connectKnownDevice(device) },
+                )
+            }
+        }
+
+        item {
+            Text(
+                tr(
+                    "Die Chronik wird erst nach einer erfolgreichen GATT-Verbindung ergänzt. Ein gespeichertes BM2 kann später direkt über seine MAC-Adresse wieder ausgewählt werden.",
+                    "History is added only after a successful GATT connection. A saved BM2 can later be selected again directly by its MAC address.",
+                ),
+                color = Color.Gray,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NearbyDeviceCard(device: ScanDevice, selected: Boolean, german: Boolean, onClick: () -> Unit) {
+    KnownDeviceCard(
+        title = device.name,
+        address = device.address,
+        detail = if (selected) {
+            if (german) "Aktuell ausgewählt" else "Currently selected"
+        } else {
+            if (german) "BM2 in Reichweite" else "BM2 in range"
+        },
+        selected = selected,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun KnownDeviceCard(title: String, address: String, detail: String, selected: Boolean, onClick: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFF18334C) else SettingsPanel2),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text(address, color = Color.LightGray, fontSize = 12.sp)
+                Text(detail, color = if (selected) SettingsGood else Color.Gray, fontSize = 13.sp)
+            }
+            Text(if (selected) "✓" else "›", fontSize = 26.sp, color = if (selected) SettingsAccent else Color.Gray)
+        }
+    }
+}
+
+@Composable
+private fun EmptyDeviceCard(text: String) {
+    Card(colors = CardDefaults.cardColors(containerColor = SettingsPanel2), modifier = Modifier.fillMaxWidth()) {
+        Text(text, color = Color.Gray, modifier = Modifier.fillMaxWidth().padding(22.dp))
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(text, color = Color.LightGray, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+}
+
+@Composable
+internal fun DeviceInfoScreen(
+    state: BatteryMonitorState,
+    vm: Bm2ViewModel,
+    pad: PaddingValues,
+    german: Boolean,
+    onDeleted: () -> Unit,
+) {
+    fun tr(de: String, en: String) = if (german) de else en
+    var name by remember(vm.preferredAddress, vm.preferredDisplayName) { mutableStateOf(vm.preferredDisplayName) }
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(pad).background(SettingsBackground),
+        contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = SettingsPanel)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(tr("Gerätename", "Device name"), fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(tr("Name", "Name")) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(onClick = { vm.renamePreferredDevice(name) }, enabled = vm.preferredAddress != null, modifier = Modifier.fillMaxWidth()) {
+                        Text(tr("Name speichern", "Save name"))
+                    }
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = SettingsPanel)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(tr("Technische Daten", "Technical data"), fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    Text("MAC: ${vm.preferredAddress ?: "–"}")
+                    Text(state.firmware?.let { "Firmware ${it.version} · 0x${it.versionHex}" } ?: tr("Firmware: noch nicht gelesen", "Firmware: not read yet"))
+                    Text("History: ${state.historyCount ?: state.history.size} ${tr("Slots", "slots")}")
+                    state.historyLastUpdatedMillis?.let { Text("${tr("History-Stand", "History updated")}: ${formatKnownDeviceDate(it)}", color = Color.LightGray) }
+                    if (state.connected) {
+                        Text(tr("Datenquelle aktuell: F5/GATT", "Current data source: F5/GATT"), color = SettingsGood)
+                        OutlinedButton(onClick = vm::readFirmware, modifier = Modifier.fillMaxWidth()) { Text(tr("Firmware neu lesen", "Read firmware again")) }
+                    } else {
+                        Text(tr("Datenquelle aktuell: Broadcast", "Current data source: advertising"), color = SettingsAccent)
+                    }
+                }
+            }
+        }
+        if (vm.preferredAddress != null) {
+            item {
+                TextButton(
+                    onClick = { vm.removeKnownDevice(vm.preferredAddress!!); onDeleted() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(tr("Gerät aus Battery Monitor löschen", "Remove device from Battery Monitor"), color = SettingsBad)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BatteryParametersScreen(
+    state: BatteryMonitorState,
+    vm: Bm2ViewModel,
+    pad: PaddingValues,
+    german: Boolean,
+) {
+    fun tr(de: String, en: String) = if (german) de else en
+
+    LaunchedEffect(state.connected, state.deviceAddress) {
+        if (state.connected) vm.readBatteryConfig()
+    }
+
+    val deviceType = state.batteryType?.typeNormalized
+        ?: state.advertisement?.batteryType?.takeIf { it in 1..3 }
+        ?: 1
+    val deviceCustom = state.batteryType?.customTypeNormalized?.takeIf { it in 1..2 } ?: 2
+
+    var selectedType by remember(deviceType, state.deviceAddress) { mutableIntStateOf(deviceType) }
+    var customMode by remember(deviceCustom, state.deviceAddress) { mutableIntStateOf(deviceCustom) }
+    var curve by remember(state.socCurve?.voltages, state.deviceAddress) {
+        mutableStateOf(state.socCurve?.voltages?.takeIf { it.size == 11 } ?: DefaultSocCurve)
+    }
+
+    fun chooseType(type: Int) {
+        selectedType = type
+        if (state.connected) vm.setBatteryType(type, if (type == 3) customMode else 1)
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(pad).background(SettingsBackground),
+        contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Text(
+                if (state.connected) {
+                    tr("Parameter werden direkt mit dem verbundenen BM2 abgeglichen.", "Parameters are read from the connected BM2.")
+                } else {
+                    tr("Batterieparameter können nur bei bestehender GATT-Verbindung geändert werden.", "Battery parameters can only be changed while GATT is connected.")
+                },
+                color = if (state.connected) SettingsGood else SettingsWarn,
+                fontSize = 13.sp,
+            )
+        }
+
+        if (state.batteryConfigLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        item { Text(state.batteryConfigStatus, color = Color.LightGray, fontSize = 12.sp) }
+
+        item {
+            Text(tr("Batterietyp", "Battery type"), fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        }
+        item {
+            BatteryTypeButton(
+                text = tr("Gewöhnliche 12-V-Blei-Säure-Batterie", "Standard 12 V lead-acid battery"),
+                selected = selectedType == 1,
+                enabled = state.connected,
+            ) { chooseType(1) }
+        }
+        item {
+            BatteryTypeButton(text = tr("AGM-Batterie", "AGM battery"), selected = selectedType == 2, enabled = state.connected) { chooseType(2) }
+        }
+        item {
+            BatteryTypeButton(text = tr("Benutzerdefinierter Akku", "Custom battery"), selected = selectedType == 3, enabled = state.connected) { chooseType(3) }
+        }
+
+        if (selectedType == 3) {
+            item {
+                Text(tr("Benutzerdefinierter Modus", "Custom mode"), fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+            item {
+                CustomModeCard(
+                    title = tr("Intelligenter Batteriealgorithmus", "Intelligent battery algorithm"),
+                    description = tr("Das BM2 berechnet den Batteriestand mit seinem internen Algorithmus.", "The BM2 calculates state of charge with its internal algorithm."),
+                    selected = customMode == 1,
+                    enabled = state.connected,
+                ) {
+                    customMode = 1
+                    vm.setBatteryType(3, 1)
+                }
+            }
+            item {
+                CustomModeCard(
+                    title = tr("Spannung entspricht Leistung", "Voltage corresponds to charge"),
+                    description = tr("SOC wird anhand der unten definierten Spannungskennlinie zugeordnet.", "SOC follows the voltage table defined below."),
+                    selected = customMode == 2,
+                    enabled = state.connected,
+                ) {
+                    customMode = 2
+                    vm.setBatteryType(3, 2)
+                }
+            }
+        }
+
+        if (selectedType == 3 && customMode == 2) {
+            item {
+                Text(tr("Entsprechungstabelle für SOC und Spannung", "SOC / voltage table"), fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+            items((0..10).toList(), key = { "soc-$it" }) { index ->
+                val soc = 100 - index * 10
+                val value = curve.getOrElse(index) { DefaultSocCurve[index] }
+                SocVoltageRow(
+                    soc = soc,
+                    voltage = value,
+                    enabled = state.connected,
+                    onMinus = {
+                        curve = curve.toMutableList().also { it[index] = (value - 0.01f).coerceIn(8.00f, 16.00f) }
+                    },
+                    onPlus = {
+                        curve = curve.toMutableList().also { it[index] = (value + 0.01f).coerceIn(8.00f, 16.00f) }
+                    },
+                )
+            }
+            item {
+                Button(
+                    onClick = { vm.saveSocCurve(curve) },
+                    enabled = state.connected && curve.size == 11 && !state.batteryConfigLoading,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(tr("Kennlinie im BM2 speichern", "Save curve to BM2"))
+                }
+            }
+            item {
+                OutlinedButton(onClick = { curve = DefaultSocCurve }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("Standardwerte einsetzen", "Use default values"))
+                }
+            }
+        }
+
+        if (state.connected) {
+            item {
+                OutlinedButton(onClick = vm::readBatteryConfig, enabled = !state.batteryConfigLoading, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("Batterieparameter neu lesen", "Read battery parameters again"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryTypeButton(text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    if (selected) {
+        Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().height(58.dp)) { Text(text, fontSize = 17.sp) }
+    } else {
+        OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().height(58.dp)) { Text(text, fontSize = 17.sp) }
+    }
+}
+
+@Composable
+private fun CustomModeCard(title: String, description: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFF18334C) else SettingsPanel2),
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, color = if (selected) SettingsAccent else Color.White, fontWeight = FontWeight.Bold)
+                Text(description, color = Color.LightGray, fontSize = 13.sp)
+            }
+            Text(if (selected) "●" else "○", color = if (selected) SettingsAccent else Color.Gray, fontSize = 24.sp)
+        }
+    }
+}
+
+@Composable
+private fun SocVoltageRow(
+    soc: Int,
+    voltage: Float,
+    enabled: Boolean,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = SettingsPanel2), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("$soc%", fontSize = 19.sp, modifier = Modifier.weight(0.8f))
+            TextButton(onClick = onMinus, enabled = enabled) { Text("−", fontSize = 24.sp) }
+            Text("≥ %.2f V".format(Locale.US, voltage), fontSize = 19.sp, modifier = Modifier.weight(1.3f))
+            TextButton(onClick = onPlus, enabled = enabled) { Text("+", fontSize = 24.sp) }
+        }
+    }
+}
+
+private fun batteryTypeShortLabel(type: Int, german: Boolean): String = when (type) {
+    1 -> if (german) "Blei-Säure" else "Lead-acid"
+    2 -> "AGM"
+    3 -> if (german) "Benutzerdefiniert" else "Custom"
+    else -> if (german) "Unbekannt" else "Unknown"
+}
+
+private fun formatKnownDeviceDate(time: Long): String =
+    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(time))
