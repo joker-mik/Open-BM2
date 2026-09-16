@@ -8,8 +8,8 @@ Erneut gelesen: Open-BM2-Appcode auf Basis des Commits `117ed34b745fd7b04b9be28e
 
 | Datei | SHA-256 |
 |---|---|
-| `openbm2-re-1789115563930.zip` | `d08ef832cee6159d162e87a58676656eade869ad67da6974507d87f1fb12a146` |
-| `openbm2-re-1789119086041.zip` | `277e270f85d59981224d8f9f1531125987be7102bc9285759c0b1d7518ec9cc4` |
+| `batterymonitor-re-1789115563930.zip` | `d08ef832cee6159d162e87a58676656eade869ad67da6974507d87f1fb12a146` |
+| `batterymonitor-re-1789119086041.zip` | `277e270f85d59981224d8f9f1531125987be7102bc9285759c0b1d7518ec9cc4` |
 
 Fuer die neuen Statuszaehlungen wurden nur JSONL-Ereignisse `GATT_RX` vom 11.09.2026 ausgewertet. Ciphertexte erneut mit AES-128-CBC, BM2-Key und Null-IV je 16-Byte-Block entschluesselt; kein Unterschied zum gespeicherten Klartext. Nur 16-Byte-Frames mit Fuehrungsbyte F5 in die Statuszaehlung aufgenommen. Status = `b[2]&15`; Spannung = `((b[1]<<4)|(b[2]>>4))/100`; Flag = `b[8]`.
 
@@ -19,7 +19,7 @@ Zeiten unten sind `callbackEpochMillis` fuer Empfaenge, `epochMillis` fuer Marke
 
 ## 2. Bezeichnungen aus dem Appcode
 
-[MainActivity.kt](../../../app/src/main/java/de/openbm2/app/MainActivity.kt), Funktion `statusName`:
+[MainActivity.kt](../../../app/src/main/java/de/batterymonitor/app/MainActivity.kt), Funktion `statusName`:
 
 ```text
 1 -> Batterie in Ordnung
@@ -42,7 +42,7 @@ Status 3 ist hier eine App-Zuordnung ohne Beispiel aus diesen Messreihen. Weder 
 
 ### Nachvollziehbare Einzelbeispiele
 
-Alle folgenden Zeilen aus `openbm2-re-1789115563930.zip`, Mitglied `re-1789113102265-03d8cbfc-9674-4cdc-8a13-bf6d6281a16a.jsonl`:
+Alle folgenden Zeilen aus `batterymonitor-re-1789115563930.zip`, Mitglied `re-1789113102265-03d8cbfc-9674-4cdc-8a13-bf6d6281a16a.jsonl`:
 
 | Zeile | Empfangszeit | Spannung | Status | Flag | Klartext |
 |---:|---|---:|---:|---:|---|

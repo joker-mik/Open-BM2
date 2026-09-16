@@ -1,4 +1,4 @@
-package de.openbm2.app
+package de.batterymonitor.app
 
 import android.content.Context
 import android.net.Uri

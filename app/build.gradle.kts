@@ -4,10 +4,10 @@ plugins {
 }
 
 android {
-    namespace = "de.openbm2.app"
+    namespace = "de.batterymonitor.app"
     compileSdk = 36
     defaultConfig {
-        applicationId = "de.openbm2.app"
+        applicationId = "de.batterymonitor.app"
         minSdk = 26
         targetSdk = 36
         versionCode = 21

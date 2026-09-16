@@ -1,4 +1,4 @@
-package de.openbm2.app
+package de.batterymonitor.app
 
 import android.Manifest
 import android.content.Intent
@@ -71,10 +71,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import de.openbm2.app.ble.OpenBm2State
-import de.openbm2.app.ble.ScanDevice
-import de.openbm2.app.protocol.Bm2Protocol
-import de.openbm2.app.protocol.HistorySample
+import de.batterymonitor.app.ble.BatteryMonitorState
+import de.batterymonitor.app.ble.ScanDevice
+import de.batterymonitor.app.protocol.Bm2Protocol
+import de.batterymonitor.app.protocol.HistorySample
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -253,7 +253,7 @@ private fun DrawerEntry(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SettingsScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingValues, scan: () -> Unit, german: Boolean) {
+private fun SettingsScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, scan: () -> Unit, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
     var name by remember(vm.preferredDisplayName) { mutableStateOf(vm.preferredDisplayName) }
     LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -336,9 +336,9 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(tr("CSV-Export", "CSV export"), fontWeight = FontWeight.Bold, fontSize = 21.sp)
-                    Button(onClick = { history.launch("openbm2-history.csv") }, modifier = Modifier.fillMaxWidth()) { Text(tr("History exportieren", "Export history")) }
-                    Button(onClick = { starts.launch("openbm2-startvorgaenge.csv") }, modifier = Modifier.fillMaxWidth()) { Text(tr("Startvorgänge exportieren", "Export crank tests")) }
-                    Button(onClick = { trips.launch("openbm2-fahrten.csv") }, modifier = Modifier.fillMaxWidth()) { Text(tr("Fahrten exportieren", "Export trips")) }
+                    Button(onClick = { history.launch("batterymonitor-history.csv") }, modifier = Modifier.fillMaxWidth()) { Text(tr("History exportieren", "Export history")) }
+                    Button(onClick = { starts.launch("batterymonitor-startvorgaenge.csv") }, modifier = Modifier.fillMaxWidth()) { Text(tr("Startvorgänge exportieren", "Export crank tests")) }
+                    Button(onClick = { trips.launch("batterymonitor-fahrten.csv") }, modifier = Modifier.fillMaxWidth()) { Text(tr("Fahrten exportieren", "Export trips")) }
                 }
             }
         }
@@ -359,7 +359,7 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
 }
 
 @Composable
-private fun VoltageScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
+private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
     val live = state.live
     val adv = state.advertisement
@@ -460,7 +460,7 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
 }
 
 @Composable
-private fun CrankScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
+private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
     val stored by vm.crankHistory.collectAsState()
     LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -487,7 +487,7 @@ private fun CrankScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingValue
 }
 
 @Composable
-private fun ChargeScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
+private fun ChargeScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
     LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (!state.connected) item {
@@ -549,7 +549,7 @@ private fun TripsScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
 }
 
 @Composable
-private fun HistoryScreen(state: OpenBm2State, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
+private fun HistoryScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
     var type by remember { mutableStateOf(HistoryType.ALL) }
     val filtered = when (type) {
@@ -642,7 +642,7 @@ private fun batteryTypeName(type: Int, german: Boolean) = when (type) {
     3 -> if (german) "Benutzerdefiniert" else "Custom"
     else -> if (german) "Unbekannt" else "Unknown"
 }
-private fun connectionLabel(state: OpenBm2State, german: Boolean) = when {
+private fun connectionLabel(state: BatteryMonitorState, german: Boolean) = when {
     state.connected -> if (german) "Verbunden" else "Connected"
     state.connecting -> if (german) "Verbinde…" else "Connecting…"
     state.scanning -> if (german) "Broadcast aktiv" else "Broadcast active"

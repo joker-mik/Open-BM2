@@ -1,4 +1,4 @@
-package de.openbm2.app
+package de.batterymonitor.app
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -25,14 +25,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import de.openbm2.app.protocol.*
+import de.batterymonitor.app.protocol.*
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-/** Foreground RE entry point in the existing Open BM2 application. Never sends
+/** Foreground RE entry point in the existing Battery Monitor application. Never sends
  * configuration/OTA writes, never auto-connects and never labels activity as engine RPM.
  */
 class ReTestActivity : ComponentActivity() {
@@ -43,7 +43,7 @@ class ReTestActivity : ComponentActivity() {
     private lateinit var curves: LinearLayout
     private lateinit var marker: EditText
     private lateinit var capture: ReCapture
-    private val prefs by lazy { getSharedPreferences("openbm2_user", 0) }
+    private val prefs by lazy { getSharedPreferences("batterymonitor_user", 0) }
     private val adapter get() = getSystemService(BluetoothManager::class.java)?.adapter
     private var target: String? = null
     private var scanner: BluetoothLeScanner? = null
@@ -131,7 +131,7 @@ class ReTestActivity : ComponentActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars()); view.setPadding(b.left,b.top,b.right,b.bottom); insets
         }
-        title("Open BM2 ${BuildConfig.VERSION_NAME} · RE")
+        title("Battery Monitor ${BuildConfig.VERSION_NAME} · RE")
         buttons("RE" to { scroll.smoothScrollTo(0,0) }, "Testplan" to { showPlan() }, "Übersicht" to {
             stopScan(); disconnect(); startActivity(Intent(this, MainActivity::class.java))
         })
@@ -170,7 +170,7 @@ class ReTestActivity : ComponentActivity() {
         field("log", "Zeitstempel + Rohdaten werden automatisch lokal gespeichert. Kein Internet.")
         buttons("Alle Testlogs exportieren" to {
             stopScan(); disconnect(); capture.log("EXPORT_REQUEST")
-            exportResult.launch("openbm2-re-${System.currentTimeMillis()}.zip")
+            exportResult.launch("batterymonitor-re-${System.currentTimeMillis()}.zip")
         })
         body.addView(text("Im Vordergrund lassen. Beim Wechsel in eine andere App oder beim Sperren werden Scan und GATT beendet. Danach bewusst neu starten. Alte Werte bleiben mit Empfangsalter sichtbar, nicht als aktuelle Messung.", 13f))
     }

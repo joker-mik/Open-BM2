@@ -1,4 +1,4 @@
-package de.openbm2.app.background
+package de.batterymonitor.app.background
 
 import android.content.Context
 
@@ -15,7 +15,7 @@ data class NotificationConfig(
 )
 
 object NotificationSettings {
-    private const val PREFS = "openbm2_notifications"
+    private const val PREFS = "batterymonitor_notifications"
     private const val KEY_VOLTAGE_REPORT = "voltage_report_enabled"
     private const val KEY_VOLTAGE_REPORT_HOURS = "voltage_report_hours"
     private const val KEY_UNUSUAL_START = "unusual_start_enabled"

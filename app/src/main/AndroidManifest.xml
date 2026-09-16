@@ -18,7 +18,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="Battery Monitor"
         android:supportsRtl="true"
-        android:theme="@style/Theme.OpenBM2">
+        android:theme="@style/Theme.BatteryMonitor">
 
         <activity
             android:name=".ReTestActivity"

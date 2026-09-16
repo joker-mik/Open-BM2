@@ -1,4 +1,4 @@
-package de.openbm2.app.background
+package de.batterymonitor.app.background
 
 import android.Manifest
 import android.app.NotificationChannel
@@ -12,11 +12,11 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import de.openbm2.app.MainActivity
+import de.batterymonitor.app.MainActivity
 import java.util.Locale
 
 object BackgroundAlertEvaluator {
-    private const val CHANNEL = "openbm2_alerts"
+    private const val CHANNEL = "batterymonitor_alerts"
     private const val OVER_VOLTAGE_THRESHOLD = 15.0f
     private const val ACTIVITY_WARN_DELAY_MS = 30_000L
 

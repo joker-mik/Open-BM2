@@ -1,4 +1,4 @@
-package de.openbm2.app.background
+package de.batterymonitor.app.background
 
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanResult
@@ -6,7 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import de.openbm2.app.protocol.ReAdvertising
+import de.batterymonitor.app.protocol.ReAdvertising
 
 class BackgroundScanReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -24,7 +24,7 @@ class BackgroundScanReceiver : BroadcastReceiver() {
             intent.getParcelableArrayListExtra<ScanResult>(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT)
         }.orEmpty()
 
-        val preferred = context.getSharedPreferences("openbm2_user", Context.MODE_PRIVATE)
+        val preferred = context.getSharedPreferences("batterymonitor_user", Context.MODE_PRIVATE)
             .getString("preferred_device_address", null) ?: return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -57,6 +57,6 @@ class BackgroundScanReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val PREFS = "openbm2_background"
+        const val PREFS = "batterymonitor_background"
     }
 }

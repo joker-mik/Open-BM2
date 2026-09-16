@@ -1,4 +1,4 @@
-package de.openbm2.app.protocol
+package de.batterymonitor.app.protocol
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

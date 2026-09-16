@@ -1,6 +1,6 @@
 # BM2 E6-Startwert-Auswahl und Abrufstrategie - 2026-09-11
 
-Dieses Audit dokumentiert die am 11.09.2026 geklaerte Beziehung zwischen dem E6-Kopfwert und dem Minimum der gespeicherten Startkurve sowie die daraus folgende Abrufstrategie fuer Open BM2.
+Dieses Audit dokumentiert die am 11.09.2026 geklaerte Beziehung zwischen dem E6-Kopfwert und dem Minimum der gespeicherten Startkurve sowie die daraus folgende Abrufstrategie fuer Battery Monitor.
 
 ## 1. Geltungsbereich und Quellen
 
@@ -90,7 +90,7 @@ Bewertung: 1
 
 Damit ist die vermeintliche feste 1-V-Differenz praktisch widerlegt. Die Differenz folgt dem Spannungsverlauf und der Auswahl-/Phasenlogik; das grobe 1-V-Raster der Spannungsquelle hatte zuvor die auffaellige Naehe zu 1 V erzeugt.
 
-**Implementationsregel:** In Open BM2 niemals `+1 V` oder einen anderen festen Offset anwenden. E6-Kopfwert und Rohkurvenminimum getrennt speichern und anzeigen.
+**Implementationsregel:** In Battery Monitor niemals `+1 V` oder einen anderen festen Offset anwenden. E6-Kopfwert und Rohkurvenminimum getrennt speichern und anzeigen.
 
 Empfohlene Bezeichnung:
 
@@ -124,7 +124,7 @@ Die Original-App speichert gelesene `CrankTestResultBean`-Objekte lokal in der S
 
 ## 7. Abrufstrategie: jeden neuen Start einmal abholen und lokal sichern
 
-Fuer Open BM2 gilt deshalb folgende Architekturregel:
+Fuer Battery Monitor gilt deshalb folgende Architekturregel:
 
 ```text
 BM2 erkennt/zeichnet Start autonom auf
@@ -163,7 +163,7 @@ Lokal pro abgeholtem Start mindestens sichern:
 
 **Synchronisationsregel fuer History:** History ebenfalls nur bei einer expliziten/geeigneten Synchronisation aus dem BM2 lesen und danach lokal filtern. UI-Filter duerfen keinen erneuten BLE-Download ausloesen.
 
-## 8. Konsequenzen fuer Open BM2
+## 8. Konsequenzen fuer Battery Monitor
 
 1. Broadcast kann die Hauptseite ohne GATT mit Spannung, SOC, Batterietyp, elektrischem Status und gespeichertem Startkennwert fuellen.
 2. Broadcast-Startkennwert, E6-Kopfwert und E6-Kurvenminimum bleiben getrennte Felder mit eigener Empfangs-/Abrufzeit.

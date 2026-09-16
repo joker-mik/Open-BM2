@@ -1,4 +1,4 @@
-# Open BM2 - Kanonische technische Referenz
+# Battery Monitor - Kanonische technische Referenz
 
 Stand: 2026-09-12, Dokumentversion 3.9. Kapitel 5/6 unterscheiden Live-Status, Aktivitaetsflag und Starttest-Bewertung und beschreiben die veraltbare Broadcast-Anzeige. Kapitel 10 trennt nun explizit 2-Minuten-Historyslot, Eventmarker, regulaere Slotspannung und exakten physikalischen Ereigniszeitpunkt. Kapitel 14/15 enthalten den abgeschlossenen Schuettel-Wiederholungstest. Neu dokumentiert sind ausserdem die E6-Auswahllogik, die Widerlegung eines festen 1-V-Offsets und die Abrufregel, jeden neuen Start einmal per E6 abzuholen und lokal zu sichern.
 
@@ -13,7 +13,7 @@ Diese Referenz konsolidiert V8-Firmware, V9-Mitschnitte, BM2-3.8.0-Android-App u
 5. [OTA, Varianten und bisherige offene Fragen](20_25.md)
 6. [Nachpruefung: E9-Dispatcher, MEMS, letzte zwei Kurven und Testbuild](26_E9_MEMS_CRANK_TESTS.md)
 
-[Urspruenglicher Testplan fuer Open BM2 0.4.2-re](../TESTPLAN_RE_0.4.2.md). Durchgefuehrte Versuche und aktueller Abschlussstand stehen in Kapitel 15; nicht den gesamten alten Plan erneut als Pflichtprogramm behandeln.
+[Urspruenglicher Testplan fuer Battery Monitor 0.4.2-re](../TESTPLAN_RE_0.4.2.md). Durchgefuehrte Versuche und aktueller Abschlussstand stehen in Kapitel 15; nicht den gesamten alten Plan erneut als Pflichtprogramm behandeln.
 
 ## Aktuelle zentrale Befunde
 
@@ -28,10 +28,10 @@ Diese Referenz konsolidiert V8-Firmware, V9-Mitschnitte, BM2-3.8.0-Android-App u
 - `timeC` ist ein gespeicherter Zeit-/Phasenanker, kein aktuelles Motorlaufbit.
 - **History-Eventslot:** `E=2`/`E=3` markiert ein geraeteinternes Start-/Stop-Ereignis im 2-Minuten-Slot, aber weder Slotzeit noch `VVV` sind automatisch exakter Ereigniszeitpunkt bzw. Ereignisspannung. Reales V9-Beispiel: Stopslot `50e11113` traegt 12,94 V, obwohl der kontrollierte elektrische Abfall bereits rund 1,5 Minuten frueher im F5-Strom begann. Beim Startslot `5a613802` ist `VVV=14,46 V` der regulaere Slotwert und `YYY=0x380=8,96 V` der startbezogene Wert.
 - **E6-Kopfwert ist nicht das Kurvenminimum.** Im untersuchten V8-Pfad wird der gespeicherte Startwert waehrend des Spannungsverlaufs phasenabhaengig ausgewaehlt und kann bei einem Wiederanstieg ueberschrieben werden. Die gefundene 0,10-V-Konstante ist eine Vergleichsschwelle, kein Ergebnisoffset.
-- **Kein fester 1-V-Offset:** Die fruehere Naehe zu +1 V entstand in der Tischserie durch das grobe 1-V-Raster der Spannungsversorgung. Beim feineren Raster trat z. B. 9,91 V Kopfwert bei 9,70 V Kurvenminimum auf, also 0,21 V Differenz. Open BM2 darf keinen festen Offset anwenden.
+- **Kein fester 1-V-Offset:** Die fruehere Naehe zu +1 V entstand in der Tischserie durch das grobe 1-V-Raster der Spannungsversorgung. Beim feineren Raster trat z. B. 9,91 V Kopfwert bei 9,70 V Kurvenminimum auf, also 0,21 V Differenz. Battery Monitor darf keinen festen Offset anwenden.
 - Im V8-Bewertungszweig bezieht sich die 9,60-V-Grenze auf den gespeicherten E6-Kopf-/Startwert, nicht auf das Rohkurvenminimum.
 - **E6 ist Abruf, nicht Start der Messung.** Die Original-App speichert gelesene Kurven lokal; ihre letzten zwei angezeigten Kurven stammen aus der lokalen Tabelle `crank_test`, nicht aus einem nachgewiesenen Zwei-Kurven-Speicher im BM2.
-- **Abrufregel fuer Open BM2:** Einen neuen relevanten Start moeglichst vor dem naechsten Start einmal per `E6 01` abholen und lokal speichern. Wiederholtes Lesen desselben E6-Rohdatensatzes darf lokal keinen neuen Start erzeugen. Rohtransfer/Fingerprint, MAC, Kopfwert, Bewertung und Kurveninhalt zur Duplikaterkennung erhalten.
+- **Abrufregel fuer Battery Monitor:** Einen neuen relevanten Start moeglichst vor dem naechsten Start einmal per `E6 01` abholen und lokal speichern. Wiederholtes Lesen desselben E6-Rohdatensatzes darf lokal keinen neuen Start erzeugen. Rohtransfer/Fingerprint, MAC, Kopfwert, Bewertung und Kurveninhalt zur Duplikaterkennung erhalten.
 - `E9 03` und `E9 E3` sind im untersuchten V8-Dispatcher nicht implementiert; dort 01/02, kein belegter Reset. Startkurven werden mit E6 gelesen, E9 ist die SOC-Tabelle.
 - V8-Historywriter: `K=1` konstant, `YYY=0x111` bei Normal/Stop, gespeicherter Startkennwert beim Start-Ereignis. Der F5-Builder uebergibt neun Nutzbytes; Behandlung der weiteren AES-Bytes bleibt offen.
 

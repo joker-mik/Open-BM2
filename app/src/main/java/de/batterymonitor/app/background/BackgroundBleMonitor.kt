@@ -1,4 +1,4 @@
-package de.openbm2.app.background
+package de.batterymonitor.app.background
 
 import android.Manifest
 import android.app.PendingIntent
@@ -12,11 +12,11 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 
 object BackgroundBleMonitor {
-    const val ACTION_SCAN = "de.openbm2.app.BACKGROUND_BLE_SCAN"
+    const val ACTION_SCAN = "de.batterymonitor.app.BACKGROUND_BLE_SCAN"
     private const val REQUEST_CODE = 4202
 
     fun startForPreferredDevice(context: Context): Boolean {
-        val prefs = context.getSharedPreferences("openbm2_user", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("batterymonitor_user", Context.MODE_PRIVATE)
         val address = prefs.getString("preferred_device_address", null) ?: return false
         return start(context, address)
     }

@@ -1,4 +1,4 @@
-package de.openbm2.app.ble
+package de.batterymonitor.app.ble
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -18,14 +18,14 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
-import de.openbm2.app.protocol.BatteryTypeInfo
-import de.openbm2.app.protocol.Bm2Protocol
-import de.openbm2.app.protocol.ChargeTestInfo
-import de.openbm2.app.protocol.CrankTestInfo
-import de.openbm2.app.protocol.FirmwareInfo
-import de.openbm2.app.protocol.HistorySample
-import de.openbm2.app.protocol.LiveData
-import de.openbm2.app.protocol.SocCurveInfo
+import de.batterymonitor.app.protocol.BatteryTypeInfo
+import de.batterymonitor.app.protocol.Bm2Protocol
+import de.batterymonitor.app.protocol.ChargeTestInfo
+import de.batterymonitor.app.protocol.CrankTestInfo
+import de.batterymonitor.app.protocol.FirmwareInfo
+import de.batterymonitor.app.protocol.HistorySample
+import de.batterymonitor.app.protocol.LiveData
+import de.batterymonitor.app.protocol.SocCurveInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -607,7 +607,7 @@ class Bm2BleClient(private val context: Context) {
     }
 
     companion object {
-        private const val TAG = "OpenBM2"
+        private const val TAG = "BatteryMonitor"
         private const val MAX_HISTORY_TRANSFER_BYTES = 8 * 1024 * 1024
         private const val HISTORY_PROGRESS_STEP_BYTES = 4 * 1024
         private const val HISTORY_RAW_FILENAME = "bm2-history-last.bin"

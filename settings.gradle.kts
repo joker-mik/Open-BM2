@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "OpenBM2"
+rootProject.name = "BatteryMonitor"
 include(":app")

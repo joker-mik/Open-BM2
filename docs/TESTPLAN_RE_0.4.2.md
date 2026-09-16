@@ -1,6 +1,6 @@
-# Open BM2 0.4.2-re - Testplan fuer den naechsten Messtag
+# Battery Monitor 0.4.2-re - Testplan fuer den naechsten Messtag
 
-Stand: 10.09.2026. APK OpenBM2-0.4.2-RE.apk, GitHub-Build 79, Commit 709227b136f6613dce26888749bb1fb6df4c1e30.
+Stand: 10.09.2026. APK BatteryMonitor-0.4.2-RE.apk, GitHub-Build 79, Commit 709227b136f6613dce26888749bb1fb6df4c1e30.
 
 ## Ziel
 

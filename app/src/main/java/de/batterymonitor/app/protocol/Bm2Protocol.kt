@@ -1,4 +1,4 @@
-package de.openbm2.app.protocol
+package de.batterymonitor.app.protocol
 
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec

@@ -1,4 +1,4 @@
-package de.openbm2.app
+package de.batterymonitor.app
 
 import android.Manifest
 import android.content.Context
@@ -37,9 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import de.openbm2.app.background.BackgroundBleMonitor
-import de.openbm2.app.background.NotificationConfig
-import de.openbm2.app.background.NotificationSettings
+import de.batterymonitor.app.background.BackgroundBleMonitor
+import de.batterymonitor.app.background.NotificationConfig
+import de.batterymonitor.app.background.NotificationSettings
 import java.util.Locale
 
 class NotificationSettingsActivity : ComponentActivity() {
@@ -56,7 +56,7 @@ class NotificationSettingsActivity : ComponentActivity() {
 @Composable
 private fun NotificationSettingsScreen(onBack: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val userPrefs = context.getSharedPreferences("openbm2_user", Context.MODE_PRIVATE)
+    val userPrefs = context.getSharedPreferences("batterymonitor_user", Context.MODE_PRIVATE)
     val languageMode = userPrefs.getString("language_mode", Bm2ViewModel.LANGUAGE_SYSTEM) ?: Bm2ViewModel.LANGUAGE_SYSTEM
     val german = when (languageMode) {
         Bm2ViewModel.LANGUAGE_DE -> true

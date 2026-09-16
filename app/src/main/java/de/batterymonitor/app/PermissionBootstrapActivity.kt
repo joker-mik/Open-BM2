@@ -1,4 +1,4 @@
-package de.openbm2.app
+package de.batterymonitor.app
 
 import android.Manifest
 import android.content.Intent
@@ -15,7 +15,7 @@ import androidx.core.content.ContextCompat
  * The original BM2 app asks for location before scanning. Although modern
  * Android exposes Bluetooth scan/connect as "Nearby devices", some devices
  * still behave more reliably when the app also holds location permission and
- * does not declare BLUETOOTH_SCAN as neverForLocation. Open BM2 does not use or
+ * does not declare BLUETOOTH_SCAN as neverForLocation. Battery Monitor does not use or
  * store GPS/location data; the permission is requested solely for BLE discovery
  * compatibility.
  */

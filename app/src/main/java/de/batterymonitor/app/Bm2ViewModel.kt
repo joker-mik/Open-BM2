@@ -1,15 +1,15 @@
-package de.openbm2.app
+package de.batterymonitor.app
 
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import de.openbm2.app.background.BackgroundAlertEvaluator
-import de.openbm2.app.background.BackgroundBleMonitor
-import de.openbm2.app.ble.OpenBm2BleClient
-import de.openbm2.app.ble.ScanDevice
-import de.openbm2.app.protocol.Bm2Protocol
-import de.openbm2.app.protocol.CrankTestInfo
+import de.batterymonitor.app.background.BackgroundAlertEvaluator
+import de.batterymonitor.app.background.BackgroundBleMonitor
+import de.batterymonitor.app.ble.BatteryMonitorBleClient
+import de.batterymonitor.app.ble.ScanDevice
+import de.batterymonitor.app.protocol.Bm2Protocol
+import de.batterymonitor.app.protocol.CrankTestInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -35,7 +35,7 @@ data class TripRecord(
 )
 
 class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
-    private val client = OpenBm2BleClient(application)
+    private val client = BatteryMonitorBleClient(application)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Application.MODE_PRIVATE)
     private val crankPrefs = application.getSharedPreferences(CRANK_PREFS, Application.MODE_PRIVATE)
 
@@ -279,8 +279,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         const val LANGUAGE_SYSTEM = "system"
         const val LANGUAGE_DE = "de"
         const val LANGUAGE_EN = "en"
-        private const val PREFS_NAME = "openbm2_user"
-        private const val CRANK_PREFS = "openbm2_crank_history"
+        private const val PREFS_NAME = "batterymonitor_user"
+        private const val CRANK_PREFS = "batterymonitor_crank_history"
         private const val KEY_CRANK_ITEMS = "items_json"
         private const val KEY_DEVICE_ADDRESS = "preferred_device_address"
         private const val KEY_DEVICE_BT_NAME = "preferred_device_bt_name"

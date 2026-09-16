@@ -92,11 +92,11 @@ LIMIT 2;
 
 Die App kann mehrere zuvor gelesene Ergebnisse aufbewahren und zeigt hier zwei. Das beweist keine zwei Kurvenspeicher im BM2. Ein 4-Byte-/2-Minuten-Historyslot kann die feine Kurve nicht rekonstruieren: E3 liefert Ereignis/Zusatzwert, E6 den gespeicherten Detailverlauf.
 
-**Bestaetigt:** E6 ist ein Abruf gespeicherter Daten, kein Auftrag, erst jetzt einen Motorstart zu messen. **Glaube ich:** GATT muss deshalb waehrend des Starts nicht verbunden sein; der untersuchte Aufnahmeweg baut den Puffer im Geraet auf. Der alte V9-Mitschnitt alleine beweist den vollstaendig verbindungslosen Fall nicht, weil Open BM2 damals beim Start verbunden war. Test E prueft genau das. Aufbewahrungsdauer ueber weitere Starts/Stromverlust bleibt offen. Jeden relevanten Start moeglichst vor dem naechsten abholen und lokal speichern.
+**Bestaetigt:** E6 ist ein Abruf gespeicherter Daten, kein Auftrag, erst jetzt einen Motorstart zu messen. **Glaube ich:** GATT muss deshalb waehrend des Starts nicht verbunden sein; der untersuchte Aufnahmeweg baut den Puffer im Geraet auf. Der alte V9-Mitschnitt alleine beweist den vollstaendig verbindungslosen Fall nicht, weil Battery Monitor damals beim Start verbunden war. Test E prueft genau das. Aufbewahrungsdauer ueber weitere Starts/Stromverlust bleibt offen. Jeden relevanten Start moeglichst vor dem naechsten abholen und lokal speichern.
 
 ## 26.6 Gebauter Testmodus
 
-Open BM2 0.4.2-re, versionCode 12, Paket de.openbm2.app. Codecommit `709227b136f6613dce26888749bb1fb6df4c1e30`, GitHub-Actions-Build 79 / Run 34436573196. Unit-Tests, APK-Build und Signaturpruefung erfolgreich. Lokale Kontrolle von ZIP-Integritaet, Paket, Version, Berechtigungen und Launcher erfolgt. Keine Ausfuehrung auf Nutzerhandy/echtem BM2.
+Battery Monitor 0.4.2-re, versionCode 12, Paket de.batterymonitor.app. Codecommit `709227b136f6613dce26888749bb1fb6df4c1e30`, GitHub-Actions-Build 79 / Run 34436573196. Unit-Tests, APK-Build und Signaturpruefung erfolgreich. Lokale Kontrolle von ZIP-Integritaet, Paket, Version, Berechtigungen und Launcher erfolgt. Keine Ausfuehrung auf Nutzerhandy/echtem BM2.
 
 APK: 11733717 Byte; SHA-256 `059afa140e7fbb273f4239a2adf4d0210e9b5e61c72d5b80412fa7fcd5a58190`.
 

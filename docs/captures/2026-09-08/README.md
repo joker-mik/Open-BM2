@@ -26,7 +26,7 @@ The archive contains:
 
 ## Important history provenance note
 
-`vortest.bin` and `nachtest.bin` are the history files as exported by the then-current Open BM2 build. They are not raw encrypted ATT ciphertext. That build decrypted a multi-block notification as one CBC chain; therefore only the first 16-byte block of each notification was correct and later blocks were distorted. The `_recovered` files are the corrected plaintext transfers obtained by reconstructing the ciphertext and decrypting each 16-byte block independently with the BM2 key and a zero IV.
+`vortest.bin` and `nachtest.bin` are the history files as exported by the then-current Battery Monitor build. They are not raw encrypted ATT ciphertext. That build decrypted a multi-block notification as one CBC chain; therefore only the first 16-byte block of each notification was correct and later blocks were distorted. The `_recovered` files are the corrected plaintext transfers obtained by reconstructing the ciphertext and decrypting each 16-byte block independently with the BM2 key and a zero IV.
 
 The corrected post-test transfer begins with:
 

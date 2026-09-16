@@ -1,4 +1,4 @@
-package de.openbm2.app
+package de.batterymonitor.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import de.openbm2.app.ble.OpenBm2State
+import de.batterymonitor.app.ble.BatteryMonitorState
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -38,7 +38,7 @@ private val ReWarn = Color(0xFFFFB14A)
 private val ReAccent = Color(0xFF4AA8FF)
 
 @Composable
-internal fun ReScreen(state: OpenBm2State, innerPadding: PaddingValues) {
+internal fun ReScreen(state: BatteryMonitorState, innerPadding: PaddingValues) {
     var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {

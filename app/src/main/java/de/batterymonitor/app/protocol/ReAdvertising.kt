@@ -1,4 +1,4 @@
-package de.openbm2.app.protocol
+package de.batterymonitor.app.protocol
 
 /** Decoded manufacturer payload; saved start-test data is not a live engine event. */
 data class ReAdvertisement(

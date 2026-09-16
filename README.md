@@ -1,6 +1,6 @@
-# Open BM2
+# Battery Monitor
 
-Open BM2 is a small, offline-first Android client for BM2 battery monitors. The first milestone is intentionally read-only: connect over Bluetooth Low Energy, show live battery data and read the device history.
+Battery Monitor is a small, offline-first Android client for BM2 battery monitors. The first milestone is intentionally read-only: connect over Bluetooth Low Energy, show live battery data and read the device history.
 
 ## Current MVP
 
@@ -12,7 +12,7 @@ Open BM2 is a small, offline-first Android client for BM2 battery monitors. The 
 - AES-128-CBC / NoPadding BM2 protocol layer
 - F5 live data: voltage, status, SOC, timeB and timeC
 - E7/E3 history count and multipart history transfer
-- raw encrypted/decrypted frame logging in Logcat (`OpenBM2`)
+- raw encrypted/decrypted frame logging in Logcat (`BatteryMonitor`)
 - unit tests for crypto and the core parsers
 - GitHub Actions build that verifies the generated APK signature
 
@@ -22,7 +22,7 @@ The Android manifest deliberately contains **no `android.permission.INTERNET` pe
 
 ## Build
 
-GitHub Actions runs the `Android CI` workflow on every push to `main`. A successful run publishes the debug APK as the artifact `OpenBM2-debug`.
+GitHub Actions runs the `Android CI` workflow on every push to `main`. A successful run publishes the debug APK as the artifact `BatteryMonitor-debug`.
 
 Locally, use Android Studio with JDK 17 and Android SDK 36. The CI currently uses Android Gradle Plugin 9.4 and Gradle 9.6.
 

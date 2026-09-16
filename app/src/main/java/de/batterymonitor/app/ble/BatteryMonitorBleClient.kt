@@ -1,4 +1,4 @@
-package de.openbm2.app.ble
+package de.batterymonitor.app.ble
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -20,21 +20,21 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
-import de.openbm2.app.protocol.Bm2Protocol
-import de.openbm2.app.protocol.ChargeTestInfo
-import de.openbm2.app.protocol.CrankTestInfo
-import de.openbm2.app.protocol.FirmwareInfo
-import de.openbm2.app.protocol.HistorySample
-import de.openbm2.app.protocol.LiveData
-import de.openbm2.app.protocol.ReAdvertisement
-import de.openbm2.app.protocol.ReAdvertising
+import de.batterymonitor.app.protocol.Bm2Protocol
+import de.batterymonitor.app.protocol.ChargeTestInfo
+import de.batterymonitor.app.protocol.CrankTestInfo
+import de.batterymonitor.app.protocol.FirmwareInfo
+import de.batterymonitor.app.protocol.HistorySample
+import de.batterymonitor.app.protocol.LiveData
+import de.batterymonitor.app.protocol.ReAdvertisement
+import de.batterymonitor.app.protocol.ReAdvertising
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 
-data class OpenBm2State(
+data class BatteryMonitorState(
     val scanning: Boolean = false,
     val connecting: Boolean = false,
     val connected: Boolean = false,
@@ -69,14 +69,14 @@ data class OpenBm2State(
     val statusText: String = "Bereit",
 )
 
-class OpenBm2BleClient(private val context: Context) {
+class BatteryMonitorBleClient(private val context: Context) {
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val adapter: BluetoothAdapter? get() = manager?.adapter
     private val handler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val _state = MutableStateFlow(OpenBm2State())
-    val state: StateFlow<OpenBm2State> = _state.asStateFlow()
+    private val _state = MutableStateFlow(BatteryMonitorState())
+    val state: StateFlow<BatteryMonitorState> = _state.asStateFlow()
 
     private var gatt: BluetoothGatt? = null
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
@@ -432,7 +432,7 @@ class OpenBm2BleClient(private val context: Context) {
     } else ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     companion object {
-        private const val PREFS_NAME = "openbm2_ble"
+        private const val PREFS_NAME = "batterymonitor_ble"
         private const val KEY_HISTORY_UPDATED = "history_updated"
         private const val HISTORY_RAW_FILENAME = "bm2-history-last.bin"
         private const val MAX_HISTORY_TRANSFER_BYTES = 8 * 1024 * 1024
