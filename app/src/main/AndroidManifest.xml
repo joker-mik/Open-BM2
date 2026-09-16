@@ -16,7 +16,7 @@
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="Open BM2"
+        android:label="Battery Monitor"
         android:supportsRtl="true"
         android:theme="@style/Theme.OpenBM2">
 
