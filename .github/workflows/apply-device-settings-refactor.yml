@@ -18,8 +18,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Isolate history cache by device
-        run: python3 scripts/fix_multidevice_history_cache.py
+      - name: Fix Compose import
+        run: python3 scripts/fix_compose_weight_import.py
 
       - name: Validate diff
         run: git diff --check
@@ -33,5 +33,5 @@ jobs:
             echo 'No source changes required.'
             exit 0
           fi
-          git commit -m 'Isolate history cache per BM2 device'
+          git commit -m 'Fix settings Compose layout import'
           git push origin HEAD:main
