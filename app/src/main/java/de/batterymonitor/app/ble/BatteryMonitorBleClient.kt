@@ -219,6 +219,18 @@ class BatteryMonitorBleClient(private val context: Context) {
                 )
             }
         }, SCAN_DIAGNOSTIC_DELAY_MS)
+        if (preferredAddress == null) {
+            handler.postDelayed({
+                val current = _state.value
+                if (current.scanning && scanTargetAddress == null) {
+                    stopScan()
+                    _state.value = _state.value.copy(
+                        statusText = if (current.devices.isEmpty()) "Keine unterstützten BM2 gefunden"
+                        else "${current.devices.size} unterstützte BM2 gefunden",
+                    )
+                }
+            }, DISCOVERY_SCAN_TIMEOUT_MS)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -271,6 +283,17 @@ class BatteryMonitorBleClient(private val context: Context) {
             return
         }
         connect(ScanDevice(name, address, device))
+    }
+
+    fun applyBackgroundAdvertisement(address: String, adv: ReAdvertisement, receivedAtMillis: Long) {
+        val current = _state.value
+        if (current.connected || current.connecting) return
+        _state.value = current.copy(
+            advertisement = adv,
+            advertisementAddress = address,
+            advertisementReceivedAtMillis = receivedAtMillis,
+            statusText = "Broadcast empfangen",
+        )
     }
 
     fun readFirmware() {
@@ -584,6 +607,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         private const val MAX_HISTORY_TRANSFER_BYTES = 8 * 1024 * 1024
         private const val MAX_SCAN_DEVICES = 40
         private const val SCAN_DIAGNOSTIC_DELAY_MS = 8000L
+        private const val DISCOVERY_SCAN_TIMEOUT_MS = 15000L
         private const val ALL_HISTORY = Int.MAX_VALUE
         private const val CRANK_TIMEOUT_MS = 3000L
         private const val CRANK_QUIET_WINDOW_MS = 250L
