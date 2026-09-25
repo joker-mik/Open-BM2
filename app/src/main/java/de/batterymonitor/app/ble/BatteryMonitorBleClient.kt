@@ -291,6 +291,43 @@ class BatteryMonitorBleClient(private val context: Context) {
         connect(ScanDevice(name, address, device))
     }
 
+    fun selectPassiveDevice(address: String, name: String, adv: ReAdvertisement? = null, receivedAtMillis: Long? = null) {
+        stopScan()
+        closeGatt()
+        val historyBelongsToDevice = prefs.getString(KEY_HISTORY_ADDRESS, null)
+            ?.equals(address, ignoreCase = true) == true
+        val old = _state.value
+        _state.value = old.copy(
+            scanning = false,
+            connecting = false,
+            connected = false,
+            deviceName = name,
+            deviceAddress = address,
+            firmware = null,
+            ptype = null,
+            batteryType = null,
+            socCurve = null,
+            batteryConfigLoading = false,
+            batteryConfigStatus = "Noch nicht gelesen",
+            historyCount = if (historyBelongsToDevice) old.historyCount else null,
+            history = if (historyBelongsToDevice) old.history else emptyList(),
+            historyRequestedCount = null,
+            historyReceivedBytes = if (historyBelongsToDevice) old.historyReceivedBytes else 0,
+            historyRawBytes = if (historyBelongsToDevice) old.historyRawBytes else 0,
+            historyLastUpdatedMillis = if (historyBelongsToDevice) old.historyLastUpdatedMillis else null,
+            historyFromCache = historyBelongsToDevice && old.historyFromCache,
+            advertisement = adv,
+            advertisementAddress = if (adv != null) address else null,
+            advertisementReceivedAtMillis = if (adv != null) receivedAtMillis else null,
+            live = null,
+            liveReceivedAtMillis = null,
+            crankTest = null,
+            chargeTest = null,
+            chargePhase = 0,
+            statusText = if (adv != null) "Broadcast empfangen" else "Gerät ausgewählt · warte auf Broadcast",
+        )
+    }
+
     fun applyBackgroundAdvertisement(address: String, adv: ReAdvertisement, receivedAtMillis: Long) {
         val current = _state.value
         if (current.connected || current.connecting) return
