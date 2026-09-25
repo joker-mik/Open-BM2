@@ -134,10 +134,17 @@ class BatteryMonitorBleClient(private val context: Context) {
         // Bei der expliziten Gerätesuche nur die drei aus der Original-App bekannten
         // BLE-Namen zulassen. Beim bereits ausgewählten Gerät reicht die gespeicherte MAC.
         val isBm2 = if (scanTargetAddress == null) exactKnownName else matchesTarget
-        val acceptedAdv = adv?.takeIf { isBm2 }
+        val selectedAddress = context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PREFERRED_DEVICE_ADDRESS, null)
+        val acceptedAdv = adv?.takeIf {
+            isBm2 && (
+                scanTargetAddress != null ||
+                    selectedAddress?.equals(device.address, ignoreCase = true) == true
+            )
+        }
         val displayName = rawName?.takeIf { it.isNotBlank() }
             ?: if (isBm2) "BM2" else "Unbenanntes BLE-Gerät"
-        val candidate = ScanDevice(displayName, device.address, device)
+        val candidate = ScanDevice(displayName, device.address, device, adv)
 
         val withoutSame = old.devices.filterNot { it.address.equals(device.address, ignoreCase = true) }
         val merged = if (isBm2) (listOf(candidate) + withoutSame).take(MAX_SCAN_DEVICES) else old.devices
@@ -198,7 +205,9 @@ class BatteryMonitorBleClient(private val context: Context) {
         val filters = if (preferredAddress != null) {
             listOf(android.bluetooth.le.ScanFilter.Builder().setDeviceAddress(preferredAddress).build())
         } else {
-            ACCEPTED_NAMES.map { android.bluetooth.le.ScanFilter.Builder().setDeviceName(it).build() }
+            // Wie die OEM-App: breit scannen und erst im Callback exakt nach
+            // Battery Monitor / ZX-1689 / Li Battery Monitor filtern.
+            emptyList()
         }
         val settings = ScanSettings.Builder()
             .setScanMode(if (preferredAddress != null) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_LATENCY)
