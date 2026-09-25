@@ -63,6 +63,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             var lastCrankRaw: String? = null
             var lastLiveAt: Long? = null
+            var lastAdvertisementAt: Long? = null
             var transportActive = false
             var lastPtype: String? = null
             var lastFirmware: Long? = null
@@ -102,6 +103,25 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                         now = s.liveReceivedAtMillis,
                     )
                     lastLiveAt = s.liveReceivedAtMillis
+                }
+
+                if (
+                    s.advertisement != null &&
+                    s.advertisementReceivedAtMillis != null &&
+                    s.advertisementReceivedAtMillis != lastAdvertisementAt &&
+                    s.advertisementAddress.equals(preferredAddress, ignoreCase = true)
+                ) {
+                    val adv = s.advertisement
+                    BackgroundAlertEvaluator.evaluateBroadcast(
+                        context = application,
+                        voltage = adv.voltage,
+                        soc = adv.soc,
+                        status = adv.status,
+                        crankVoltage = adv.savedCrankVoltage,
+                        crankStatus = adv.crankStatus,
+                        now = s.advertisementReceivedAtMillis,
+                    )
+                    lastAdvertisementAt = s.advertisementReceivedAtMillis
                 }
             }
         }
@@ -153,11 +173,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun selectDevice(device: ScanDevice) {
         // Auswahl allein braucht kein GATT. Das Gerät wird gespeichert und sein
         // moderner Broadcast sofort als Datenquelle übernommen, falls vorhanden.
-        if (state.value.connected || state.value.connecting) client.disconnect()
-        client.stopScan()
+        BackgroundBleMonitor.stop(getApplication())
         savePreferredDevice(device)
+        val now = System.currentTimeMillis()
+        client.selectPassiveDevice(device.address, device.name, device.advertisement, now)
         device.advertisement?.let {
-            client.applyBackgroundAdvertisement(device.address, it, System.currentTimeMillis())
             if (it.firmware > 0) prefs.edit().putLong(KEY_DEVICE_FIRMWARE, it.firmware.toLong()).apply()
         }
         BackgroundBleMonitor.startForPreferredDevice(getApplication())
