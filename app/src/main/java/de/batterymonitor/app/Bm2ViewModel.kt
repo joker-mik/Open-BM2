@@ -150,6 +150,19 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         client.connect(device)
     }
 
+    fun selectDevice(device: ScanDevice) {
+        // Auswahl allein braucht kein GATT. Das Gerät wird gespeichert und sein
+        // moderner Broadcast sofort als Datenquelle übernommen, falls vorhanden.
+        if (state.value.connected || state.value.connecting) client.disconnect()
+        client.stopScan()
+        savePreferredDevice(device)
+        device.advertisement?.let {
+            client.applyBackgroundAdvertisement(device.address, it, System.currentTimeMillis())
+            if (it.firmware > 0) prefs.edit().putLong(KEY_DEVICE_FIRMWARE, it.firmware.toLong()).apply()
+        }
+        BackgroundBleMonitor.startForPreferredDevice(getApplication())
+    }
+
     fun connectPreferred() {
         val address = preferredAddress ?: return
         BackgroundBleMonitor.stop(getApplication())
