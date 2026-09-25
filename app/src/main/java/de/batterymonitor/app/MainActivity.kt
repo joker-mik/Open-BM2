@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -71,7 +72,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import de.batterymonitor.app.ble.BatteryMonitorState
 import de.batterymonitor.app.ble.ScanDevice
 import de.batterymonitor.app.protocol.Bm2Protocol
@@ -98,19 +98,31 @@ private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, L
 private enum class HistoryType { ALL, EVENTS, STARTS, STOPS }
 
 class MainActivity : ComponentActivity() {
+    private val bm2ViewModel: Bm2ViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = AppBlack, surface = Panel)) {
-                BatteryMonitorApp()
+                BatteryMonitorApp(bm2ViewModel)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        bm2ViewModel.onUiStarted()
+    }
+
+    override fun onStop() {
+        bm2ViewModel.onUiStopped()
+        super.onStop()
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BatteryMonitorApp(vm: Bm2ViewModel = viewModel()) {
+private fun BatteryMonitorApp(vm: Bm2ViewModel) {
     val state by vm.state.collectAsState()
     val languageMode by vm.languageMode.collectAsState()
     val german = when (languageMode) {
@@ -161,7 +173,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel = viewModel()) {
                 Spacer(Modifier.height(22.dp))
                 Text("Battery Monitor", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(20.dp))
                 DrawerEntry(tr("Übersicht", "Overview")) { drawerPage = DrawerPage.NONE; page = 0; scope.launch { drawer.close() } }
-                DrawerEntry(tr("Gerät & Einstellungen", "Device & settings")) { drawerPage = DrawerPage.SETTINGS; scope.launch { drawer.close() } }
+                DrawerEntry(tr("Geräteeinstellung", "Device settings")) { drawerPage = DrawerPage.SETTINGS; scope.launch { drawer.close() } }
                 DrawerEntry(tr("Meldungen", "Notifications")) {
                     context.startActivity(Intent(context, NotificationSettingsActivity::class.java)); scope.launch { drawer.close() }
                 }
@@ -180,7 +192,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel = viewModel()) {
                         Column {
                             Text(
                                 when (drawerPage) {
-                                    DrawerPage.SETTINGS -> tr("Einstellungen", "Settings")
+                                    DrawerPage.SETTINGS -> tr("Geräteeinstellung", "Device settings")
                                     DrawerPage.DEVICES -> tr("Bluetooth-Gerät", "Bluetooth device")
                                     DrawerPage.DEVICE_INFO -> tr("Geräteinformationen", "Device information")
                                     DrawerPage.BATTERY -> tr("Batterieparameter", "Battery parameters")
