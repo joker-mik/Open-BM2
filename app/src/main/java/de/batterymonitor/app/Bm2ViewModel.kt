@@ -166,8 +166,15 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun stopScan() {
         client.stopScan()
         if (!state.value.connected && !state.value.connecting) {
-            BackgroundBleMonitor.startForPreferredDevice(getApplication())
-            publishBackgroundSnapshot()
+            val address = preferredAddress
+            if (uiVisible && address != null) {
+                BackgroundBleMonitor.stop(getApplication())
+                publishBackgroundSnapshot()
+                client.startScan(address)
+            } else {
+                BackgroundBleMonitor.startForPreferredDevice(getApplication())
+                publishBackgroundSnapshot()
+            }
         }
     }
 
@@ -187,7 +194,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         device.advertisement?.let {
             if (it.firmware > 0) prefs.edit().putLong(KEY_DEVICE_FIRMWARE, it.firmware.toLong()).apply()
         }
-        BackgroundBleMonitor.startForPreferredDevice(getApplication())
+        if (uiVisible) {
+            client.startScan(device.address)
+        } else {
+            BackgroundBleMonitor.startForPreferredDevice(getApplication())
+        }
     }
 
     fun connectPreferred() {
@@ -224,12 +235,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         // advertis-en und die passiven Warnungen hätten keine Datenquelle.
         if (state.value.connected || state.value.connecting) client.disconnect()
         client.stopScan()
-        if (uiVisible && preferredAddress != null) {
-            BackgroundBleMonitor.stop(getApplication())
-            client.startScan(preferredAddress)
-        } else {
-            BackgroundBleMonitor.startForPreferredDevice(getApplication())
-        }
+        BackgroundBleMonitor.startForPreferredDevice(getApplication())
     }
 
     fun readHistory(maxPoints: Int? = null) = client.readHistory(maxPoints)
