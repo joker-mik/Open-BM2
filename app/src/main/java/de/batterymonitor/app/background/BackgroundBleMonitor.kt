@@ -30,9 +30,13 @@ object BackgroundBleMonitor {
         val pendingIntent = scanPendingIntent(context)
         val filter = runCatching { ScanFilter.Builder().setDeviceAddress(address).build() }.getOrNull() ?: return false
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
+            // Background remains energy-conscious, but avoid LOW_POWER/STICKY:
+            // those settings can batch/throttle matching advertisements for many
+            // seconds on some Android devices.
+            .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+            .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             .setReportDelay(0L)
-            .setMatchMode(ScanSettings.MATCH_MODE_STICKY)
+            .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
             .build()
         return runCatching {
             scanner.stopScan(pendingIntent)
