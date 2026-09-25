@@ -25,6 +25,7 @@ import de.batterymonitor.app.protocol.CrankTestInfo
 import de.batterymonitor.app.protocol.FirmwareInfo
 import de.batterymonitor.app.protocol.HistorySample
 import de.batterymonitor.app.protocol.LiveData
+import de.batterymonitor.app.protocol.ReAdvertisement
 import de.batterymonitor.app.protocol.SocCurveInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +37,7 @@ data class ScanDevice(
     val name: String,
     val address: String,
     val device: BluetoothDevice,
+    val advertisement: ReAdvertisement? = null,
 )
 
 data class Bm2State(
