@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,57 +62,161 @@ internal fun SettingsHubScreen(
     openDeviceInfo: () -> Unit,
 ) {
     fun tr(de: String, en: String) = if (german) de else en
-    val typeLabel = state.batteryType?.let(Bm2Protocol::batteryTypeLabel)
-        ?: state.advertisement?.batteryType?.let { batteryTypeShortLabel(it, german) }
-        ?: tr("Noch nicht gelesen", "Not read yet")
+    val preferred = vm.preferredAddress
+    val adv = state.advertisement.takeIf {
+        preferred != null && state.advertisementAddress.equals(preferred, ignoreCase = true)
+    }
+    val shownFirmware = state.firmware?.version
+        ?: adv?.firmware?.toLong()?.takeIf { it > 0L }
+        ?: vm.preferredFirmware
+    val shownPtype = state.ptype
+        ?: vm.preferredPtype
+        ?: ptypeHint(vm.preferredBluetoothName)
+    val shownBatteryType = state.batteryType?.typeNormalized
+        ?: adv?.batteryType?.takeIf { it in 1..3 }
+
+    var name by remember(preferred, vm.preferredDisplayName) { mutableStateOf(vm.preferredDisplayName) }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(pad).background(SettingsBackground),
-        contentPadding = PaddingValues(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(1.dp),
+        contentPadding = PaddingValues(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            SettingsMenuRow(
-                title = tr("Bluetooth-Gerät", "Bluetooth device"),
-                subtitle = vm.preferredAddress?.let { "${vm.preferredDisplayName} · $it" }
-                    ?: tr("Kein BM2 ausgewählt", "No BM2 selected"),
-                onClick = openDevices,
-            )
-        }
-        item {
-            SettingsMenuRow(
-                title = tr("Batterieparameter", "Battery parameters"),
-                subtitle = typeLabel,
-                onClick = openBattery,
-            )
-        }
-        item {
-            SettingsMenuRow(
-                title = tr("Geräteinformationen", "Device information"),
-                subtitle = state.firmware?.let { "Firmware ${it.version}" }
-                    ?: state.deviceAddress
-                    ?: tr("Noch nicht verbunden", "Not connected yet"),
-                onClick = openDeviceInfo,
-            )
-        }
-        item {
-            Spacer(Modifier.height(18.dp))
-            Text(
-                if (state.connected) {
-                    tr(
-                        "GATT ist verbunden. Das BM2 sendet während dieser Verbindung keine Broadcast-Pakete; die Anzeige verwendet deshalb F5-Livedaten.",
-                        "GATT is connected. The BM2 does not advertise while this connection is active, so the app uses F5 live data.",
+            Card(colors = CardDefaults.cardColors(containerColor = SettingsPanel)) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (preferred == null) tr("Kein BM2 ausgewählt", "No BM2 selected") else vm.preferredDisplayName,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
                     )
-                } else {
-                    tr(
-                        "Ohne GATT verwendet Battery Monitor die Broadcast-Daten des ausgewählten BM2.",
-                        "Without GATT, Battery Monitor uses advertising data from the selected BM2.",
+                    if (preferred != null) Text(preferred, color = Color.Gray, fontSize = 12.sp)
+
+                    Text(
+                        when {
+                            state.connected -> tr("GATT verbunden · F5-Livedaten", "GATT connected · F5 live data")
+                            adv != null -> tr("Broadcast aktiv", "Advertising active")
+                            preferred != null -> tr("Warte auf Broadcast …", "Waiting for advertising …")
+                            else -> tr("Bitte zuerst Gerät suchen", "Please search for a device first")
+                        },
+                        color = if (state.connected) SettingsGood else if (adv != null) SettingsAccent else Color.LightGray,
                     )
-                },
-                color = if (state.connected) SettingsGood else Color.LightGray,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 20.dp),
-            )
+
+                    Text("ptype: " + (shownPtype ?: tr("noch nicht erkannt", "not detected yet")))
+                    Text(tr("Firmware", "Firmware") + ": " + (shownFirmware?.let { "V" + it } ?: "–"))
+
+                    if (adv != null && !state.connected) {
+                        Text(
+                            String.format(
+                                Locale.US,
+                                "%.2f V · SOC %d%% · Status %d · %s",
+                                adv.voltage,
+                                adv.soc,
+                                adv.status,
+                                batteryTypeShortLabel(adv.batteryType, german),
+                            ),
+                            color = SettingsAccent,
+                            fontSize = 15.sp,
+                        )
+                    }
+
+                    Button(onClick = openDevices, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (preferred == null) tr("Gerät suchen", "Search device") else tr("Gerät neu suchen", "Search device again"))
+                    }
+
+                    if (preferred != null) {
+                        OutlinedButton(
+                            onClick = { if (state.connected) vm.disconnect() else vm.connectPreferred() },
+                            enabled = !state.connecting,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                when {
+                                    state.connected -> tr("GATT trennen", "Disconnect GATT")
+                                    state.connecting -> tr("Verbinde …", "Connecting …")
+                                    else -> tr("Für Einstellungen verbinden", "Connect for settings")
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (preferred != null) {
+            item { Text(tr("Gerätename", "Device name"), fontSize = 19.sp, fontWeight = FontWeight.Bold) }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = SettingsPanel)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            label = { Text(tr("Anzeigename", "Display name")) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(onClick = { vm.renamePreferredDevice(name) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(tr("Name speichern", "Save name"))
+                        }
+                    }
+                }
+            }
+
+            item { Text(tr("Batterietyp", "Battery type"), fontSize = 19.sp, fontWeight = FontWeight.Bold) }
+            item {
+                Text(
+                    if (state.connected) {
+                        tr("Auswahl wird direkt ins BM2 geschrieben.", "Selection is written directly to the BM2.")
+                    } else {
+                        tr("Zum Ändern kurz per GATT verbinden. Der aktuell gesendete Typ wird trotzdem aus dem Broadcast angezeigt.", "Connect briefly via GATT to change it. The currently advertised type is still shown.")
+                    },
+                    color = if (state.connected) SettingsGood else Color.LightGray,
+                    fontSize = 13.sp,
+                )
+            }
+            item {
+                BatteryTypeButton(
+                    text = tr("Gewöhnliche 12-V-Blei-Säure-Batterie", "Standard 12 V lead-acid battery"),
+                    selected = shownBatteryType == 1,
+                    enabled = state.connected,
+                ) { vm.setBatteryType(1) }
+            }
+            item {
+                BatteryTypeButton(
+                    text = tr("AGM-Batterie", "AGM battery"),
+                    selected = shownBatteryType == 2,
+                    enabled = state.connected,
+                ) { vm.setBatteryType(2) }
+            }
+            item {
+                BatteryTypeButton(
+                    text = tr("Benutzerdefinierter Akku", "Custom battery"),
+                    selected = shownBatteryType == 3,
+                    enabled = state.connected,
+                ) { vm.setBatteryType(3, state.batteryType?.customTypeNormalized ?: 2) }
+            }
+
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = openBattery, modifier = Modifier.weight(1f)) {
+                        Text(tr("Custom", "Custom"))
+                    }
+                    OutlinedButton(onClick = openDeviceInfo, modifier = Modifier.weight(1f)) {
+                        Text(tr("Details", "Details"))
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    tr(
+                        "Außerhalb einer GATT-Verbindung überwacht Battery Monitor dieses gespeicherte BM2 per MAC-gefiltertem Broadcast – auch im Hintergrund. Warnungen werden direkt aus den empfangenen Werten erzeugt.",
+                        "Outside a GATT connection Battery Monitor monitors this saved BM2 with MAC-filtered advertising, including in the background. Alerts are generated directly from received values.",
+                    ),
+                    color = Color.Gray,
+                    fontSize = 12.sp,
+                )
+            }
         }
     }
 }
