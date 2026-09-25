@@ -41,6 +41,9 @@ class BackgroundScanReceiver : BroadcastReceiver() {
                 .putInt("battery_type", adv.batteryType)
                 .putFloat("crank_voltage", adv.savedCrankVoltage)
                 .putInt("crank_status", adv.crankStatus)
+                .putInt("firmware", adv.firmware)
+                .putInt("unknown15", adv.unknown15)
+                .putString("plain_hex", adv.plainHex)
                 .putLong("time", now)
                 .apply()
 
