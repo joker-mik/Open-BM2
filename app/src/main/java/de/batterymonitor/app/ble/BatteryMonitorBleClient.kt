@@ -210,7 +210,12 @@ class BatteryMonitorBleClient(private val context: Context) {
             emptyList()
         }
         val settings = ScanSettings.Builder()
-            .setScanMode(if (preferredAddress != null) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_LATENCY)
+            // Foreground scans are deliberately low-latency. The BM2 advertises
+            // considerably faster than Android's power-saving scan cadence, so
+            // BALANCED/LOW_POWER made voltage changes appear tens of seconds late.
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+            .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
             .setReportDelay(0L)
             .build()
         runCatching {
