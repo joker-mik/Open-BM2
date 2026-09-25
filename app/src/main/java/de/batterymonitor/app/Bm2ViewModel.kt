@@ -43,6 +43,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences(PREFS_NAME, Application.MODE_PRIVATE)
     private val crankPrefs = application.getSharedPreferences(CRANK_PREFS, Application.MODE_PRIVATE)
     private val backgroundPrefs = application.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)
+    @Volatile private var uiVisible = false
 
     val state = client.state
 
@@ -71,8 +72,13 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 val activeNow = s.connected || s.connecting
                 if (activeNow && !transportActive) BackgroundBleMonitor.stop(application)
                 if (!activeNow && transportActive) {
-                    BackgroundBleMonitor.startForPreferredDevice(application)
-                    publishBackgroundSnapshot()
+                    if (uiVisible && preferredAddress != null) {
+                        BackgroundBleMonitor.stop(application)
+                        client.startScan(preferredAddress)
+                    } else {
+                        BackgroundBleMonitor.startForPreferredDevice(application)
+                        publishBackgroundSnapshot()
+                    }
                 }
                 transportActive = activeNow
 
@@ -151,9 +157,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun scanPreferredBroadcast() {
-        client.stopScan()
-        BackgroundBleMonitor.startForPreferredDevice(getApplication())
+        val address = preferredAddress ?: return
+        BackgroundBleMonitor.stop(getApplication())
         publishBackgroundSnapshot()
+        client.startScan(address)
     }
 
     fun stopScan() {
@@ -191,23 +198,38 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     fun disconnect() {
         client.disconnect()
-        BackgroundBleMonitor.startForPreferredDevice(getApplication())
-        publishBackgroundSnapshot()
-    }
-
-    fun onUiStarted() {
-        if (!state.value.connected && !state.value.connecting && !state.value.scanning) {
+        val address = preferredAddress
+        if (uiVisible && address != null) {
+            BackgroundBleMonitor.stop(getApplication())
+            client.startScan(address)
+        } else {
             BackgroundBleMonitor.startForPreferredDevice(getApplication())
             publishBackgroundSnapshot()
         }
     }
 
+    fun onUiStarted() {
+        uiVisible = true
+        val address = preferredAddress
+        if (!state.value.connected && !state.value.connecting && address != null) {
+            BackgroundBleMonitor.stop(getApplication())
+            publishBackgroundSnapshot()
+            client.startScan(address)
+        }
+    }
+
     fun onUiStopped() {
+        uiVisible = false
         // Im Hintergrund kein dauerhaftes GATT: sonst würde das BM2 nicht mehr
         // advertis-en und die passiven Warnungen hätten keine Datenquelle.
         if (state.value.connected || state.value.connecting) client.disconnect()
         client.stopScan()
-        BackgroundBleMonitor.startForPreferredDevice(getApplication())
+        if (uiVisible && preferredAddress != null) {
+            BackgroundBleMonitor.stop(getApplication())
+            client.startScan(preferredAddress)
+        } else {
+            BackgroundBleMonitor.startForPreferredDevice(getApplication())
+        }
     }
 
     fun readHistory(maxPoints: Int? = null) = client.readHistory(maxPoints)
