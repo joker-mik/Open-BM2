@@ -51,6 +51,7 @@ data class BatteryMonitorState(
     val live: LiveData? = null,
     val liveReceivedAtMillis: Long? = null,
     val firmware: FirmwareInfo? = null,
+    val ptype: String? = null,
     val batteryType: BatteryTypeInfo? = null,
     val socCurve: SocCurveInfo? = null,
     val batteryConfigLoading: Boolean = false,
@@ -126,14 +127,14 @@ class BatteryMonitorBleClient(private val context: Context) {
         val advertisedName = result.scanRecord?.deviceName
         val systemName = runCatching { device.name }.getOrNull()
         val rawName = advertisedName ?: systemName
-        val nameLooksLikeBm2 = rawName?.let { name ->
-            ACCEPTED_NAMES.any { it.equals(name, ignoreCase = true) } ||
-                name.contains("BM2", ignoreCase = true) ||
-                name.contains("Battery Monitor", ignoreCase = true)
+        val exactKnownName = rawName?.let { name ->
+            ACCEPTED_NAMES.any { it.equals(name, ignoreCase = true) }
         } == true
-        val isBm2 = adv != null || nameLooksLikeBm2
-        val matchesTarget = scanTargetAddress == null || device.address.equals(scanTargetAddress, ignoreCase = true)
-        val acceptedAdv = adv?.takeIf { matchesTarget }
+        val matchesTarget = scanTargetAddress != null && device.address.equals(scanTargetAddress, ignoreCase = true)
+        // Bei der expliziten Gerätesuche nur die drei aus der Original-App bekannten
+        // BLE-Namen zulassen. Beim bereits ausgewählten Gerät reicht die gespeicherte MAC.
+        val isBm2 = if (scanTargetAddress == null) exactKnownName else matchesTarget
+        val acceptedAdv = adv?.takeIf { isBm2 }
         val displayName = rawName?.takeIf { it.isNotBlank() }
             ?: if (isBm2) "BM2" else "Unbenanntes BLE-Gerät"
         val candidate = ScanDevice(displayName, device.address, device)
@@ -194,12 +195,17 @@ class BatteryMonitorBleClient(private val context: Context) {
             advertisementReceivedAtMillis = if (keepAdvertisement) old.advertisementReceivedAtMillis else null,
             statusText = if (preferredAddress == null) "Suche nach BM2 …" else "Warte auf Broadcast des gespeicherten BM2 …",
         )
+        val filters = if (preferredAddress != null) {
+            listOf(android.bluetooth.le.ScanFilter.Builder().setDeviceAddress(preferredAddress).build())
+        } else {
+            ACCEPTED_NAMES.map { android.bluetooth.le.ScanFilter.Builder().setDeviceName(it).build() }
+        }
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setScanMode(if (preferredAddress != null) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_LATENCY)
             .setReportDelay(0L)
             .build()
         runCatching {
-            scanner.startScan(emptyList(), settings, scanCallback)
+            scanner.startScan(filters, settings, scanCallback)
         }.onFailure { error ->
             _state.value = _state.value.copy(scanning = false, statusText = "Scan konnte nicht gestartet werden: ${error.message ?: error.javaClass.simpleName}")
             return
@@ -232,6 +238,10 @@ class BatteryMonitorBleClient(private val context: Context) {
             connected = false,
             deviceName = device.name,
             deviceAddress = device.address,
+            firmware = null,
+            ptype = null,
+            batteryType = null,
+            socCurve = null,
             historyCount = if (historyBelongsToDevice) old.historyCount else null,
             history = if (historyBelongsToDevice) old.history else emptyList(),
             historyRequestedCount = null,
@@ -382,6 +392,12 @@ class BatteryMonitorBleClient(private val context: Context) {
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) { _state.value = _state.value.copy(statusText = "Service Discovery fehlgeschlagen: $status"); return }
+            val ptype = when {
+                _state.value.deviceName.equals("Li Battery Monitor", ignoreCase = true) -> "bm2li"
+                g.getService(ALT_OTA_SERVICE_UUID) != null -> "bm2ch852"
+                else -> "batterymonitor2"
+            }
+            _state.value = _state.value.copy(ptype = ptype)
             val service: BluetoothGattService = g.getService(SERVICE_UUID) ?: run { _state.value = _state.value.copy(statusText = "Kein BM2 FFF0-Service gefunden"); g.disconnect(); return }
             writeCharacteristic = service.getCharacteristic(WRITE_UUID)
             notifyCharacteristic = service.getCharacteristic(NOTIFY_UUID)
@@ -574,6 +590,8 @@ class BatteryMonitorBleClient(private val context: Context) {
         private const val BATTERY_WRITE_READBACK_DELAY_MS = 300L
         private const val SOC_WRITE_SPACING_MS = 120L
         private val ACCEPTED_NAMES = setOf("Battery Monitor", "ZX-1689", "Li Battery Monitor")
+        private val CLASSIC_OTA_SERVICE_UUID = UUID.fromString("f000ffc0-0451-4000-b000-000000000000")
+        private val ALT_OTA_SERVICE_UUID = UUID.fromString("0000fee0-0000-1000-8000-00805f9b34fb")
         private val SERVICE_UUID = UUID.fromString("0000FFF0-0000-1000-8000-00805F9B34FB")
         private val WRITE_UUID = UUID.fromString("0000FFF3-0000-1000-8000-00805F9B34FB")
         private val NOTIFY_UUID = UUID.fromString("0000FFF4-0000-1000-8000-00805F9B34FB")
