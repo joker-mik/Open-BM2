@@ -24,8 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -141,7 +139,6 @@ internal fun DeviceSelectionScreen(
     scanAll: () -> Unit,
 ) {
     fun tr(de: String, en: String) = if (german) de else en
-    val known by vm.knownDevices.collectAsState()
     val preferred = vm.preferredAddress
 
     LazyColumn(
@@ -150,67 +147,80 @@ internal fun DeviceSelectionScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text(
-                tr("Ausgewähltes Gerät", "Selected device"),
-                color = Color.LightGray,
-                fontSize = 14.sp,
-            )
+            Text(tr("BM2 suchen", "Search BM2"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
-
-        if (preferred == null) {
-            item { EmptyDeviceCard(tr("Noch kein BM2 ausgewählt", "No BM2 selected yet")) }
-        } else {
-            val current = known.firstOrNull { it.address.equals(preferred, ignoreCase = true) }
-            item {
-                KnownDeviceCard(
-                    title = current?.title ?: vm.preferredDisplayName,
-                    address = preferred,
-                    detail = when {
-                        state.connected && state.deviceAddress.equals(preferred, true) -> tr("GATT verbunden · F5 live", "GATT connected · F5 live")
-                        state.connecting && state.deviceAddress.equals(preferred, true) -> tr("Verbindungsaufbau …", "Connecting …")
-                        else -> tr("Ausgewählt · Broadcastbetrieb", "Selected · advertising mode")
-                    },
-                    selected = true,
-                    onClick = vm::connectPreferred,
-                )
-            }
+        item {
+            Text(
+                tr(
+                    "Wie die Original-App: angezeigt werden nur Battery Monitor, ZX-1689 und Li Battery Monitor. Ein moderner Daten-Broadcast ist für die Geräteerkennung nicht erforderlich.",
+                    "Like the original app: only Battery Monitor, ZX-1689 and Li Battery Monitor are shown. Modern data advertising is not required for discovery.",
+                ),
+                color = Color.LightGray,
+                fontSize = 13.sp,
+            )
         }
 
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = scanAll, enabled = !state.connecting, modifier = Modifier.weight(1f)) {
-                    Text(if (state.connected) tr("Anderes BM2 suchen", "Find another BM2") else tr("BM2 suchen", "Find BM2"))
+                    Text(tr("Suche starten", "Start search"))
                 }
                 if (state.scanning) {
-                    OutlinedButton(onClick = vm::stopScan, modifier = Modifier.weight(1f)) { Text(tr("Scan stoppen", "Stop scan")) }
+                    OutlinedButton(onClick = vm::stopScan, modifier = Modifier.weight(1f)) {
+                        Text(tr("Stoppen", "Stop"))
+                    }
                 }
             }
         }
         if (state.scanning) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
 
-        if (state.devices.isNotEmpty()) {
-            item { SectionLabel(tr("Geräte in der Nähe", "Nearby devices")) }
-            items(state.devices, key = { "near-${it.address}" }) { device ->
-                NearbyDeviceCard(device, selected = device.address.equals(preferred, true), german = german) {
-                    vm.connect(device)
-                }
+        if (preferred != null) {
+            item { SectionLabel(tr("Gespeichertes Gerät", "Saved device")) }
+            item {
+                val adv = state.advertisement.takeIf { state.advertisementAddress.equals(preferred, true) }
+                DeviceCandidateCard(
+                    device = null,
+                    title = vm.preferredDisplayName,
+                    bluetoothName = vm.preferredBluetoothName,
+                    address = preferred,
+                    ptype = state.ptype?.takeIf { state.deviceAddress.equals(preferred, true) }
+                        ?: vm.preferredPtype
+                        ?: ptypeHint(vm.preferredBluetoothName),
+                    firmware = state.firmware?.version?.takeIf { state.deviceAddress.equals(preferred, true) }
+                        ?: adv?.firmware?.toLong()?.takeIf { it > 0L }
+                        ?: vm.preferredFirmware,
+                    selected = true,
+                    german = german,
+                    onClick = vm::connectPreferred,
+                )
             }
         }
 
-        item { SectionLabel(tr("Verbindungsverlauf", "Connection history")) }
-        val history = known.filterNot { it.address.equals(preferred, ignoreCase = true) }
-        if (history.isEmpty()) {
-            item { EmptyDeviceCard(tr("Noch kein weiteres Gerät in der Chronik", "No other device in the history yet")) }
+        item { SectionLabel(tr("Gefundene Geräte", "Found devices")) }
+        if (state.devices.isEmpty()) {
+            item {
+                EmptyDeviceCard(
+                    if (state.scanning) tr("Suche läuft …", "Searching …")
+                    else tr("Noch kein unterstütztes BM2 gefunden", "No supported BM2 found yet"),
+                )
+            }
         } else {
-            items(history, key = { "known-${it.address}" }) { device ->
-                KnownDeviceCard(
-                    title = device.title,
+            items(state.devices, key = { it.address }) { device ->
+                DeviceCandidateCard(
+                    device = device,
+                    title = device.name,
+                    bluetoothName = device.name,
                     address = device.address,
-                    detail = device.lastConnectedMillis.takeIf { it > 0L }?.let {
-                        tr("Zuletzt verbunden: ", "Last connected: ") + formatKnownDeviceDate(it)
-                    } ?: tr("Gespeichertes BM2", "Saved BM2"),
-                    selected = false,
-                    onClick = { vm.connectKnownDevice(device) },
+                    ptype = if (device.address.equals(preferred, true)) {
+                        state.ptype ?: vm.preferredPtype ?: ptypeHint(device.name)
+                    } else {
+                        ptypeHint(device.name)
+                    },
+                    firmware = device.advertisement?.firmware?.toLong()?.takeIf { it > 0L }
+                        ?: if (device.address.equals(preferred, true)) vm.preferredFirmware else null,
+                    selected = device.address.equals(preferred, true),
+                    german = german,
+                    onClick = { vm.selectDevice(device) },
                 )
             }
         }
@@ -218,47 +228,63 @@ internal fun DeviceSelectionScreen(
         item {
             Text(
                 tr(
-                    "Die Chronik wird erst nach einer erfolgreichen GATT-Verbindung ergänzt. Ein gespeichertes BM2 kann später direkt über seine MAC-Adresse wieder ausgewählt werden.",
-                    "History is added only after a successful GATT connection. A saved BM2 can later be selected again directly by its MAC address.",
+                    "Nach der Auswahl wird das BM2 als einziges Gerät gespeichert. Bei Geräten mit Daten-Broadcast werden Spannung, SOC, Status, Batterietyp und Firmware danach passiv verarbeitet – auch im Hintergrund.",
+                    "After selection the BM2 is stored as the single device. For devices with data advertising, voltage, SOC, status, battery type and firmware are then processed passively, including in the background.",
                 ),
                 color = Color.Gray,
                 fontSize = 12.sp,
-                modifier = Modifier.padding(top = 4.dp),
             )
         }
     }
 }
 
 @Composable
-private fun NearbyDeviceCard(device: ScanDevice, selected: Boolean, german: Boolean, onClick: () -> Unit) {
-    KnownDeviceCard(
-        title = device.name,
-        address = device.address,
-        detail = if (selected) {
-            if (german) "Aktuell ausgewählt" else "Currently selected"
-        } else {
-            if (german) "BM2 in Reichweite" else "BM2 in range"
-        },
-        selected = selected,
-        onClick = onClick,
-    )
-}
-
-@Composable
-private fun KnownDeviceCard(title: String, address: String, detail: String, selected: Boolean, onClick: () -> Unit) {
+private fun DeviceCandidateCard(
+    device: ScanDevice?,
+    title: String,
+    bluetoothName: String?,
+    address: String,
+    ptype: String?,
+    firmware: Long?,
+    selected: Boolean,
+    german: Boolean,
+    onClick: () -> Unit,
+) {
+    fun tr(de: String, en: String) = if (german) de else en
+    val adv = device?.advertisement
     Card(
         colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFF18334C) else SettingsPanel2),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Text(address, color = Color.LightGray, fontSize = 12.sp)
-                Text(detail, color = if (selected) SettingsGood else Color.Gray, fontSize = 13.sp)
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    if (!bluetoothName.isNullOrBlank() && bluetoothName != title) {
+                        Text(bluetoothName, color = Color.Gray, fontSize = 12.sp)
+                    }
+                    Text(address, color = Color.Gray, fontSize = 12.sp)
+                }
+                Text(if (selected) "✓" else "›", fontSize = 26.sp, color = if (selected) SettingsAccent else Color.Gray)
             }
-            Text(if (selected) "✓" else "›", fontSize = 26.sp, color = if (selected) SettingsAccent else Color.Gray)
+            Text("ptype: " + (ptype ?: tr("nach GATT-Erkennung", "after GATT detection")), color = Color.LightGray, fontSize = 13.sp)
+            Text(tr("Firmware", "Firmware") + ": " + (firmware?.let { "V" + it } ?: tr("unbekannt", "unknown")), color = Color.LightGray, fontSize = 13.sp)
+            if (adv != null) {
+                Text(
+                    String.format(Locale.US, "%.2f V · SOC %d%% · %s", adv.voltage, adv.soc, batteryTypeShortLabel(adv.batteryType, german)),
+                    color = SettingsAccent,
+                    fontSize = 13.sp,
+                )
+            }
         }
     }
+}
+
+private fun ptypeHint(bleName: String?): String? = when {
+    bleName.equals("Li Battery Monitor", ignoreCase = true) -> "bm2li"
+    bleName.equals("Battery Monitor", ignoreCase = true) -> "batterymonitor2 / bm2ch852"
+    bleName.equals("ZX-1689", ignoreCase = true) -> "batterymonitor2 / bm2ch852"
+    else -> null
 }
 
 @Composable
@@ -310,7 +336,13 @@ internal fun DeviceInfoScreen(
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(tr("Technische Daten", "Technical data"), fontWeight = FontWeight.Bold, fontSize = 20.sp)
                     Text("MAC: ${vm.preferredAddress ?: "–"}")
-                    Text(state.firmware?.let { "Firmware ${it.version} · 0x${it.versionHex}" } ?: tr("Firmware: noch nicht gelesen", "Firmware: not read yet"))
+                    Text("ptype: " + (state.ptype ?: vm.preferredPtype ?: ptypeHint(vm.preferredBluetoothName) ?: "–"))
+                    Text(
+                        state.firmware?.let { "Firmware " + it.version + " · 0x" + it.versionHex }
+                            ?: state.advertisement?.firmware?.takeIf { it > 0 }?.let { "Firmware V" + it + " · Broadcast" }
+                            ?: vm.preferredFirmware?.let { "Firmware V" + it }
+                            ?: tr("Firmware: noch nicht gelesen", "Firmware: not read yet"),
+                    )
                     Text("History: ${state.historyCount ?: state.history.size} ${tr("Slots", "slots")}")
                     state.historyLastUpdatedMillis?.let { Text("${tr("History-Stand", "History updated")}: ${formatKnownDeviceDate(it)}", color = Color.LightGray) }
                     if (state.connected) {
@@ -325,7 +357,7 @@ internal fun DeviceInfoScreen(
         if (vm.preferredAddress != null) {
             item {
                 TextButton(
-                    onClick = { vm.removeKnownDevice(vm.preferredAddress!!); onDeleted() },
+                    onClick = { vm.forgetPreferredDevice(); onDeleted() },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(tr("Gerät aus Battery Monitor löschen", "Remove device from Battery Monitor"), color = SettingsBad)
