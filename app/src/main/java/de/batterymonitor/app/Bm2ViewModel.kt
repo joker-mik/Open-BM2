@@ -1,15 +1,19 @@
 package de.batterymonitor.app
 
 import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.batterymonitor.app.background.BackgroundAlertEvaluator
 import de.batterymonitor.app.background.BackgroundBleMonitor
+import de.batterymonitor.app.background.BackgroundScanReceiver
 import de.batterymonitor.app.ble.BatteryMonitorBleClient
 import de.batterymonitor.app.ble.ScanDevice
 import de.batterymonitor.app.protocol.Bm2Protocol
 import de.batterymonitor.app.protocol.CrankTestInfo
+import de.batterymonitor.app.protocol.ReAdvertisement
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -38,12 +42,13 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private val client = BatteryMonitorBleClient(application)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Application.MODE_PRIVATE)
     private val crankPrefs = application.getSharedPreferences(CRANK_PREFS, Application.MODE_PRIVATE)
-    private val knownStore = KnownDeviceStore(prefs)
+    private val backgroundPrefs = application.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)
 
     val state = client.state
 
-    private val _knownDevices = MutableStateFlow(knownStore.load())
-    val knownDevices = _knownDevices.asStateFlow()
+    private val backgroundListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "time") publishBackgroundSnapshot()
+    }
 
     private val _crankHistory = MutableStateFlow(loadCrankHistory())
     val crankHistory = _crankHistory.asStateFlow()
@@ -52,33 +57,35 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     val languageMode = _languageMode.asStateFlow()
 
     init {
+        backgroundPrefs.registerOnSharedPreferenceChangeListener(backgroundListener)
         BackgroundBleMonitor.startForPreferredDevice(application)
+        publishBackgroundSnapshot()
         viewModelScope.launch {
             var lastCrankRaw: String? = null
             var lastLiveAt: Long? = null
             var transportActive = false
-            var recordedConnectedAddress: String? = null
+            var lastPtype: String? = null
+            var lastFirmware: Long? = null
             client.state.collect { s ->
                 val activeNow = s.connected || s.connecting
                 if (activeNow && !transportActive) BackgroundBleMonitor.stop(application)
-                if (!activeNow && transportActive) BackgroundBleMonitor.startForPreferredDevice(application)
+                if (!activeNow && transportActive) {
+                    BackgroundBleMonitor.startForPreferredDevice(application)
+                    publishBackgroundSnapshot()
+                }
                 transportActive = activeNow
 
-                val address = s.deviceAddress
-                if (s.connected && address != null && !address.equals(recordedConnectedAddress, ignoreCase = true)) {
-                    val existing = knownStore.load().firstOrNull { it.address.equals(address, ignoreCase = true) }
-                    val display = if (preferredAddress.equals(address, ignoreCase = true)) {
-                        prefs.getString(KEY_DEVICE_DISPLAY_NAME, null)
-                    } else existing?.displayName
-                    _knownDevices.value = knownStore.upsertConnected(
-                        address = address,
-                        bluetoothName = s.deviceName ?: existing?.bluetoothName ?: "BM2",
-                        displayName = display,
-                        now = System.currentTimeMillis(),
-                    )
-                    recordedConnectedAddress = address
-                } else if (!s.connected) {
-                    recordedConnectedAddress = null
+                if (s.deviceAddress.equals(preferredAddress, ignoreCase = true)) {
+                    val ptype = s.ptype
+                    if (!ptype.isNullOrBlank() && ptype != lastPtype) {
+                        prefs.edit().putString(KEY_DEVICE_PTYPE, ptype).apply()
+                        lastPtype = ptype
+                    }
+                    val fw = s.firmware?.version
+                    if (fw != null && fw != lastFirmware) {
+                        prefs.edit().putLong(KEY_DEVICE_FIRMWARE, fw).apply()
+                        lastFirmware = fw
+                    }
                 }
 
                 val crank = s.crankTest
@@ -111,17 +118,30 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             ?: preferredBluetoothName
             ?: "Mein BM2"
 
+    val preferredPtype: String?
+        get() = prefs.getString(KEY_DEVICE_PTYPE, null)
+
+    val preferredFirmware: Long?
+        get() = prefs.getLong(KEY_DEVICE_FIRMWARE, -1L).takeIf { it >= 0L }
+
     fun scan() {
         BackgroundBleMonitor.stop(getApplication())
         if (state.value.connected || state.value.connecting) client.disconnect()
         client.startScan()
     }
 
-    fun scanPreferredBroadcast() = client.startScan(preferredAddress)
+    fun scanPreferredBroadcast() {
+        client.stopScan()
+        BackgroundBleMonitor.startForPreferredDevice(getApplication())
+        publishBackgroundSnapshot()
+    }
 
     fun stopScan() {
         client.stopScan()
-        if (!state.value.connected && !state.value.connecting) BackgroundBleMonitor.startForPreferredDevice(getApplication())
+        if (!state.value.connected && !state.value.connecting) {
+            BackgroundBleMonitor.startForPreferredDevice(getApplication())
+            publishBackgroundSnapshot()
+        }
     }
 
     fun connect(device: ScanDevice, rememberDevice: Boolean = true) {
@@ -136,20 +156,24 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         client.connectAddress(address, preferredBluetoothName ?: preferredDisplayName)
     }
 
-    fun connectKnownDevice(device: KnownDevice) {
-        BackgroundBleMonitor.stop(getApplication())
-        val editor = prefs.edit()
-            .putString(KEY_DEVICE_ADDRESS, device.address)
-            .putString(KEY_DEVICE_BT_NAME, device.bluetoothName)
-        if (device.displayName.isNullOrBlank()) editor.remove(KEY_DEVICE_DISPLAY_NAME)
-        else editor.putString(KEY_DEVICE_DISPLAY_NAME, device.displayName)
-        editor.apply()
-        client.connectAddress(device.address, device.bluetoothName.ifBlank { device.title })
-    }
-
     fun disconnect() {
         client.disconnect()
-        if (preferredAddress != null) client.startScan(preferredAddress)
+        BackgroundBleMonitor.startForPreferredDevice(getApplication())
+        publishBackgroundSnapshot()
+    }
+
+    fun onUiStarted() {
+        if (!state.value.connected && !state.value.connecting && !state.value.scanning) {
+            BackgroundBleMonitor.startForPreferredDevice(getApplication())
+            publishBackgroundSnapshot()
+        }
+    }
+
+    fun onUiStopped() {
+        // Im Hintergrund kein dauerhaftes GATT: sonst würde das BM2 nicht mehr
+        // advertis-en und die passiven Warnungen hätten keine Datenquelle.
+        if (state.value.connected || state.value.connecting) client.disconnect()
+        client.stopScan()
         BackgroundBleMonitor.startForPreferredDevice(getApplication())
     }
 
@@ -166,7 +190,6 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val clean = name.trim().take(40)
         if (clean.isEmpty()) return
         prefs.edit().putString(KEY_DEVICE_DISPLAY_NAME, clean).apply()
-        preferredAddress?.let { _knownDevices.value = knownStore.updateDisplayName(it, clean) }
     }
 
     fun setLanguageMode(mode: String) {
@@ -183,19 +206,14 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     fun forgetPreferredDevice() {
         BackgroundBleMonitor.stop(getApplication())
-        val oldAddress = preferredAddress
         prefs.edit()
             .remove(KEY_DEVICE_ADDRESS)
             .remove(KEY_DEVICE_BT_NAME)
             .remove(KEY_DEVICE_DISPLAY_NAME)
+            .remove(KEY_DEVICE_PTYPE)
+            .remove(KEY_DEVICE_FIRMWARE)
             .apply()
-        if (oldAddress != null) _knownDevices.value = knownStore.remove(oldAddress)
         client.disconnect()
-    }
-
-    fun removeKnownDevice(address: String) {
-        if (preferredAddress.equals(address, ignoreCase = true)) forgetPreferredDevice()
-        else _knownDevices.value = knownStore.remove(address)
     }
 
     fun trips(): List<TripRecord> {
@@ -329,12 +347,39 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val editor = prefs.edit()
             .putString(KEY_DEVICE_ADDRESS, device.address)
             .putString(KEY_DEVICE_BT_NAME, device.name)
-        if (oldAddress == null || !oldAddress.equals(device.address, ignoreCase = true)) editor.remove(KEY_DEVICE_DISPLAY_NAME)
+        if (oldAddress == null || !oldAddress.equals(device.address, ignoreCase = true)) {
+            editor.remove(KEY_DEVICE_DISPLAY_NAME)
+            editor.remove(KEY_DEVICE_PTYPE)
+            editor.remove(KEY_DEVICE_FIRMWARE)
+        }
         editor.apply()
     }
 
+    private fun publishBackgroundSnapshot() {
+        val preferred = preferredAddress ?: return
+        val address = backgroundPrefs.getString("address", null) ?: return
+        if (!address.equals(preferred, ignoreCase = true)) return
+        val time = backgroundPrefs.getLong("time", 0L)
+        if (time <= 0L) return
+        val adv = ReAdvertisement(
+            voltage = backgroundPrefs.getFloat("voltage", 0f),
+            soc = backgroundPrefs.getInt("soc", 0),
+            status = backgroundPrefs.getInt("status", 0),
+            batteryType = backgroundPrefs.getInt("battery_type", 0),
+            savedCrankVoltage = backgroundPrefs.getFloat("crank_voltage", 0f),
+            crankStatus = backgroundPrefs.getInt("crank_status", 0),
+            firmware = backgroundPrefs.getInt("firmware", 0),
+            unknown15 = backgroundPrefs.getInt("unknown15", 0),
+            plainHex = backgroundPrefs.getString("plain_hex", "") ?: "",
+        )
+        client.applyBackgroundAdvertisement(address, adv, time)
+        if (adv.firmware > 0) prefs.edit().putLong(KEY_DEVICE_FIRMWARE, adv.firmware.toLong()).apply()
+    }
+
     override fun onCleared() {
+        backgroundPrefs.unregisterOnSharedPreferenceChangeListener(backgroundListener)
         client.close()
+        BackgroundBleMonitor.startForPreferredDevice(getApplication())
     }
 
     companion object {
@@ -347,6 +392,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_DEVICE_ADDRESS = "preferred_device_address"
         private const val KEY_DEVICE_BT_NAME = "preferred_device_bt_name"
         private const val KEY_DEVICE_DISPLAY_NAME = "preferred_device_display_name"
+        private const val KEY_DEVICE_PTYPE = "preferred_device_ptype"
+        private const val KEY_DEVICE_FIRMWARE = "preferred_device_firmware"
         private const val KEY_LANGUAGE = "language_mode"
     }
 }
