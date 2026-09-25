@@ -28,6 +28,25 @@ object BackgroundAlertEvaluator {
         val p = context.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)
 
         if (cfg.voltageAlarmEnabled) {
+            // Der BM2 liefert bereits einen elektrischen Status im Broadcast.
+            // Status 2/3 verwenden wir zusätzlich zum SOC als passive
+            // Niedrigspannungswarnung, ohne eine GATT-Verbindung zu benötigen.
+            val oldVoltageLevel = p.getInt("last_voltage_status_level", 0)
+            val voltageLevel = when (status) {
+                3 -> 2
+                2 -> 1
+                else -> 0
+            }
+            if (voltageLevel > oldVoltageLevel) {
+                val title = if (voltageLevel == 2) {
+                    "BM2: Batteriespannung sehr niedrig"
+                } else {
+                    "BM2: Batteriespannung niedrig"
+                }
+                notify(context, 1006, title, String.format(Locale.US, "%.2f V · SOC %d%% · Status %d", voltage, soc, status))
+            }
+            p.edit().putInt("last_voltage_status_level", voltageLevel).apply()
+
             val oldLevel = p.getInt("last_soc_level", 0)
             val level = when {
                 soc <= cfg.criticalSoc -> 2
@@ -39,6 +58,11 @@ object BackgroundAlertEvaluator {
                 notify(context, 1001, title, String.format(Locale.US, "%.2f V · SOC %d%%", voltage, soc))
             }
             p.edit().putInt("last_soc_level", level).apply()
+        } else {
+            p.edit()
+                .putInt("last_voltage_status_level", 0)
+                .putInt("last_soc_level", 0)
+                .apply()
         }
 
         if (cfg.unusualStartEnabled && crankStatus != 1) {
