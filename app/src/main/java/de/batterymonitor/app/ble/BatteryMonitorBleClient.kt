@@ -89,6 +89,8 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
     private var notifyCharacteristic: BluetoothGattCharacteristic? = null
     private var scanTargetAddress: String? = null
+    private var discoveryScanGeneration = 0
+    private val discoverySeenAddresses = linkedSetOf<String>()
     private var historyMode = false
     private var pendingHistoryRequest: Int? = null
     private val historyBuffer = ByteArrayOutputStream()
@@ -134,6 +136,9 @@ class BatteryMonitorBleClient(private val context: Context) {
         // Bei der expliziten Gerätesuche nur die drei aus der Original-App bekannten
         // BLE-Namen zulassen. Beim bereits ausgewählten Gerät reicht die gespeicherte MAC.
         val isBm2 = if (scanTargetAddress == null) exactKnownName else matchesTarget
+        if (isBm2 && scanTargetAddress == null) {
+            discoverySeenAddresses += device.address.uppercase()
+        }
         val selectedAddress = context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_PREFERRED_DEVICE_ADDRESS, null)
         val acceptedAdv = adv?.takeIf {
@@ -196,12 +201,17 @@ class BatteryMonitorBleClient(private val context: Context) {
             return
         }
         scanTargetAddress = preferredAddress
+        val scanGeneration = ++discoveryScanGeneration
+        if (preferredAddress == null) discoverySeenAddresses.clear()
         runCatching { scanner.stopScan(scanCallback) }
         val old = _state.value
         val keepAdvertisement = preferredAddress == null || old.advertisementAddress?.equals(preferredAddress, ignoreCase = true) == true
         _state.value = old.copy(
             scanning = true,
-            devices = emptyList(),
+            // Do not blank the previous discovery result while a refresh is in
+            // progress. The OEM app keeps the last card visible until the refresh
+            // has conclusively finished.
+            devices = old.devices,
             scanResultCount = 0,
             scanBm2Count = 0,
             advertisement = if (keepAdvertisement) old.advertisement else null,
@@ -243,11 +253,23 @@ class BatteryMonitorBleClient(private val context: Context) {
         if (preferredAddress == null) {
             handler.postDelayed({
                 val current = _state.value
-                if (current.scanning && scanTargetAddress == null) {
+                if (
+                    current.scanning &&
+                    scanTargetAddress == null &&
+                    discoveryScanGeneration == scanGeneration
+                ) {
+                    val seen = discoverySeenAddresses.toSet()
+                    val foundThisRefresh = current.devices.filter {
+                        it.address.uppercase() in seen
+                    }
                     stopScan()
                     _state.value = _state.value.copy(
-                        statusText = if (current.devices.isEmpty()) "Keine unterstützten BM2 gefunden"
-                        else "${current.devices.size} unterstützte BM2 gefunden",
+                        devices = foundThisRefresh,
+                        statusText = if (foundThisRefresh.isEmpty()) {
+                            "Keine unterstützten BM2 gefunden"
+                        } else {
+                            "${foundThisRefresh.size} unterstützte BM2 gefunden"
+                        },
                     )
                 }
             }, DISCOVERY_SCAN_TIMEOUT_MS)
