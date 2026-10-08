@@ -174,24 +174,10 @@ private fun NotificationSettingsScreen(onBack: () -> Unit) {
                 checked = config.overVoltageEnabled,
                 onChecked = { save(config.copy(overVoltageEnabled = it)) },
             ) {
-                Text(tr("Warnung bei mehr als 15,00 V. Das ist kein automatischer Reglerdefekt-Nachweis.", "Alert above 15.00 V. This does not by itself prove a regulator fault."), color = Color.LightGray)
+                Text(tr("Warnung, wenn Spannung über 15,00V. Eventuell ist der Regler defekt", "Warning if voltage exceeds 15.00 V. The regulator may be defective."), color = Color.LightGray)
             }
         }
 
-        item {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = NotificationSurface2,
-                    contentColor = Color.White,
-                ),
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    Text(tr("Hintergrundmodus", "Background mode"), fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text(tr("Broadcast wird passiv ohne GATT überwacht. Status 4 und Activity-Flag sind kein sicherer Motorlaufnachweis.", "Broadcast is monitored passively without GATT. Status 4 and the activity flag do not prove engine running."), color = Color.LightGray)
-                }
-            }
-        }
     }
 }
 
