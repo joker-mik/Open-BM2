@@ -148,6 +148,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     val preferredFirmware: Long?
         get() = prefs.getLong(KEY_DEVICE_FIRMWARE, -1L).takeIf { it >= 0L }
 
+    val preferredBatteryType: Int?
+        get() = prefs.getInt(KEY_DEVICE_BATTERY_TYPE, -1).takeIf { it in 1..3 }
+
     fun scan() {
         BackgroundBleMonitor.stop(getApplication())
         if (state.value.connected || state.value.connecting) client.disconnect()
@@ -192,7 +195,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         client.selectPassiveDevice(device.address, device.name, device.advertisement, now)
 
         device.advertisement?.let {
-            if (it.firmware > 0) prefs.edit().putLong(KEY_DEVICE_FIRMWARE, it.firmware.toLong()).apply()
+            val editor = prefs.edit()
+            if (it.firmware > 0) editor.putLong(KEY_DEVICE_FIRMWARE, it.firmware.toLong())
+            if (it.batteryType in 1..3) editor.putInt(KEY_DEVICE_BATTERY_TYPE, it.batteryType)
+            editor.apply()
         }
 
         val ptypeKnown = when {
@@ -288,6 +294,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             .remove(KEY_DEVICE_DISPLAY_NAME)
             .remove(KEY_DEVICE_PTYPE)
             .remove(KEY_DEVICE_FIRMWARE)
+            .remove(KEY_DEVICE_BATTERY_TYPE)
             .apply()
         client.disconnect()
     }
@@ -427,6 +434,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             editor.remove(KEY_DEVICE_DISPLAY_NAME)
             editor.remove(KEY_DEVICE_PTYPE)
             editor.remove(KEY_DEVICE_FIRMWARE)
+            editor.remove(KEY_DEVICE_BATTERY_TYPE)
         }
         editor.apply()
     }
@@ -449,7 +457,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             plainHex = backgroundPrefs.getString("plain_hex", "") ?: "",
         )
         client.applyBackgroundAdvertisement(address, adv, time)
-        if (adv.firmware > 0) prefs.edit().putLong(KEY_DEVICE_FIRMWARE, adv.firmware.toLong()).apply()
+        val editor = prefs.edit()
+        if (adv.firmware > 0) editor.putLong(KEY_DEVICE_FIRMWARE, adv.firmware.toLong())
+        if (adv.batteryType in 1..3) editor.putInt(KEY_DEVICE_BATTERY_TYPE, adv.batteryType)
+        editor.apply()
     }
 
     override fun onCleared() {
@@ -470,6 +481,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_DEVICE_DISPLAY_NAME = "preferred_device_display_name"
         private const val KEY_DEVICE_PTYPE = "preferred_device_ptype"
         private const val KEY_DEVICE_FIRMWARE = "preferred_device_firmware"
+        private const val KEY_DEVICE_BATTERY_TYPE = "preferred_device_battery_type"
         private const val KEY_LANGUAGE = "language_mode"
     }
 }
