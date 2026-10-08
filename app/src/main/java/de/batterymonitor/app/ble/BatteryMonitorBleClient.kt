@@ -38,6 +38,7 @@ import java.util.UUID
 
 data class BatteryMonitorState(
     val scanning: Boolean = false,
+    val discovering: Boolean = false,
     val connecting: Boolean = false,
     val connected: Boolean = false,
     val deviceName: String? = null,
@@ -98,6 +99,9 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var crankMode = false
     private var crankGeneration = 0
     private val crankBuffer = ByteArrayOutputStream()
+    private var batteryReadPending = false
+    private var curveReadPending = false
+    private var readCurveAfterType = true
     private var socCurvePart1: ByteArray? = null
     private var socCurvePart2: ByteArray? = null
 
@@ -115,7 +119,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
 
         override fun onScanFailed(errorCode: Int) {
-            _state.value = _state.value.copy(scanning = false, statusText = "Scanfehler: $errorCode")
+            _state.value = _state.value.copy(scanning = false, discovering = false, statusText = "Scanfehler: $errorCode")
         }
     }
 
@@ -157,7 +161,8 @@ class BatteryMonitorBleClient(private val context: Context) {
         // flickering between "battery type known" and "unknown".
         val stableAdv = adv ?: existing?.advertisement
         val stableName = displayName.takeIf { it.isNotBlank() } ?: existing?.name ?: "BM2"
-        val candidate = ScanDevice(stableName, device.address, device, stableAdv)
+        val candidate = ScanDevice(stableName, device.address, device, stableAdv,
+            if (adv != null) System.currentTimeMillis() else existing?.advertisementReceivedAtMillis)
 
         val withoutSame = old.devices.filterNot { it.address.equals(device.address, ignoreCase = true) }
         val merged = if (isBm2) (listOf(candidate) + withoutSame).take(MAX_SCAN_DEVICES) else old.devices
@@ -194,7 +199,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
         val bt = adapter
         if (bt == null || !bt.isEnabled) {
-            _state.value = _state.value.copy(scanning = false, statusText = "Bluetooth ist ausgeschaltet")
+            _state.value = _state.value.copy(scanning = false, discovering = false, statusText = "Bluetooth ist ausgeschaltet")
             return
         }
         val scanner = bt.bluetoothLeScanner ?: run {
@@ -209,10 +214,10 @@ class BatteryMonitorBleClient(private val context: Context) {
         val keepAdvertisement = preferredAddress == null || old.advertisementAddress?.equals(preferredAddress, ignoreCase = true) == true
         _state.value = old.copy(
             scanning = true,
-            // Do not blank the previous discovery result while a refresh is in
-            // progress. The OEM app keeps the last card visible until the refresh
-            // has conclusively finished.
-            devices = old.devices,
+            discovering = preferredAddress == null,
+            // A saved device is shown separately by the UI until actually found.
+            // Do not present last session's discoveries as nearby devices.
+            devices = if (preferredAddress == null) emptyList() else old.devices,
             scanResultCount = 0,
             scanBm2Count = 0,
             advertisement = if (keepAdvertisement) old.advertisement else null,
@@ -239,7 +244,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         runCatching {
             scanner.startScan(filters, settings, scanCallback)
         }.onFailure { error ->
-            _state.value = _state.value.copy(scanning = false, statusText = "Scan konnte nicht gestartet werden: ${error.message ?: error.javaClass.simpleName}")
+            _state.value = _state.value.copy(scanning = false, discovering = false, statusText = "Scan konnte nicht gestartet werden: ${error.message ?: error.javaClass.simpleName}")
             return
         }
 
@@ -280,7 +285,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun stopScan() {
         if (hasBlePermissions()) runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
-        _state.value = _state.value.copy(scanning = false)
+        _state.value = _state.value.copy(scanning = false, discovering = false)
     }
 
     @SuppressLint("MissingPermission")
@@ -325,11 +330,11 @@ class BatteryMonitorBleClient(private val context: Context) {
             historyFromCache = historyBelongsToDevice && old.historyFromCache,
             crankTest = null,
             batteryConfigStatus = "Noch nicht gelesen",
-            advertisement = null,
-            advertisementAddress = null,
-            advertisementReceivedAtMillis = null,
-            live = null,
-            liveReceivedAtMillis = null,
+            advertisement = old.advertisement.takeIf { old.advertisementAddress.equals(device.address, true) },
+            advertisementAddress = old.advertisementAddress.takeIf { it.equals(device.address, true) },
+            advertisementReceivedAtMillis = old.advertisementReceivedAtMillis.takeIf { old.advertisementAddress.equals(device.address, true) },
+            live = old.live.takeIf { old.deviceAddress.equals(device.address, true) },
+            liveReceivedAtMillis = old.liveReceivedAtMillis.takeIf { old.deviceAddress.equals(device.address, true) },
             statusText = "Verbinde …",
         )
         gatt = device.device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
@@ -384,6 +389,8 @@ class BatteryMonitorBleClient(private val context: Context) {
     fun applyBackgroundAdvertisement(address: String, adv: ReAdvertisement, receivedAtMillis: Long) {
         val current = _state.value
         if (current.connected || current.connecting) return
+        if (current.advertisementAddress.equals(address, true) &&
+            receivedAtMillis <= (current.advertisementReceivedAtMillis ?: 0L)) return
         _state.value = current.copy(
             advertisement = adv,
             advertisementAddress = address,
@@ -398,6 +405,9 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     fun readBatteryConfig() {
         if (!canStartOperation()) return
+        batteryReadPending = true
+        readCurveAfterType = true
+        curveReadPending = false
         socCurvePart1 = null
         socCurvePart2 = null
         _state.value = _state.value.copy(
@@ -411,15 +421,18 @@ class BatteryMonitorBleClient(private val context: Context) {
     fun setBatteryType(type: Int, customType: Int = 1) {
         if (!canStartOperation()) return
         val normalizedCustom = customType.coerceIn(1, 2)
+        val session = gatt
+        batteryReadPending = false
+        curveReadPending = false
+        readCurveAfterType = false
         _state.value = _state.value.copy(
             batteryConfigLoading = true,
             batteryConfigStatus = "Schreibe E8 Batterietyp …",
         )
         send(Bm2Protocol.batteryTypeWrite(type.coerceIn(1, 3), normalizedCustom))
         handler.postDelayed({
-            if (_state.value.connected) {
-                socCurvePart1 = null
-                socCurvePart2 = null
+            if (_state.value.connected && gatt === session) {
+                batteryReadPending = true
                 send(Bm2Protocol.cmdBatteryType)
             }
         }, BATTERY_WRITE_READBACK_DELAY_MS)
@@ -427,6 +440,8 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     fun saveSocCurve(values: List<Float>) {
         if (!canStartOperation() || values.size != 11) return
+        val session = gatt
+        curveReadPending = false
         _state.value = _state.value.copy(
             batteryConfigLoading = true,
             batteryConfigStatus = "Schreibe 11 E9 Kennlinienpunkte …",
@@ -434,11 +449,12 @@ class BatteryMonitorBleClient(private val context: Context) {
         values.forEachIndexed { displayIndex, voltage ->
             val socPercent = 100 - displayIndex * 10
             handler.postDelayed({
-                if (_state.value.connected) send(Bm2Protocol.socCurveWritePoint(socPercent, voltage.coerceIn(8f, 16f)))
+                if (_state.value.connected && gatt === session) send(Bm2Protocol.socCurveWritePoint(socPercent, voltage.coerceIn(8f, 16f)))
             }, displayIndex * SOC_WRITE_SPACING_MS)
         }
         handler.postDelayed({
-            if (_state.value.connected) {
+            if (_state.value.connected && gatt === session) {
+                curveReadPending = true
                 socCurvePart1 = null
                 socCurvePart2 = null
                 _state.value = _state.value.copy(batteryConfigStatus = "Kennlinie geschrieben · lese E9 zurück …")
@@ -502,14 +518,16 @@ class BatteryMonitorBleClient(private val context: Context) {
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (g !== gatt) return
             when (newState) {
-                BluetoothProfile.STATE_CONNECTED -> { _state.value = _state.value.copy(connecting = false, statusText = "Verbunden, lese Dienste …"); g.discoverServices() }
+                BluetoothProfile.STATE_CONNECTED -> { _state.value = _state.value.copy(connecting = true, statusText = "Verbunden, lese Dienste …"); g.discoverServices() }
                 BluetoothProfile.STATE_DISCONNECTED -> { resetModes(); writeCharacteristic = null; notifyCharacteristic = null; _state.value = _state.value.copy(connected = false, connecting = false, historyLoading = false, batteryConfigLoading = false, crankLoading = false, chargePhase = 0, statusText = "Verbindung getrennt ($status)") }
             }
         }
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (g !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) { _state.value = _state.value.copy(statusText = "Service Discovery fehlgeschlagen: $status"); return }
             val userPrefs = context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
             val preferredAddress = userPrefs.getString(KEY_PREFERRED_DEVICE_ADDRESS, null)
@@ -542,6 +560,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (g !== gatt) return
             if (descriptor.uuid != CCCD_UUID) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 _state.value = _state.value.copy(
@@ -555,8 +574,8 @@ class BatteryMonitorBleClient(private val context: Context) {
             } else _state.value = _state.value.copy(statusText = "Notifications konnten nicht aktiviert werden: $status")
         }
 
-        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) { if (c.uuid == NOTIFY_UUID) handleNotification(value) }
-        @Deprecated("Deprecated in Android API") override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) { @Suppress("DEPRECATION") val value = c.value ?: return; if (c.uuid == NOTIFY_UUID) handleNotification(value) }
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) { if (g === gatt && c.uuid == NOTIFY_UUID) handleNotification(value) }
+        @Deprecated("Deprecated in Android API") override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) { @Suppress("DEPRECATION") val value = c.value ?: return; if (g === gatt && c.uuid == NOTIFY_UUID) handleNotification(value) }
     }
 
     private fun handleNotification(encrypted: ByteArray) {
@@ -594,20 +613,27 @@ class BatteryMonitorBleClient(private val context: Context) {
                 batteryType = typeInfo,
                 batteryConfigStatus = if (_state.value.batteryConfigLoading) "E8 gelesen · lese E9 Kennlinie …" else "E8 Batterietyp gelesen",
             )
-            if (_state.value.batteryConfigLoading) {
-                socCurvePart1 = null
-                socCurvePart2 = null
-                send(Bm2Protocol.cmdSocCurve)
+            if (batteryReadPending) {
+                batteryReadPending = false
+                if (readCurveAfterType) {
+                    curveReadPending = true
+                    socCurvePart1 = null
+                    socCurvePart2 = null
+                    send(Bm2Protocol.cmdSocCurve)
+                } else {
+                    _state.value = _state.value.copy(batteryConfigLoading = false)
+                }
             }
             return
         }
         val e9Part = Bm2Protocol.socCurvePartNumber(plain)
-        if (e9Part != null) {
+        if (e9Part != null && curveReadPending) {
             if (e9Part == 1) socCurvePart1 = plain.copyOf() else socCurvePart2 = plain.copyOf()
             val part1 = socCurvePart1
             val part2 = socCurvePart2
             if (part1 != null && part2 != null) {
                 val curve = Bm2Protocol.parseSocCurve(part1, part2)
+                curveReadPending = false
                 _state.value = _state.value.copy(
                     socCurve = curve,
                     batteryConfigLoading = false,
@@ -708,9 +734,12 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun closeGatt() {
-        runCatching { gatt?.disconnect() }
-        runCatching { gatt?.close() }
+        val closing = gatt
         gatt = null
+        runCatching { closing?.disconnect() }
+        runCatching { closing?.close() }
+        batteryReadPending = false
+        curveReadPending = false
         identifyPtypeOnly = false
         writeCharacteristic = null
         notifyCharacteristic = null
@@ -761,3 +790,4 @@ private fun ByteArray.indexOfSequence(needle: ByteArray, fromIndex: Int = 0): In
     }
     return -1
 }
+

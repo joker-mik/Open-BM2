@@ -38,6 +38,7 @@ data class ScanDevice(
     val address: String,
     val device: BluetoothDevice,
     val advertisement: ReAdvertisement? = null,
+    val advertisementReceivedAtMillis: Long? = null,
 )
 
 data class Bm2State(
@@ -633,3 +634,4 @@ private fun ByteArray.indexOfSequence(needle: ByteArray): Int {
     }
     return -1
 }
+

@@ -49,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -125,6 +126,10 @@ class MainActivity : ComponentActivity() {
 private fun BatteryMonitorApp(vm: Bm2ViewModel) {
     val state by vm.state.collectAsState()
     val languageMode by vm.languageMode.collectAsState()
+    val profileRevision by vm.profileRevision.collectAsState()
+    val displayName = remember(profileRevision) { vm.preferredDisplayName }
+    val measurement = latestMeasurement(state, vm.preferredAddress)
+    val fresh = measurement?.isFresh(measurementClock()) == true
     val german = when (languageMode) {
         Bm2ViewModel.LANGUAGE_DE -> true
         Bm2ViewModel.LANGUAGE_EN -> false
@@ -161,10 +166,13 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
         if (vm.preferredAddress != null && !state.connected && !state.connecting) vm.scanPreferredBroadcast()
     }
 
-    BackHandler(enabled = drawerPage != DrawerPage.NONE) {
-        drawerPage = DrawerPage.NONE
-        page = 0
+    fun goBack() {
+        drawerPage = when (drawerPage) {
+            DrawerPage.DEVICES, DrawerPage.BATTERY, DrawerPage.DEVICE_INFO -> DrawerPage.SETTINGS
+            else -> DrawerPage.NONE
+        }
     }
+    BackHandler(enabled = drawerPage != DrawerPage.NONE) { goBack() }
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -198,40 +206,22 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                     DrawerPage.BATTERY -> tr("Batterieparameter", "Battery parameters")
                                     DrawerPage.LANGUAGE -> tr("Sprache", "Language")
                                     DrawerPage.EXPORT -> tr("Datenexport", "Data export")
-                                    DrawerPage.NONE -> vm.preferredDisplayName
+                                    DrawerPage.NONE -> displayName
                                 },
                             )
-                            Text(connectionLabel(state, german), fontSize = 12.sp, color = if (state.connected) Good else Color.Gray)
+                            Text(if (fresh) tr("Messwerte aktuell", "Measurements up to date") else tr("Keine aktuellen Messwerte", "No current measurements"), fontSize = 12.sp, color = if (fresh) Good else Color.LightGray)
                         }
                     },
                     navigationIcon = {
                         if (drawerPage == DrawerPage.NONE) {
                             Text("☰", fontSize = 27.sp, modifier = Modifier.padding(16.dp).clickable { scope.launch { drawer.open() } })
                         } else {
-                            Text("←", fontSize = 27.sp, modifier = Modifier.padding(16.dp).clickable { drawerPage = DrawerPage.NONE; page = 0 })
+                            Text("←", fontSize = 27.sp, modifier = Modifier.padding(16.dp).clickable { goBack() })
                         }
                     },
                     actions = {
-                        if (vm.preferredAddress != null || state.connected) {
-                            TextButton(
-                                onClick = {
-                                    when {
-                                        state.connected -> vm.disconnect()
-                                        state.connecting -> Unit
-                                        else -> vm.connectPreferred()
-                                    }
-                                },
-                                enabled = !state.connecting,
-                            ) {
-                                Text(
-                                    when {
-                                        state.connected -> tr("Trennen", "Disconnect")
-                                        state.connecting -> tr("Verbinde…", "Connecting…")
-                                        else -> tr("Verbinden", "Connect")
-                                    },
-                                    color = if (state.connected) Warn else Accent,
-                                )
-                            }
+                        if (drawerPage == DrawerPage.NONE) TextButton(onClick = { drawerPage = DrawerPage.SETTINGS }) {
+                            Text(tr("Gerät", "Device"))
                         }
                     },
                 )
@@ -268,9 +258,9 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                     openBattery = { drawerPage = DrawerPage.BATTERY },
                     openDeviceInfo = { drawerPage = DrawerPage.DEVICE_INFO },
                 )
-                DrawerPage.DEVICES -> DeviceSelectionScreen(state, vm, pad, german) { scanWithPermission(true) }
+                DrawerPage.DEVICES -> DeviceSelectionScreen(state, vm, pad, german, onSelected = { drawerPage = DrawerPage.SETTINGS }) { scanWithPermission(true) }
                 DrawerPage.DEVICE_INFO -> DeviceInfoScreen(state, vm, pad, german) { drawerPage = DrawerPage.NONE; page = 0 }
-                DrawerPage.BATTERY -> BatteryParametersScreen(state, vm, pad, german)
+                DrawerPage.BATTERY -> BatteryParametersScreen(state, vm, pad, german) { drawerPage = DrawerPage.SETTINGS }
                 DrawerPage.LANGUAGE -> LanguageScreen(vm, pad, languageMode, german)
                 DrawerPage.EXPORT -> ExportScreen(vm, pad, german)
                 DrawerPage.NONE -> when (page) {
@@ -288,50 +278,6 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
 @Composable
 private fun DrawerEntry(text: String, onClick: () -> Unit) {
     Text(text, modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 17.dp))
-}
-
-@Composable
-private fun SettingsScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, scan: () -> Unit, german: Boolean) {
-    fun tr(de: String, en: String) = if (german) de else en
-    var name by remember(vm.preferredDisplayName) { mutableStateOf(vm.preferredDisplayName) }
-    LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(tr("Gerät", "Device"), fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    Text(vm.preferredAddress ?: tr("Noch kein BM2 gespeichert", "No BM2 saved yet"), color = Color.Gray)
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(tr("Name", "Name")) }, modifier = Modifier.fillMaxWidth())
-                    Button(onClick = { vm.renamePreferredDevice(name) }, modifier = Modifier.fillMaxWidth()) { Text(tr("Name speichern", "Save name")) }
-                    OutlinedButton(onClick = scan, modifier = Modifier.fillMaxWidth()) { Text(tr("Gerät suchen / wechseln", "Find / change device")) }
-                    TextButton(onClick = vm::forgetPreferredDevice, modifier = Modifier.fillMaxWidth()) { Text(tr("Gerät vergessen", "Forget device"), color = Bad) }
-                }
-            }
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(tr("Geräteinformationen", "Device information"), fontWeight = FontWeight.Bold)
-                    if (state.connected) {
-                        Text(state.firmware?.let { "Firmware ${it.version} · E5/GATT" } ?: tr("Firmware noch nicht gelesen", "Firmware not read yet"))
-                        Button(onClick = vm::readFirmware) { Text(tr("Firmware lesen", "Read firmware")) }
-                    } else Text(tr("Firmware: Verbindung erforderlich", "Firmware: connection required"), color = Color.Gray)
-                    Text("History: ${state.history.size}")
-                    state.historyLastUpdatedMillis?.let { Text("${tr("Stand", "Updated")} ${formatDate(it)}", color = Color.LightGray) }
-                }
-            }
-        }
-        if (!state.connected) items(state.devices, key = { it.address }) { d -> DeviceRow(d, german) { vm.connect(d) } }
-    }
-}
-
-@Composable
-private fun DeviceRow(device: ScanDevice, german: Boolean, select: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = Panel2)) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column { Text(device.name); Text(device.address, color = Color.Gray, fontSize = 12.sp) }
-            Button(onClick = select) { Text(if (german) "Auswählen" else "Select") }
-        }
-    }
 }
 
 @Composable
@@ -399,13 +345,14 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
 @Composable
 private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
-    val live = state.live
-    val adv = state.advertisement
-    val voltage = if (state.connected) live?.voltage else adv?.voltage
-    val soc = if (state.connected) live?.soc else adv?.soc
-    val status = if (state.connected) live?.status else adv?.status
-    val updatedAt = if (state.connected) state.liveReceivedAtMillis else state.advertisementReceivedAtMillis
-    val voltagePoints = remember { mutableStateListOf<VoltagePoint>() }
+    val measurement = latestMeasurement(state, vm.preferredAddress)
+    val fresh = measurement?.isFresh(measurementClock()) == true
+    val adv = state.advertisement.takeIf { state.advertisementAddress.equals(vm.preferredAddress, true) }
+    val voltage = measurement?.voltage.takeIf { fresh }
+    val soc = measurement?.soc.takeIf { fresh }
+    val status = measurement?.status.takeIf { fresh }
+    val updatedAt = measurement?.receivedAtMillis
+    val voltagePoints = remember(vm.preferredAddress) { mutableStateListOf<VoltagePoint>() }
     var detailsExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(updatedAt, voltage) {
@@ -427,7 +374,7 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
                         Text("${tr("Batterietyp", "Battery type")}: ${adv?.let { batteryTypeName(it.batteryType, german) } ?: "–"}", color = Color.LightGray)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(if (state.connected) "LIVE" else "BROADCAST", color = if (state.connected) Good else Accent, fontWeight = FontWeight.Bold)
+                        Text(if (fresh) tr("Aktuell", "Current") else "—", color = if (fresh) Good else Color.Gray)
                         if (status == 4) Text(tr("Wird geladen…", "Charging…"), color = Good, fontSize = 13.sp)
                     }
                 }
@@ -441,7 +388,7 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
                         Text("MAC: ${state.advertisementAddress ?: vm.preferredAddress ?: "–"}", color = Color.LightGray)
                         Text("${tr("Startbezogener Wert", "Start-related value")}: %.2f V".format(Locale.US, adv.savedCrankVoltage), color = Color.LightGray)
                         Text("${tr("Startbewertung", "Start rating")}: ${adv.crankStatus}", color = Color.LightGray)
-                        Text(tr("Firmware nur per GATT", "Firmware via GATT only"), color = Color.Gray, fontSize = 12.sp)
+                        Text("Firmware: " + (vm.preferredFirmware?.let { "V$it" } ?: "—"), color = Color.Gray, fontSize = 12.sp)
                     }
                 }
             }
@@ -462,8 +409,8 @@ private fun BatteryGauge(voltage: Float?, soc: Int?) {
             if (soc != null) drawArc(Good, 135f, 270f * soc.coerceIn(0, 100) / 100f, false, topLeft, arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(voltage?.let { "%.2f V".format(Locale.US, it) } ?: "--.-- V", fontSize = 42.sp, fontWeight = FontWeight.Bold)
-            Text(soc?.let { "$it %" } ?: "-- %", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Good)
+            Text(voltage?.let { "%.2f V".format(Locale.US, it) } ?: "— V", fontSize = 42.sp, fontWeight = FontWeight.Bold)
+            Text(soc?.let { "$it %" } ?: "— %", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Good)
             Text("SOC", color = Color.LightGray, fontSize = 13.sp)
         }
     }
@@ -500,15 +447,16 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
 @Composable
 private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
+    val busy by vm.operationBusy.collectAsState()
+    DisposableEffect(Unit) { onDispose { vm.cancelOperation() } }
     val stored by vm.crankHistory.collectAsState()
     LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = vm::readCrankTest, enabled = state.connected && !state.crankLoading, modifier = Modifier.weight(1f)) { Text(tr("Starttest lesen", "Read crank test")) }
-                if (!state.connected) OutlinedButton(onClick = vm::connectPreferred, modifier = Modifier.weight(1f)) { Text(tr("Verbinden", "Connect")) }
+                Button(onClick = vm::readCrankTest, enabled = vm.preferredAddress != null && !busy, modifier = Modifier.weight(1f)) { Text(tr("Starttest lesen", "Read crank test")) }
             }
         }
-        if (state.crankLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        item { OperationFeedback(vm) }
         if (stored.isEmpty()) item { Text(tr("Noch keine Startkurven lokal gespeichert.", "No crank curves saved locally yet."), color = Color.LightGray) }
         items(stored) { item ->
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -527,25 +475,21 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
 @Composable
 private fun ChargeScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
+    val busy by vm.operationBusy.collectAsState()
+    DisposableEffect(Unit) { onDispose { vm.cancelOperation() } }
     LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (!state.connected) item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(tr("Ladetest benötigt GATT", "Charge test requires GATT"), fontWeight = FontWeight.Bold)
-                    Button(onClick = vm::connectPreferred, modifier = Modifier.fillMaxWidth()) { Text(tr("Verbinden", "Connect")) }
-                }
-            }
-        } else item {
+        item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(tr("Ladesystem-Test", "Charging system test"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     when (state.chargePhase) {
-                        0 -> if (state.chargeTest == null) Button(onClick = vm::startChargeTest, modifier = Modifier.fillMaxWidth()) { Text(tr("1 · Leerlauf messen", "1 · Measure idle")) }
-                        1 -> { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("E1: ${state.chargeStatusText}") }
+                        0 -> if (state.chargeTest == null) Button(onClick = vm::startChargeTest, enabled = vm.preferredAddress != null && !busy, modifier = Modifier.fillMaxWidth()) { Text(tr("1 · Leerlauf messen", "1 · Measure idle")) }
+                        1 -> { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(state.chargeStatusText) }
                         2 -> { Text(state.chargeStatusText, color = Good); Button(onClick = vm::continueChargeTest, modifier = Modifier.fillMaxWidth()) { Text(tr("2 · Hohe Drehzahl messen", "2 · Measure high RPM")) } }
-                        3 -> { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("E2: ${state.chargeStatusText}") }
+                        3 -> { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(state.chargeStatusText) }
                     }
-                    Text(tr("Status 4 und Activity-Flag sind kein sicherer Motorlaufnachweis.", "Status 4 and activity flag do not prove engine running."), color = Warn, fontSize = 12.sp)
+                    OperationFeedback(vm)
+                    if (busy) TextButton(onClick = vm::cancelOperation) { Text(tr("Abbrechen", "Cancel")) }
                 }
             }
         }
@@ -589,6 +533,8 @@ private fun TripsScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
 @Composable
 private fun HistoryScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
+    val busy by vm.operationBusy.collectAsState()
+    DisposableEffect(Unit) { onDispose { vm.cancelOperation() } }
     var type by remember { mutableStateOf(HistoryType.ALL) }
     val filtered = when (type) {
         HistoryType.ALL -> state.history
@@ -609,11 +555,10 @@ private fun HistoryScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.readHistory(null) }, enabled = state.connected && !state.historyLoading, modifier = Modifier.weight(1f)) { Text(tr("Synchronisieren", "Sync")) }
-                if (!state.connected) OutlinedButton(onClick = vm::connectPreferred, modifier = Modifier.weight(1f)) { Text(tr("Verbinden", "Connect")) }
+                Button(onClick = { vm.readHistory(null) }, enabled = vm.preferredAddress != null && !busy, modifier = Modifier.weight(1f)) { Text(tr("Synchronisieren", "Sync")) }
             }
         }
-        if (state.historyLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        item { OperationFeedback(vm) }
         if (filtered.size >= 2) item { HistoryChart(filtered, tr("Spannungshistory", "Voltage history")) }
         items(filtered.take(150)) { s ->
             Card(colors = CardDefaults.cardColors(containerColor = Panel2)) {
@@ -680,11 +625,6 @@ private fun batteryTypeName(type: Int, german: Boolean) = when (type) {
     3 -> if (german) "Benutzerdefiniert" else "Custom"
     else -> if (german) "Unbekannt" else "Unknown"
 }
-private fun connectionLabel(state: BatteryMonitorState, german: Boolean) = when {
-    state.connected -> if (german) "Verbunden" else "Connected"
-    state.connecting -> if (german) "Verbinde…" else "Connecting…"
-    state.scanning -> if (german) "Broadcast aktiv" else "Broadcast active"
-    else -> if (german) "Nicht verbunden" else "Disconnected"
-}
 private fun formatDate(time: Long): String = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(time))
 private fun formatBytes(bytes: Long): String = if (bytes < 1024 * 1024) "%.1f kB".format(Locale.US, bytes / 1024.0) else "%.1f MB".format(Locale.US, bytes / 1024.0 / 1024.0)
+

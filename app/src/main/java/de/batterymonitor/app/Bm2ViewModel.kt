@@ -14,6 +14,11 @@ import de.batterymonitor.app.ble.ScanDevice
 import de.batterymonitor.app.protocol.Bm2Protocol
 import de.batterymonitor.app.protocol.CrankTestInfo
 import de.batterymonitor.app.protocol.ReAdvertisement
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -46,6 +51,92 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var uiVisible = false
 
     val state = client.state
+    private var operationJob: Job? = null
+    private var operationGeneration = 0
+    private val _operationBusy = MutableStateFlow(false)
+    val operationBusy = _operationBusy.asStateFlow()
+    private val _operationMessage = MutableStateFlow("")
+    val operationMessage = _operationMessage.asStateFlow()
+    private val _profileRevision = MutableStateFlow(0)
+    val profileRevision = _profileRevision.asStateFlow()
+    private val _batteryConfiguration = MutableStateFlow<BatteryConfiguration?>(null)
+    internal val batteryConfiguration = _batteryConfiguration.asStateFlow()
+
+    private fun message(de: String, en: String) = if (isGerman()) de else en
+
+    private fun performOperation(timeout: Long = 20_000L, task: suspend () -> Unit) {
+        if (_operationBusy.value || preferredAddress == null) return
+        val generation = ++operationGeneration
+        val address = preferredAddress
+        _operationBusy.value = true
+        _operationMessage.value = message("Gerät wird vorbereitet …", "Preparing device …")
+        operationJob = viewModelScope.launch {
+            try {
+                withGattSession(timeout,
+                    connect = { connectPreferred() },
+                    awaitReady = {
+                        val ready = withTimeout(10_000L) {
+                            state.first { it.connected || !it.connecting }
+                        }
+                        check(ready.connected && ready.deviceAddress.equals(address, true))
+                    },
+                    disconnect = { if (operationGeneration == generation) disconnect() },
+                ) {
+                    _operationMessage.value = message("Bitte warten …", "Please wait …")
+                    task()
+                }
+                _operationMessage.value = message("Fertig", "Done")
+            } catch (e: TimeoutCancellationException) {
+                _operationMessage.value = message("Gerät antwortet nicht. Bitte erneut versuchen.", "Device is not responding. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _operationMessage.value = message("Vorgang nicht bestätigt. Nähe, Bluetooth und Berechtigungen prüfen und erneut versuchen.", "Operation not confirmed. Check proximity, Bluetooth and permissions, then try again.")
+            } finally {
+                if (operationGeneration == generation) _operationBusy.value = false
+            }
+        }
+    }
+
+    fun cancelOperation() {
+        operationGeneration++
+        operationJob?.cancel()
+        operationJob = null
+        _operationBusy.value = false
+        _operationMessage.value = ""
+        if (state.value.connected || state.value.connecting) disconnect()
+    }
+
+    private suspend fun awaitBatteryConfig() {
+        val result = state.first { !it.connected || !it.batteryConfigLoading }
+        check(result.connected && result.batteryType != null)
+    }
+
+    internal fun saveBatteryConfiguration(config: BatteryConfiguration, onSaved: () -> Unit) {
+        if (!config.isValid()) return
+        val previous = _batteryConfiguration.value
+        if (previous == config) { onSaved(); return }
+        performOperation(25_000L) {
+            client.setBatteryType(config.type, config.customMode)
+            awaitBatteryConfig()
+            val confirmed = state.value.batteryType
+            check(confirmed?.typeNormalized == config.type)
+            check(config.type != 3 || confirmed?.customTypeNormalized == config.customMode)
+            if (config.usesCurve && config.curve != previous?.curve) {
+                client.saveSocCurve(requireNotNull(config.curve))
+                awaitBatteryConfig()
+                val actual = state.value.socCurve?.voltages
+                check(actual?.size == 11 && actual.zip(config.curve).all { (a, b) -> kotlin.math.abs(a - b) < 0.011f })
+            }
+            _batteryConfiguration.value = config
+            prefs.edit().putInt(KEY_DEVICE_BATTERY_TYPE, config.type).apply()
+            _profileRevision.value++
+            // Release before navigating; the editor's disposal must not cancel a successful save.
+            disconnect()
+            _operationBusy.value = false
+            onSaved()
+        }
+    }
 
     private val backgroundListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "time") publishBackgroundSnapshot()
@@ -70,7 +161,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             client.state.collect { s ->
                 val activeNow = s.connected || s.connecting
                 if (activeNow && !transportActive) BackgroundBleMonitor.stop(application)
-                if (!activeNow && transportActive) {
+                if (!activeNow && transportActive && !s.scanning) {
                     if (uiVisible && preferredAddress != null) {
                         BackgroundBleMonitor.stop(application)
                         client.startScan(preferredAddress)
@@ -157,6 +248,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         get() = prefs.getInt(KEY_DEVICE_BATTERY_TYPE, -1).takeIf { it in 1..3 }
 
     fun scan() {
+        cancelOperation()
         BackgroundBleMonitor.stop(getApplication())
         if (state.value.connected || state.value.connecting) client.disconnect()
         client.startScan()
@@ -191,40 +283,15 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectDevice(device: ScanDevice) {
-        val sameDevice = preferredAddress?.equals(device.address, ignoreCase = true) == true
-        val existingPtype = if (sameDevice) preferredPtype else null
-
+        cancelOperation()
+        _batteryConfiguration.value = null
         BackgroundBleMonitor.stop(getApplication())
         savePreferredDevice(device)
-        val now = System.currentTimeMillis()
-        client.selectPassiveDevice(device.address, device.name, device.advertisement, now)
-
-        device.advertisement?.let {
-            val editor = prefs.edit()
-            if (it.firmware > 0) editor.putLong(KEY_DEVICE_FIRMWARE, it.firmware.toLong())
-            if (it.batteryType in 1..3) editor.putInt(KEY_DEVICE_BATTERY_TYPE, it.batteryType)
-            editor.apply()
-        }
-
-        val ptypeKnown = when {
-            !existingPtype.isNullOrBlank() -> true
-            device.name.equals("Li Battery Monitor", ignoreCase = true) -> {
-                prefs.edit().putString(KEY_DEVICE_PTYPE, "bm2li").apply()
-                true
-            }
-            else -> false
-        }
-
-        if (!ptypeKnown) {
-            // One short GATT service discovery is enough to distinguish
-            // batterymonitor2 from bm2ch852. The client closes GATT immediately
-            // afterwards; the cached ptype is not recalculated for this device.
-            client.identifyPtype(device)
-        } else if (uiVisible) {
-            client.startScan(device.address)
-        } else {
-            BackgroundBleMonitor.startForPreferredDevice(getApplication())
-        }
+        // Selection itself needs no GATT. Model discovery happens with the first real operation.
+        client.selectPassiveDevice(device.address, device.name, device.advertisement, device.advertisementReceivedAtMillis)
+        if (uiVisible) client.startScan(device.address)
+        else BackgroundBleMonitor.startForPreferredDevice(getApplication())
+        _profileRevision.value++
     }
 
     fun connectPreferred() {
@@ -257,6 +324,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onUiStopped() {
         uiVisible = false
+        cancelOperation()
         // Im Hintergrund kein dauerhaftes GATT: sonst würde das BM2 nicht mehr
         // advertis-en und die passiven Warnungen hätten keine Datenquelle.
         if (state.value.connected || state.value.connecting) client.disconnect()
@@ -264,19 +332,53 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         BackgroundBleMonitor.startForPreferredDevice(getApplication())
     }
 
-    fun readHistory(maxPoints: Int? = null) = client.readHistory(maxPoints)
-    fun readFirmware() = client.readFirmware()
-    fun readBatteryConfig() = client.readBatteryConfig()
-    fun setBatteryType(type: Int, customType: Int = 1) = client.setBatteryType(type, customType)
-    fun saveSocCurve(values: List<Float>) = client.saveSocCurve(values)
-    fun readCrankTest() = client.readCrankTest()
-    fun startChargeTest() = client.startChargeTest()
+    fun readHistory(maxPoints: Int? = null) {
+        performOperation(90_000L) {
+            client.readHistory(maxPoints)
+            val result = state.first { !it.connected || it.historyCount == 0 || (it.historyLastUpdatedMillis != null && !it.historyLoading && it.historyRequestedCount != null) }
+            check(result.connected && (result.historyCount == 0 || !result.historyFromCache))
+        }
+    }
+
+    fun readFirmware() {
+        performOperation {
+            client.readFirmware()
+            check(state.first { !it.connected || it.firmware != null }.firmware != null)
+        }
+    }
+
+    fun readBatteryConfig() {
+        performOperation {
+            client.readBatteryConfig()
+            awaitBatteryConfig()
+            val type = requireNotNull(state.value.batteryType)
+            val curve = state.value.socCurve?.voltages?.takeIf { it.size == 11 }
+            _batteryConfiguration.value = BatteryConfiguration(type.typeNormalized, type.customTypeNormalized.coerceIn(1, 2), curve)
+        }
+    }
+
+    fun readCrankTest() {
+        performOperation {
+            client.readCrankTest()
+            val result = state.first { !it.connected || !it.crankLoading }
+            check(result.connected && result.crankTest != null)
+        }
+    }
+
+    fun startChargeTest() {
+        performOperation(180_000L) {
+            client.startChargeTest()
+            val result = state.first { !it.connected || (it.chargePhase == 0 && it.chargeTest != null) }
+            check(result.connected && result.chargeTest != null)
+        }
+    }
     fun continueChargeTest() = client.continueChargeTest()
 
     fun renamePreferredDevice(name: String) {
         val clean = name.trim().take(40)
         if (clean.isEmpty()) return
         prefs.edit().putString(KEY_DEVICE_DISPLAY_NAME, clean).apply()
+        _profileRevision.value++
     }
 
     fun setLanguageMode(mode: String) {
@@ -292,6 +394,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun forgetPreferredDevice() {
+        cancelOperation()
+        _batteryConfiguration.value = null
         BackgroundBleMonitor.stop(getApplication())
         prefs.edit()
             .remove(KEY_DEVICE_ADDRESS)
@@ -301,7 +405,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             .remove(KEY_DEVICE_FIRMWARE)
             .remove(KEY_DEVICE_BATTERY_TYPE)
             .apply()
-        client.disconnect()
+        client.selectPassiveDevice("", "")
+        _profileRevision.value++
     }
 
     fun trips(): List<TripRecord> {
@@ -490,3 +595,4 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_LANGUAGE = "language_mode"
     }
 }
+
