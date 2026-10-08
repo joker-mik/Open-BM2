@@ -279,28 +279,6 @@ internal fun DeviceSelectionScreen(
         }
         if (state.scanning) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
 
-        if (preferred != null) {
-            item { SectionLabel(tr("Gespeichertes Gerät", "Saved device")) }
-            item {
-                val adv = state.advertisement.takeIf { state.advertisementAddress.equals(preferred, true) }
-                DeviceCandidateCard(
-                    device = null,
-                    title = vm.preferredDisplayName,
-                    bluetoothName = vm.preferredBluetoothName,
-                    address = preferred,
-                    ptype = state.ptype?.takeIf { state.deviceAddress.equals(preferred, true) }
-                        ?: vm.preferredPtype
-                        ?: ptypeHint(vm.preferredBluetoothName),
-                    firmware = state.firmware?.version?.takeIf { state.deviceAddress.equals(preferred, true) }
-                        ?: adv?.firmware?.toLong()?.takeIf { it > 0L }
-                        ?: vm.preferredFirmware,
-                    selected = true,
-                    german = german,
-                    onClick = vm::connectPreferred,
-                )
-            }
-        }
-
         item { SectionLabel(tr("Gefundene Geräte", "Found devices")) }
         if (state.devices.isEmpty()) {
             item {
@@ -326,6 +304,28 @@ internal fun DeviceSelectionScreen(
                     selected = device.address.equals(preferred, true),
                     german = german,
                     onClick = { vm.selectDevice(device) },
+                )
+            }
+        }
+
+        if (preferred != null) {
+            item { SectionLabel(tr("Gespeichertes Gerät", "Saved device")) }
+            item {
+                val adv = state.advertisement.takeIf { state.advertisementAddress.equals(preferred, true) }
+                DeviceCandidateCard(
+                    device = null,
+                    title = vm.preferredDisplayName,
+                    bluetoothName = vm.preferredBluetoothName,
+                    address = preferred,
+                    ptype = state.ptype?.takeIf { state.deviceAddress.equals(preferred, true) }
+                        ?: vm.preferredPtype
+                        ?: ptypeHint(vm.preferredBluetoothName),
+                    firmware = state.firmware?.version?.takeIf { state.deviceAddress.equals(preferred, true) }
+                        ?: adv?.firmware?.toLong()?.takeIf { it > 0L }
+                        ?: vm.preferredFirmware,
+                    selected = true,
+                    german = german,
+                    onClick = vm::connectPreferred,
                 )
             }
         }
@@ -374,13 +374,13 @@ private fun DeviceCandidateCard(
             }
             Text("ptype: " + (ptype ?: tr("nach GATT-Erkennung", "after GATT detection")), color = Color.LightGray, fontSize = 13.sp)
             Text(tr("Firmware", "Firmware") + ": " + (firmware?.let { "V" + it } ?: tr("unbekannt", "unknown")), color = Color.LightGray, fontSize = 13.sp)
-            if (adv != null) {
-                Text(
-                    String.format(Locale.US, "%.2f V · SOC %d%% · %s", adv.voltage, adv.soc, batteryTypeShortLabel(adv.batteryType, german)),
-                    color = SettingsAccent,
-                    fontSize = 13.sp,
-                )
-            }
+            val batteryType = adv?.batteryType?.takeIf { it in 1..3 }
+            Text(
+                tr("Batterieart", "Battery type") + ": " +
+                    (batteryType?.let { batteryTypeShortLabel(it, german) } ?: tr("unbekannt", "unknown")),
+                color = if (batteryType != null) SettingsAccent else Color.Gray,
+                fontSize = 13.sp,
+            )
         }
     }
 }
