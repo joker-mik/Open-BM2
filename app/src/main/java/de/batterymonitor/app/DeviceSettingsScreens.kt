@@ -74,6 +74,7 @@ internal fun SettingsHubScreen(
         ?: ptypeHint(vm.preferredBluetoothName)
     val shownBatteryType = state.batteryType?.typeNormalized
         ?: adv?.batteryType?.takeIf { it in 1..3 }
+        ?: vm.preferredBatteryType
 
     var name by remember(preferred, vm.preferredDisplayName) { mutableStateOf(vm.preferredDisplayName) }
 
@@ -301,6 +302,8 @@ internal fun DeviceSelectionScreen(
                     },
                     firmware = device.advertisement?.firmware?.toLong()?.takeIf { it > 0L }
                         ?: if (device.address.equals(preferred, true)) vm.preferredFirmware else null,
+                    batteryType = device.advertisement?.batteryType?.takeIf { it in 1..3 }
+                        ?: if (device.address.equals(preferred, true)) vm.preferredBatteryType else null,
                     selected = device.address.equals(preferred, true),
                     german = german,
                     onClick = { vm.selectDevice(device) },
@@ -320,9 +323,12 @@ internal fun DeviceSelectionScreen(
                     ptype = state.ptype?.takeIf { state.deviceAddress.equals(preferred, true) }
                         ?: vm.preferredPtype
                         ?: ptypeHint(vm.preferredBluetoothName),
-                    firmware = state.firmware?.version?.takeIf { state.deviceAddress.equals(preferred, true) }
-                        ?: adv?.firmware?.toLong()?.takeIf { it > 0L }
-                        ?: vm.preferredFirmware,
+                    firmware = adv?.firmware?.toLong()?.takeIf { it > 0L }
+                        ?: vm.preferredFirmware
+                        ?: state.firmware?.version?.takeIf { state.deviceAddress.equals(preferred, true) },
+                    batteryType = adv?.batteryType?.takeIf { it in 1..3 }
+                        ?: vm.preferredBatteryType
+                        ?: state.batteryType?.typeNormalized,
                     selected = true,
                     german = german,
                     onClick = vm::connectPreferred,
@@ -351,6 +357,7 @@ private fun DeviceCandidateCard(
     address: String,
     ptype: String?,
     firmware: Long?,
+    batteryType: Int?,
     selected: Boolean,
     german: Boolean,
     onClick: () -> Unit,
@@ -374,11 +381,11 @@ private fun DeviceCandidateCard(
             }
             Text("ptype: " + (ptype ?: tr("nach GATT-Erkennung", "after GATT detection")), color = Color.LightGray, fontSize = 13.sp)
             Text(tr("Firmware", "Firmware") + ": " + (firmware?.let { "V" + it } ?: tr("unbekannt", "unknown")), color = Color.LightGray, fontSize = 13.sp)
-            val batteryType = adv?.batteryType?.takeIf { it in 1..3 }
+            val shownBatteryType = batteryType ?: adv?.batteryType?.takeIf { it in 1..3 }
             Text(
                 tr("Batterieart", "Battery type") + ": " +
-                    (batteryType?.let { batteryTypeShortLabel(it, german) } ?: tr("unbekannt", "unknown")),
-                color = if (batteryType != null) SettingsAccent else Color.Gray,
+                    (shownBatteryType?.let { batteryTypeShortLabel(it, german) } ?: tr("unbekannt", "unknown")),
+                color = if (shownBatteryType != null) SettingsAccent else Color.Gray,
                 fontSize = 13.sp,
             )
         }
@@ -487,6 +494,7 @@ internal fun BatteryParametersScreen(
 
     val deviceType = state.batteryType?.typeNormalized
         ?: state.advertisement?.batteryType?.takeIf { it in 1..3 }
+        ?: vm.preferredBatteryType
         ?: 1
     val deviceCustom = state.batteryType?.customTypeNormalized?.takeIf { it in 1..2 } ?: 2
 
