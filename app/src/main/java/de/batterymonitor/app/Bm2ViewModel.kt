@@ -66,7 +66,6 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             var lastLiveAt: Long? = null
             var lastAdvertisementAt: Long? = null
             var transportActive = false
-            var lastPtype: String? = null
             var lastFirmware: Long? = null
             client.state.collect { s ->
                 val activeNow = s.connected || s.connecting
@@ -84,9 +83,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (s.deviceAddress.equals(preferredAddress, ignoreCase = true)) {
                     val ptype = s.ptype
-                    if (!ptype.isNullOrBlank() && ptype != lastPtype) {
+                    if (preferredPtype == null && !ptype.isNullOrBlank()) {
                         prefs.edit().putString(KEY_DEVICE_PTYPE, ptype).apply()
-                        lastPtype = ptype
                     }
                     val fw = s.firmware?.version
                     if (fw != null && fw != lastFirmware) {
@@ -185,16 +183,33 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectDevice(device: ScanDevice) {
-        // Auswahl allein braucht kein GATT. Das Gerät wird gespeichert und sein
-        // moderner Broadcast sofort als Datenquelle übernommen, falls vorhanden.
+        val sameDevice = preferredAddress?.equals(device.address, ignoreCase = true) == true
+        val existingPtype = if (sameDevice) preferredPtype else null
+
         BackgroundBleMonitor.stop(getApplication())
         savePreferredDevice(device)
         val now = System.currentTimeMillis()
         client.selectPassiveDevice(device.address, device.name, device.advertisement, now)
+
         device.advertisement?.let {
             if (it.firmware > 0) prefs.edit().putLong(KEY_DEVICE_FIRMWARE, it.firmware.toLong()).apply()
         }
-        if (uiVisible) {
+
+        val ptypeKnown = when {
+            !existingPtype.isNullOrBlank() -> true
+            device.name.equals("Li Battery Monitor", ignoreCase = true) -> {
+                prefs.edit().putString(KEY_DEVICE_PTYPE, "bm2li").apply()
+                true
+            }
+            else -> false
+        }
+
+        if (!ptypeKnown) {
+            // One short GATT service discovery is enough to distinguish
+            // batterymonitor2 from bm2ch852. The client closes GATT immediately
+            // afterwards; the cached ptype is not recalculated for this device.
+            client.identifyPtype(device)
+        } else if (uiVisible) {
             client.startScan(device.address)
         } else {
             BackgroundBleMonitor.startForPreferredDevice(getApplication())
