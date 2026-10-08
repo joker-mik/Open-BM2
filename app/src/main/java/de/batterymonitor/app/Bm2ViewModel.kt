@@ -116,6 +116,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     s.advertisementAddress.equals(preferredAddress, ignoreCase = true)
                 ) {
                     val adv = s.advertisement
+                    val editor = prefs.edit()
+                    if (adv.firmware > 0) editor.putLong(KEY_DEVICE_FIRMWARE, adv.firmware.toLong())
+                    if (adv.batteryType in 1..3) editor.putInt(KEY_DEVICE_BATTERY_TYPE, adv.batteryType)
+                    editor.apply()
+
                     BackgroundAlertEvaluator.evaluateBroadcast(
                         context = application,
                         voltage = adv.voltage,
