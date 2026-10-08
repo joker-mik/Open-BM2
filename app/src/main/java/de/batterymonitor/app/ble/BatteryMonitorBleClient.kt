@@ -144,7 +144,14 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
         val displayName = rawName?.takeIf { it.isNotBlank() }
             ?: if (isBm2) "BM2" else "Unbenanntes BLE-Gerät"
-        val candidate = ScanDevice(displayName, device.address, device, adv)
+        val existing = old.devices.firstOrNull { it.address.equals(device.address, ignoreCase = true) }
+        // Stabilize discovery cards: once a valid BM2 advertisement has been
+        // decoded for this address, keep it if a later scan result contains only
+        // the name (or an undecodable packet). This prevents the card from
+        // flickering between "battery type known" and "unknown".
+        val stableAdv = adv ?: existing?.advertisement
+        val stableName = displayName.takeIf { it.isNotBlank() } ?: existing?.name ?: "BM2"
+        val candidate = ScanDevice(stableName, device.address, device, stableAdv)
 
         val withoutSame = old.devices.filterNot { it.address.equals(device.address, ignoreCase = true) }
         val merged = if (isBm2) (listOf(candidate) + withoutSame).take(MAX_SCAN_DEVICES) else old.devices
