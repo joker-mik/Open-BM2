@@ -86,6 +86,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     val state: StateFlow<BatteryMonitorState> = _state.asStateFlow()
 
     private var gatt: BluetoothGatt? = null
+    private var identifyPtypeOnly = false
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
     private var notifyCharacteristic: BluetoothGattCharacteristic? = null
     private var scanTargetAddress: String? = null
@@ -283,9 +284,27 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
+    fun identifyPtype(device: ScanDevice) {
+        if (!hasBlePermissions()) return
+        stopScan()
+        closeGatt()
+        identifyPtypeOnly = true
+        _state.value = _state.value.copy(
+            scanning = false,
+            connecting = true,
+            connected = false,
+            deviceName = device.name,
+            deviceAddress = device.address,
+            statusText = "Ermittle Gerätetyp …",
+        )
+        gatt = device.device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+    }
+
+    @SuppressLint("MissingPermission")
     fun connect(device: ScanDevice) {
         if (!hasBlePermissions()) return
         stopScan(); closeGatt()
+        identifyPtypeOnly = false
         val historyBelongsToDevice = prefs.getString(KEY_HISTORY_ADDRESS, null)?.equals(device.address, ignoreCase = true) == true
         val old = _state.value
         _state.value = old.copy(
@@ -492,12 +511,29 @@ class BatteryMonitorBleClient(private val context: Context) {
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) { _state.value = _state.value.copy(statusText = "Service Discovery fehlgeschlagen: $status"); return }
-            val ptype = when {
+            val userPrefs = context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
+            val preferredAddress = userPrefs.getString(KEY_PREFERRED_DEVICE_ADDRESS, null)
+            val cachedPtype = userPrefs.getString(KEY_PREFERRED_DEVICE_PTYPE, null)
+                ?.takeIf { preferredAddress?.equals(_state.value.deviceAddress, ignoreCase = true) == true }
+            val detectedPtype = when {
                 _state.value.deviceName.equals("Li Battery Monitor", ignoreCase = true) -> "bm2li"
                 g.getService(ALT_OTA_SERVICE_UUID) != null -> "bm2ch852"
                 else -> "batterymonitor2"
             }
+            val ptype = cachedPtype ?: detectedPtype
             _state.value = _state.value.copy(ptype = ptype)
+
+            if (identifyPtypeOnly) {
+                identifyPtypeOnly = false
+                _state.value = _state.value.copy(
+                    connecting = false,
+                    connected = false,
+                    statusText = "Gerät erkannt · ptype $ptype",
+                )
+                closeGatt()
+                return
+            }
+
             val service: BluetoothGattService = g.getService(SERVICE_UUID) ?: run { _state.value = _state.value.copy(statusText = "Kein BM2 FFF0-Service gefunden"); g.disconnect(); return }
             writeCharacteristic = service.getCharacteristic(WRITE_UUID)
             notifyCharacteristic = service.getCharacteristic(NOTIFY_UUID)
@@ -667,7 +703,15 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun closeGatt() { runCatching { gatt?.disconnect() }; runCatching { gatt?.close() }; gatt = null; writeCharacteristic = null; notifyCharacteristic = null; resetModes() }
+    private fun closeGatt() {
+        runCatching { gatt?.disconnect() }
+        runCatching { gatt?.close() }
+        gatt = null
+        identifyPtypeOnly = false
+        writeCharacteristic = null
+        notifyCharacteristic = null
+        resetModes()
+    }
     private fun resetModes() { historyMode = false; pendingHistoryRequest = null; historyBuffer.reset(); crankMode = false; crankGeneration += 1; crankBuffer.reset() }
 
     private fun hasBlePermissions(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -678,6 +722,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         private const val PREFS_NAME = "batterymonitor_ble"
         private const val USER_PREFS_NAME = "batterymonitor_user"
         private const val KEY_PREFERRED_DEVICE_ADDRESS = "preferred_device_address"
+        private const val KEY_PREFERRED_DEVICE_PTYPE = "preferred_device_ptype"
         private const val KEY_HISTORY_UPDATED = "history_updated"
         private const val KEY_HISTORY_ADDRESS = "history_address"
         private const val HISTORY_RAW_FILENAME = "bm2-history-last.bin"
