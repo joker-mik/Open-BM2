@@ -205,7 +205,7 @@ internal fun BatteryParametersScreen(state: BatteryMonitorState, vm: Bm2ViewMode
     val preferred = vm.preferredAddress
     val config by vm.batteryConfiguration.collectAsState()
     val busy by vm.operationBusy.collectAsState()
-    var selectedType by rememberSaveable(preferred) { mutableIntStateOf(config?.type ?: vm.preferredBatteryType ?: 1) }
+    var selectedType by rememberSaveable(preferred) { mutableIntStateOf(config?.type ?: vm.preferredBatteryType ?: 0) }
     var customMode by rememberSaveable(preferred) { mutableIntStateOf(config?.customMode ?: 2) }
     var curve by rememberSaveable(preferred) { mutableStateOf(List(11) { "" }) }
     var dirty by rememberSaveable(preferred) { mutableStateOf(false) }
@@ -251,7 +251,7 @@ internal fun BatteryParametersScreen(state: BatteryMonitorState, vm: Bm2ViewMode
         }
         item {
             Button(
-                onClick = { vm.saveBatteryConfiguration(BatteryConfiguration(selectedType, customMode, if (usesCurve) curveValues.filterNotNull() else config?.curve), onSaved) },
+                onClick = { vm.saveBatteryConfiguration(BatteryConfiguration(selectedType, customMode, if (usesCurve) curveValues.filterNotNull() else config?.curve)) { dirty = false; onSaved() } },
                 enabled = !busy && preferred != null && (initialized || dirty) && (!usesCurve || validCurve),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(tr("Übernehmen", "Apply")) }

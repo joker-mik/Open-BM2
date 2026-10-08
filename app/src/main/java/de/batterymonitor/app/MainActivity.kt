@@ -60,6 +60,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -137,8 +139,9 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
     }
     fun tr(de: String, en: String) = if (german) de else en
 
-    var page by remember { mutableIntStateOf(0) }
-    var drawerPage by remember { mutableStateOf(DrawerPage.NONE) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    var drawerPage by rememberSaveable { mutableStateOf(DrawerPage.NONE) }
+    val savedPages = rememberSaveableStateHolder()
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -248,6 +251,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 }
             },
         ) { pad ->
+            savedPages.SaveableStateProvider(drawerPage.name) {
             when (drawerPage) {
                 DrawerPage.SETTINGS -> SettingsHubScreen(
                     state = state,
@@ -270,6 +274,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                     3 -> TripsScreen(vm, pad, german)
                     else -> HistoryScreen(state, vm, pad, german)
                 }
+            }
             }
         }
     }
@@ -483,7 +488,7 @@ private fun ChargeScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Padd
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(tr("Ladesystem-Test", "Charging system test"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     when (state.chargePhase) {
-                        0 -> if (state.chargeTest == null) Button(onClick = vm::startChargeTest, enabled = vm.preferredAddress != null && !busy, modifier = Modifier.fillMaxWidth()) { Text(tr("1 · Leerlauf messen", "1 · Measure idle")) }
+                        0 -> Button(onClick = vm::startChargeTest, enabled = vm.preferredAddress != null && !busy, modifier = Modifier.fillMaxWidth()) { Text(tr("1 · Leerlauf messen", "1 · Measure idle")) }
                         1 -> { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(state.chargeStatusText) }
                         2 -> { Text(state.chargeStatusText, color = Good); Button(onClick = vm::continueChargeTest, modifier = Modifier.fillMaxWidth()) { Text(tr("2 · Hohe Drehzahl messen", "2 · Measure high RPM")) } }
                         3 -> { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(state.chargeStatusText) }

@@ -157,11 +157,14 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             var lastLiveAt: Long? = null
             var lastAdvertisementAt: Long? = null
             var transportActive = false
+            var discoveryActive = false
             var lastFirmware: Long? = null
             client.state.collect { s ->
                 val activeNow = s.connected || s.connecting
+                val discoveryEnded = discoveryActive && !s.discovering
+                discoveryActive = s.discovering
                 if (activeNow && !transportActive) BackgroundBleMonitor.stop(application)
-                if (!activeNow && transportActive && !s.scanning) {
+                if (!activeNow && (transportActive || discoveryEnded) && !s.scanning) {
                     if (uiVisible && preferredAddress != null) {
                         BackgroundBleMonitor.stop(application)
                         client.startScan(preferredAddress)
@@ -207,6 +210,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     s.advertisementAddress.equals(preferredAddress, ignoreCase = true)
                 ) {
                     val adv = s.advertisement
+                    if (adv.batteryType in 1..3 && _batteryConfiguration.value?.type != adv.batteryType) {
+                        _batteryConfiguration.value = null
+                    }
                     val editor = prefs.edit()
                     if (adv.firmware > 0) editor.putLong(KEY_DEVICE_FIRMWARE, adv.firmware.toLong())
                     if (adv.batteryType in 1..3) editor.putInt(KEY_DEVICE_BATTERY_TYPE, adv.batteryType)
@@ -334,9 +340,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     fun readHistory(maxPoints: Int? = null) {
         performOperation(90_000L) {
+            val previousUpdate = state.value.historyLastUpdatedMillis
             client.readHistory(maxPoints)
             val result = state.first { !it.connected || it.historyCount == 0 || (it.historyLastUpdatedMillis != null && !it.historyLoading && it.historyRequestedCount != null) }
-            check(result.connected && (result.historyCount == 0 || !result.historyFromCache))
+            check(result.connected && (result.historyCount == 0 || result.historyLastUpdatedMillis != previousUpdate))
         }
     }
 
@@ -352,6 +359,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             client.readBatteryConfig()
             awaitBatteryConfig()
             val type = requireNotNull(state.value.batteryType)
+            check(type.typeNormalized in 1..3)
             val curve = state.value.socCurve?.voltages?.takeIf { it.size == 11 }
             _batteryConfiguration.value = BatteryConfiguration(type.typeNormalized, type.customTypeNormalized.coerceIn(1, 2), curve)
         }
