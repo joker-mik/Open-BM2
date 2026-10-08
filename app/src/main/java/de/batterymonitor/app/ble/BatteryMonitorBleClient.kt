@@ -544,10 +544,14 @@ class BatteryMonitorBleClient(private val context: Context) {
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             if (descriptor.uuid != CCCD_UUID) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                _state.value = _state.value.copy(connected = true, connecting = false, statusText = if (_state.value.history.isEmpty()) "BM2 verbunden" else "BM2 verbunden · lokale History verfügbar")
-                send(Bm2Protocol.cmdVersion)
-                handler.postDelayed({ if (_state.value.connected && canStartOperation()) send(Bm2Protocol.cmdHistoryCount) }, 180L)
-                handler.postDelayed({ if (_state.value.connected && canStartOperation()) send(Bm2Protocol.cmdBatteryType) }, 360L)
+                _state.value = _state.value.copy(
+                    connected = true,
+                    connecting = false,
+                    statusText = if (_state.value.history.isEmpty()) "BM2 verbunden" else "BM2 verbunden · lokale History verfügbar",
+                )
+                // Do not read firmware or battery type here. Both are available
+                // from advertising. E7/E8/E9/E6 are requested only by the screen
+                // or operation that actually needs them.
             } else _state.value = _state.value.copy(statusText = "Notifications konnten nicht aktiviert werden: $status")
         }
 
