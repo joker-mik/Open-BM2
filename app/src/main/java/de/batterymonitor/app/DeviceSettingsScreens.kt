@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -110,10 +111,9 @@ internal fun SettingsHubScreen(
                         Text(
                             String.format(
                                 Locale.US,
-                                "%.2f V · SOC %d%% · Status %d · %s",
+                                "%.2f V · SOC %d%% · %s",
                                 adv.voltage,
                                 adv.soc,
-                                adv.status,
                                 batteryTypeShortLabel(adv.batteryType, german),
                             ),
                             color = SettingsAccent,
@@ -165,46 +165,26 @@ internal fun SettingsHubScreen(
 
             item { Text(tr("Batterietyp", "Battery type"), fontSize = 19.sp, fontWeight = FontWeight.Bold) }
             item {
-                Text(
-                    if (state.connected) {
-                        tr("Auswahl wird direkt ins BM2 geschrieben.", "Selection is written directly to the BM2.")
-                    } else {
-                        tr("Zum Ändern kurz per GATT verbinden. Der aktuell gesendete Typ wird trotzdem aus dem Broadcast angezeigt.", "Connect briefly via GATT to change it. The currently advertised type is still shown.")
-                    },
-                    color = if (state.connected) SettingsGood else Color.LightGray,
-                    fontSize = 13.sp,
-                )
-            }
-            item {
-                BatteryTypeButton(
-                    text = tr("Gewöhnliche 12-V-Blei-Säure-Batterie", "Standard 12 V lead-acid battery"),
-                    selected = shownBatteryType == 1,
-                    enabled = state.connected,
-                ) { vm.setBatteryType(1) }
-            }
-            item {
-                BatteryTypeButton(
-                    text = tr("AGM-Batterie", "AGM battery"),
-                    selected = shownBatteryType == 2,
-                    enabled = state.connected,
-                ) { vm.setBatteryType(2) }
-            }
-            item {
-                BatteryTypeButton(
-                    text = tr("Benutzerdefinierter Akku", "Custom battery"),
-                    selected = shownBatteryType == 3,
-                    enabled = state.connected,
-                ) { vm.setBatteryType(3, state.batteryType?.customTypeNormalized ?: 2) }
+                Card(colors = CardDefaults.cardColors(containerColor = SettingsPanel)) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            shownBatteryType?.let { batteryTypeShortLabel(it, german) } ?: tr("Unbekannt", "Unknown"),
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Button(onClick = openBattery, modifier = Modifier.fillMaxWidth()) {
+                            Text(tr("Batterietyp ändern", "Change battery type"))
+                        }
+                    }
+                }
             }
 
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = openBattery, modifier = Modifier.weight(1f)) {
-                        Text(tr("Custom", "Custom"))
-                    }
-                    OutlinedButton(onClick = openDeviceInfo, modifier = Modifier.weight(1f)) {
-                        Text(tr("Details", "Details"))
-                    }
+                OutlinedButton(onClick = openDeviceInfo, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("Details", "Details"))
                 }
             }
 
@@ -488,8 +468,17 @@ internal fun BatteryParametersScreen(
 ) {
     fun tr(de: String, en: String) = if (german) de else en
 
-    LaunchedEffect(state.connected, state.deviceAddress) {
-        if (state.connected) vm.readBatteryConfig()
+    LaunchedEffect(state.connected, state.connecting, state.deviceAddress, vm.preferredAddress) {
+        when {
+            state.connected -> vm.readBatteryConfig()
+            !state.connecting && vm.preferredAddress != null -> vm.connectPreferred()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (vm.state.value.connected || vm.state.value.connecting) vm.disconnect()
+        }
     }
 
     val deviceType = state.batteryType?.typeNormalized
@@ -516,12 +505,12 @@ internal fun BatteryParametersScreen(
     ) {
         item {
             Text(
-                if (state.connected) {
-                    tr("Parameter werden direkt mit dem verbundenen BM2 abgeglichen.", "Parameters are read from the connected BM2.")
-                } else {
-                    tr("Batterieparameter können nur bei bestehender GATT-Verbindung geändert werden.", "Battery parameters can only be changed while GATT is connected.")
+                when {
+                    state.connected -> tr("Batterieparameter bereit.", "Battery parameters ready.")
+                    state.connecting -> tr("Batterieparameter werden geladen …", "Loading battery parameters …")
+                    else -> tr("Verbindung zum BM2 wird vorbereitet …", "Preparing connection to the BM2 …")
                 },
-                color = if (state.connected) SettingsGood else SettingsWarn,
+                color = if (state.connected) SettingsGood else Color.LightGray,
                 fontSize = 13.sp,
             )
         }
@@ -534,7 +523,7 @@ internal fun BatteryParametersScreen(
         }
         item {
             BatteryTypeButton(
-                text = tr("Gewöhnliche 12-V-Blei-Säure-Batterie", "Standard 12 V lead-acid battery"),
+                text = tr("Blei-Säure Batterie", "Lead-acid battery"),
                 selected = selectedType == 1,
                 enabled = state.connected,
             ) { chooseType(1) }
@@ -666,7 +655,7 @@ private fun SocVoltageRow(
 }
 
 private fun batteryTypeShortLabel(type: Int, german: Boolean): String = when (type) {
-    1 -> if (german) "Blei-Säure" else "Lead-acid"
+    1 -> if (german) "Blei-Säure Batterie" else "Lead-acid battery"
     2 -> "AGM"
     3 -> if (german) "Benutzerdefiniert" else "Custom"
     else -> if (german) "Unbekannt" else "Unknown"
