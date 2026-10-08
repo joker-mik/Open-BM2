@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -42,11 +43,27 @@ import de.batterymonitor.app.background.NotificationConfig
 import de.batterymonitor.app.background.NotificationSettings
 import java.util.Locale
 
+private val NotificationBackground = Color(0xFF07090C)
+private val NotificationSurface = Color(0xFF15191F)
+private val NotificationSurface2 = Color(0xFF20262E)
+private val NotificationAccent = Color(0xFF4AA8FF)
+
 class NotificationSettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = NotificationAccent,
+                    onPrimary = Color.White,
+                    background = NotificationBackground,
+                    onBackground = Color.White,
+                    surface = NotificationSurface,
+                    onSurface = Color.White,
+                    surfaceVariant = NotificationSurface2,
+                    onSurfaceVariant = Color.LightGray,
+                ),
+            ) {
                 NotificationSettingsScreen(onBack = { finish() })
             }
         }
@@ -75,19 +92,32 @@ private fun NotificationSettingsScreen(onBack: () -> Unit) {
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().background(NotificationBackground),
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = onBack) { Text(tr("Zurück", "Back")) }
+                Button(
+                    onClick = onBack,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NotificationAccent,
+                        contentColor = Color.White,
+                    ),
+                ) { Text(tr("Zurück", "Back")) }
                 Text(tr("Meldungen", "Notifications"), fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 16.dp))
             }
         }
 
         if (Build.VERSION.SDK_INT >= 33) item {
-            Button(onClick = { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = NotificationAccent,
+                    contentColor = Color.White,
+                ),
+            ) {
                 Text(tr("Benachrichtigungen erlauben", "Allow notifications"))
             }
         }
@@ -148,7 +178,12 @@ private fun NotificationSettingsScreen(onBack: () -> Unit) {
         }
 
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF20262E))) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = NotificationSurface2,
+                    contentColor = Color.White,
+                ),
+            ) {
                 Column(Modifier.padding(14.dp)) {
                     Text(tr("Hintergrundmodus", "Background mode"), fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
@@ -161,7 +196,12 @@ private fun NotificationSettingsScreen(onBack: () -> Unit) {
 
 @Composable
 private fun SettingCard(title: String, checked: Boolean, onChecked: (Boolean) -> Unit, content: @Composable () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF15191F))) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = NotificationSurface,
+            contentColor = Color.White,
+        ),
+    ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
