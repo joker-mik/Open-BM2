@@ -98,12 +98,16 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun cancelOperation() {
+    private fun cancelPendingOperation() {
         operationGeneration++
         operationJob?.cancel()
         operationJob = null
         _operationBusy.value = false
         _operationMessage.value = ""
+    }
+
+    fun cancelOperation() {
+        cancelPendingOperation()
         if (state.value.connected || state.value.connecting) disconnect()
     }
 
@@ -156,24 +160,17 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             var lastCrankRaw: String? = null
             var lastLiveAt: Long? = null
             var lastAdvertisementAt: Long? = null
-            var transportActive = false
             var discoveryActive = false
             var lastFirmware: Long? = null
             client.state.collect { s ->
                 val activeNow = s.connected || s.connecting
                 val discoveryEnded = discoveryActive && !s.discovering
                 discoveryActive = s.discovering
-                if (activeNow && !transportActive) BackgroundBleMonitor.stop(application)
-                if (!activeNow && (transportActive || discoveryEnded) && !s.scanning) {
-                    if (uiVisible && preferredAddress != null) {
-                        BackgroundBleMonitor.stop(application)
-                        client.startScan(preferredAddress)
-                    } else {
-                        BackgroundBleMonitor.startForPreferredDevice(application)
-                        publishBackgroundSnapshot()
-                    }
+                // Operations own their cleanup. Only an automatically completed discovery
+                // needs to hand control back here; do not restart the scanner twice.
+                if (discoveryEnded && !activeNow && !s.scanning && !_operationBusy.value && uiVisible && preferredAddress != null) {
+                    client.startScan(preferredAddress)
                 }
-                transportActive = activeNow
 
                 if (s.deviceAddress.equals(preferredAddress, ignoreCase = true)) {
                     val ptype = s.ptype
@@ -330,7 +327,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onUiStopped() {
         uiVisible = false
-        cancelOperation()
+        cancelPendingOperation()
         // Im Hintergrund kein dauerhaftes GATT: sonst würde das BM2 nicht mehr
         // advertis-en und die passiven Warnungen hätten keine Datenquelle.
         if (state.value.connected || state.value.connecting) client.disconnect()

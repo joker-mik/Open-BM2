@@ -189,6 +189,7 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun startScan(preferredAddress: String? = null) {
+        if (_state.value.scanning && preferredAddress != null && scanTargetAddress.equals(preferredAddress, true)) return
         if (_state.value.connected || _state.value.connecting) {
             _state.value = _state.value.copy(statusText = "GATT aktiv · BM2 sendet währenddessen keinen Broadcast")
             return
