@@ -34,6 +34,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -69,11 +70,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.batterymonitor.app.ble.BatteryMonitorState
+import de.batterymonitor.app.ble.MeasurementSource
 import de.batterymonitor.app.ble.ScanDevice
+import de.batterymonitor.app.ble.latestBatteryType
+import de.batterymonitor.app.ble.latestMeasurement
 import de.batterymonitor.app.protocol.Bm2Protocol
 import de.batterymonitor.app.protocol.HistorySample
 import kotlinx.coroutines.launch
@@ -125,6 +130,8 @@ class MainActivity : ComponentActivity() {
 private fun BatteryMonitorApp(vm: Bm2ViewModel) {
     val state by vm.state.collectAsState()
     val languageMode by vm.languageMode.collectAsState()
+    val displayName by vm.displayName.collectAsState()
+    val batterySaving by vm.batterySaveInProgress.collectAsState()
     val german = when (languageMode) {
         Bm2ViewModel.LANGUAGE_DE -> true
         Bm2ViewModel.LANGUAGE_EN -> false
@@ -157,17 +164,16 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
         permissionLauncher.launch(p)
     }
 
-    LaunchedEffect(Unit) {
-        if (vm.preferredAddress != null && !state.connected && !state.connecting) vm.scanPreferredBroadcast()
-    }
-
     BackHandler(enabled = drawerPage != DrawerPage.NONE) {
-        drawerPage = DrawerPage.NONE
-        page = 0
+        if (drawerPage != DrawerPage.BATTERY || !batterySaving) {
+            drawerPage = DrawerPage.NONE
+            page = 0
+        }
     }
 
     ModalNavigationDrawer(
         drawerState = drawer,
+        gesturesEnabled = drawerPage != DrawerPage.BATTERY || !batterySaving,
         drawerContent = {
             ModalDrawerSheet(drawerContainerColor = Panel) {
                 Spacer(Modifier.height(22.dp))
@@ -198,17 +204,24 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                     DrawerPage.BATTERY -> tr("Batterieparameter", "Battery parameters")
                                     DrawerPage.LANGUAGE -> tr("Sprache", "Language")
                                     DrawerPage.EXPORT -> tr("Datenexport", "Data export")
-                                    DrawerPage.NONE -> vm.preferredDisplayName
+                                    DrawerPage.NONE -> displayName
                                 },
                             )
-                            Text(connectionLabel(state, german), fontSize = 12.sp, color = if (state.connected) Good else Color.Gray)
                         }
                     },
                     navigationIcon = {
                         if (drawerPage == DrawerPage.NONE) {
                             Text("☰", fontSize = 27.sp, modifier = Modifier.padding(16.dp).clickable { scope.launch { drawer.open() } })
                         } else {
-                            Text("←", fontSize = 27.sp, modifier = Modifier.padding(16.dp).clickable { drawerPage = DrawerPage.NONE; page = 0 })
+                            Text(
+                                "←",
+                                fontSize = 27.sp,
+                                color = if (drawerPage == DrawerPage.BATTERY && batterySaving) Color.Gray else Color.White,
+                                modifier = Modifier.padding(16.dp).clickable(enabled = drawerPage != DrawerPage.BATTERY || !batterySaving) {
+                                    drawerPage = DrawerPage.NONE
+                                    page = 0
+                                },
+                            )
                         }
                     },
                     actions = {
@@ -221,7 +234,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                         else -> vm.connectPreferred()
                                     }
                                 },
-                                enabled = !state.connecting,
+                                enabled = !state.connecting && !batterySaving,
                             ) {
                                 Text(
                                     when {
@@ -229,7 +242,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                         state.connecting -> tr("Verbinde…", "Connecting…")
                                         else -> tr("Verbinden", "Connect")
                                     },
-                                    color = if (state.connected) Warn else Accent,
+                                    color = if (batterySaving || state.connecting) Color.Gray else if (state.connected) Warn else Accent,
                                 )
                             }
                         }
@@ -239,18 +252,31 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
             bottomBar = {
                 if (drawerPage == DrawerPage.NONE) {
                     val labels = listOf(
-                        tr("Spannung", "Voltage"),
-                        tr("Start", "Crank"),
+                        tr("Übersicht", "Overview"),
+                        tr("Startvorgang", "Cranking"),
                         tr("Ladetest", "Charge"),
                         tr("Fahrten", "Trips"),
                         tr("History", "History"),
+                    )
+                    val icons = listOf(
+                        R.drawable.ic_nav_overview,
+                        R.drawable.ic_nav_cranking,
+                        R.drawable.ic_nav_charge,
+                        R.drawable.ic_nav_trips,
+                        R.drawable.ic_nav_history,
                     )
                     NavigationBar(containerColor = Color(0xFF11151A)) {
                         labels.forEachIndexed { i, label ->
                             NavigationBarItem(
                                 selected = page == i,
                                 onClick = { page = i },
-                                icon = { Text(listOf("V", "S", "+", "F", "H")[i]) },
+                                icon = {
+                                    Icon(
+                                        painter = painterResource(icons[i]),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                },
                                 label = { Text(label, fontSize = 10.sp) },
                             )
                         }
@@ -270,7 +296,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 )
                 DrawerPage.DEVICES -> DeviceSelectionScreen(state, vm, pad, german) { scanWithPermission(true) }
                 DrawerPage.DEVICE_INFO -> DeviceInfoScreen(state, vm, pad, german) { drawerPage = DrawerPage.NONE; page = 0 }
-                DrawerPage.BATTERY -> BatteryParametersScreen(state, vm, pad, german)
+                DrawerPage.BATTERY -> BatteryParametersScreen(state, vm, pad, german) { drawerPage = DrawerPage.SETTINGS }
                 DrawerPage.LANGUAGE -> LanguageScreen(vm, pad, languageMode, german)
                 DrawerPage.EXPORT -> ExportScreen(vm, pad, german)
                 DrawerPage.NONE -> when (page) {
@@ -399,14 +425,16 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
 @Composable
 private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
-    val live = state.live
-    val adv = state.advertisement
-    val voltage = if (state.connected) live?.voltage else adv?.voltage
-    val soc = if (state.connected) live?.soc else adv?.soc
-    val status = if (state.connected) live?.status else adv?.status
-    val updatedAt = if (state.connected) state.liveReceivedAtMillis else state.advertisementReceivedAtMillis
-    val voltagePoints = remember { mutableStateListOf<VoltagePoint>() }
-    var detailsExpanded by remember { mutableStateOf(false) }
+    val preferred = vm.preferredAddress
+    val measurement = state.latestMeasurement(preferred)
+    val adv = state.advertisement.takeIf { state.advertisementAddress.equals(preferred, ignoreCase = true) }
+    val voltage = measurement?.voltage
+    val soc = measurement?.soc
+    val status = measurement?.status
+    val updatedAt = measurement?.receivedAtMillis
+    val batteryType = state.latestBatteryType(preferred) ?: vm.preferredBatteryType
+    val voltagePoints = remember(preferred) { mutableStateListOf<VoltagePoint>() }
+    var detailsExpanded by remember(preferred) { mutableStateOf(false) }
 
     LaunchedEffect(updatedAt, voltage) {
         if (updatedAt != null && voltage != null && voltagePoints.lastOrNull()?.timeMillis != updatedAt) {
@@ -424,16 +452,22 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
                 Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column {
                         Text(status?.let { overviewStatusName(it, german) } ?: tr("Warte auf Daten", "Waiting for data"), fontSize = 21.sp, fontWeight = FontWeight.Bold, color = status?.let(::statusColor) ?: Color.LightGray)
-                        Text("${tr("Batterietyp", "Battery type")}: ${adv?.let { batteryTypeName(it.batteryType, german) } ?: "–"}", color = Color.LightGray)
+                        Text("${tr("Batterietyp", "Battery type")}: ${batteryType?.let { batteryTypeName(it, german) } ?: "–"}", color = Color.LightGray)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(if (state.connected) "LIVE" else "BROADCAST", color = if (state.connected) Good else Accent, fontWeight = FontWeight.Bold)
+                        measurement?.let {
+                            Text(
+                                if (it.source == MeasurementSource.LIVE) tr("Messung", "Measurement") else tr("Funksignal", "Broadcast"),
+                                color = if (it.source == MeasurementSource.LIVE) Good else Accent,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                         if (status == 4) Text(tr("Wird geladen…", "Charging…"), color = Good, fontSize = 13.sp)
                     }
                 }
             }
         }
-        if (!state.connected && adv != null) item {
+        if (adv != null) item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth().clickable { detailsExpanded = !detailsExpanded }) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(if (detailsExpanded) tr("Details ausblenden", "Hide details") else tr("Details anzeigen", "Show details"), fontWeight = FontWeight.Bold)
@@ -679,12 +713,6 @@ private fun batteryTypeName(type: Int, german: Boolean) = when (type) {
     2 -> "AGM"
     3 -> if (german) "Benutzerdefiniert" else "Custom"
     else -> if (german) "Unbekannt" else "Unknown"
-}
-private fun connectionLabel(state: BatteryMonitorState, german: Boolean) = when {
-    state.connected -> if (german) "Verbunden" else "Connected"
-    state.connecting -> if (german) "Verbinde…" else "Connecting…"
-    state.scanning -> if (german) "Broadcast aktiv" else "Broadcast active"
-    else -> if (german) "Nicht verbunden" else "Disconnected"
 }
 private fun formatDate(time: Long): String = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(time))
 private fun formatBytes(bytes: Long): String = if (bytes < 1024 * 1024) "%.1f kB".format(Locale.US, bytes / 1024.0) else "%.1f MB".format(Locale.US, bytes / 1024.0 / 1024.0)

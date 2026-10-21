@@ -27,13 +27,29 @@ internal class KnownDeviceStore(private val prefs: SharedPreferences) {
                     KnownDevice(
                         address = address,
                         bluetoothName = o.optString("bluetoothName", "BM2"),
-                        displayName = o.optString("displayName").takeIf { it.isNotBlank() },
+                        displayName = if (o.isNull("displayName")) null else o.optString("displayName").takeIf { it.isNotBlank() },
                         lastConnectedMillis = o.optLong("lastConnectedMillis", 0L),
                     ),
                 )
             }
         }.sortedByDescending { it.lastConnectedMillis }
     }.getOrDefault(emptyList())
+
+    /** Remember a selection without inventing a successful connection time. */
+    fun upsertSelected(address: String, bluetoothName: String, displayName: String?): List<KnownDevice> {
+        val previous = load()
+        val existing = previous.firstOrNull { it.address.equals(address, ignoreCase = true) }
+        return save(
+            listOf(
+                KnownDevice(
+                    address = address,
+                    bluetoothName = bluetoothName.ifBlank { "BM2" },
+                    displayName = displayName?.takeIf { it.isNotBlank() } ?: existing?.displayName,
+                    lastConnectedMillis = existing?.lastConnectedMillis ?: 0L,
+                ),
+            ) + previous.filterNot { it.address.equals(address, ignoreCase = true) },
+        )
+    }
 
     fun upsertConnected(address: String, bluetoothName: String, displayName: String?, now: Long): List<KnownDevice> {
         val updated = listOf(

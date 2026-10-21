@@ -24,8 +24,9 @@ object BackgroundAlertEvaluator {
         evaluateBroadcast(context, voltage, soc, status, crankVoltage, crankStatus, now)
 
     fun evaluateBroadcast(context: Context, voltage: Float, soc: Int, status: Int, crankVoltage: Float, crankStatus: Int, now: Long) {
+        val address = BackgroundScanReceiver.preferredAddress(context) ?: return
         val cfg = NotificationSettings.load(context)
-        val p = context.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)
+        val p = BackgroundScanReceiver.devicePreferences(context, address)
 
         if (cfg.voltageAlarmEnabled) {
             // Der BM2 liefert bereits einen elektrischen Status im Broadcast.
@@ -87,8 +88,9 @@ object BackgroundAlertEvaluator {
     }
 
     fun evaluateLive(context: Context, voltage: Float, status: Int, activityFlag: Int, now: Long) {
+        val address = BackgroundScanReceiver.preferredAddress(context) ?: return
         val cfg = NotificationSettings.load(context)
-        val p = context.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)
+        val p = BackgroundScanReceiver.devicePreferences(context, address)
         evaluateOverVoltage(context, voltage, cfg, p)
 
         if (!cfg.insufficientChargingEnabled) {

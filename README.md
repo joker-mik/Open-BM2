@@ -1,5 +1,11 @@
 # Battery Monitor
 
+## Reliability update
+
+The `0.5.0-alpha3` changes cover Android background reception, stable retained
+readings, automatic settings refresh and revised device controls. See
+[the implementation and device-test notes](docs/APP_RELIABILITY_2026-10-21.md).
+
 Battery Monitor is a small, offline-first Android client for BM2 battery monitors. The first milestone is intentionally read-only: connect over Bluetooth Low Energy, show live battery data and read the device history.
 
 ## Current MVP

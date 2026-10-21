@@ -5,61 +5,172 @@ import android.bluetooth.le.ScanResult
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
+import de.batterymonitor.app.protocol.ReAdvertisement
 import de.batterymonitor.app.protocol.ReAdvertising
+import java.util.Locale
+
+data class BackgroundAdvertisementSnapshot(
+    val address: String,
+    val advertisement: ReAdvertisement,
+    val receivedAtMillis: Long,
+)
 
 class BackgroundScanReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-            BackgroundBleMonitor.startForPreferredDevice(context)
+            BackgroundBleMonitor.startForKnownDevices(context, forceRestart = true)
             return
         }
         if (intent.action != BackgroundBleMonitor.ACTION_SCAN) return
-        if (intent.getIntExtra(BluetoothLeScanner.EXTRA_ERROR_CODE, 0) != 0) return
-
+        val error = intent.getIntExtra(BluetoothLeScanner.EXTRA_ERROR_CODE, 0)
+        if (error != 0) {
+            BackgroundBleMonitor.onScanError(context, error)
+            return
+        }
+        BackgroundBleMonitor.onScanDelivery(context)
         val results = if (Build.VERSION.SDK_INT >= 33) {
             intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT, ScanResult::class.java)
         } else {
             @Suppress("DEPRECATION")
             intent.getParcelableArrayListExtra<ScanResult>(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT)
         }.orEmpty()
+        val knownAddresses = BackgroundBleMonitor.knownAddresses(context)
+        val preferred = preferredAddress(context)
+        val now = System.currentTimeMillis()
+        val elapsedNanos = SystemClock.elapsedRealtimeNanos()
 
-        val preferred = context.getSharedPreferences("batterymonitor_user", Context.MODE_PRIVATE)
-            .getString("preferred_device_address", null) ?: return
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
-        for (result in results) {
-            if (!result.device.address.equals(preferred, ignoreCase = true)) continue
+        for (result in results.sortedBy { it.timestampNanos }) {
+            // Permission may have been revoked after the OS queued this intent.
+            val address = runCatching { result.device.address.uppercase(Locale.ROOT) }.getOrNull() ?: continue
+            if (address !in knownAddresses) continue
             val raw = result.scanRecord?.bytes ?: continue
-            val adv = ReAdvertising.parse(raw, result.device.address) ?: continue
-            val now = System.currentTimeMillis()
-            prefs.edit()
-                .putString("address", result.device.address)
-                .putFloat("voltage", adv.voltage)
-                .putInt("soc", adv.soc)
-                .putInt("status", adv.status)
-                .putInt("battery_type", adv.batteryType)
-                .putFloat("crank_voltage", adv.savedCrankVoltage)
-                .putInt("crank_status", adv.crankStatus)
-                .putInt("firmware", adv.firmware)
-                .putInt("unknown15", adv.unknown15)
-                .putString("plain_hex", adv.plainHex)
-                .putLong("time", now)
-                .apply()
+            val adv = ReAdvertising.parse(raw, address) ?: continue
+            val observedAt = BackgroundScanTimestamps.receivedAtMillis(result.timestampNanos, elapsedNanos, now) ?: continue
+            if (!storeSnapshot(context, address, adv, observedAt, result.timestampNanos)) continue
 
+            // Keep every known device's data, but notifications remain scoped to
+            // the selected monitor. A delayed batch must not raise a fresh alarm.
+            if (!address.equals(preferred, ignoreCase = true) || now - observedAt > MAX_ALERT_DELAY_MS) continue
+            val prefs = devicePreferences(context, address)
             val previousStatus = prefs.getInt("previous_status", -1)
-            if (adv.status == 4 && previousStatus != 4 && now - prefs.getLong("last_sync_request", 0L) >= 30L * 60L * 1000L) {
-                prefs.edit()
-                    .putBoolean("sync_pending", true)
-                    .putLong("last_sync_request", now)
-                    .apply()
+            val editor = prefs.edit().putInt("previous_status", adv.status)
+            if (adv.status == 4 && previousStatus != 4 && observedAt - prefs.getLong("last_sync_request", 0L) >= 30L * 60L * 1000L) {
+                editor.putBoolean("sync_pending", true).putLong("last_sync_request", observedAt)
             }
-            prefs.edit().putInt("previous_status", adv.status).apply()
-            BackgroundAlertEvaluator.evaluate(context, adv.voltage, adv.soc, adv.status, adv.savedCrankVoltage, adv.crankStatus, now)
+            editor.apply()
+            BackgroundAlertEvaluator.evaluate(context, adv.voltage, adv.soc, adv.status, adv.savedCrankVoltage, adv.crankStatus, observedAt)
         }
     }
 
     companion object {
         const val PREFS = "batterymonitor_background"
+        const val KEY_SNAPSHOT_REVISION = "snapshot_revision"
+        // Notification freshness policy, not an assumed BM2 advertising interval.
+        private const val MAX_ALERT_DELAY_MS = 30_000L
+
+        internal fun preferredAddress(context: Context): String? =
+            context.getSharedPreferences("batterymonitor_user", Context.MODE_PRIVATE)
+                .getString("preferred_device_address", null)
+
+        fun devicePreferences(context: Context, address: String): SharedPreferences =
+            context.getSharedPreferences("${PREFS}_${address.uppercase(Locale.ROOT).replace(":", "")}", Context.MODE_PRIVATE)
+
+        fun loadSnapshot(context: Context, address: String): BackgroundAdvertisementSnapshot? {
+            val device = devicePreferences(context, address)
+            readSnapshot(device, address)?.let { return it }
+            // Preserve the last reading from versions with one global cache.
+            return readSnapshot(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), address)
+        }
+
+        @Synchronized
+        fun storeSnapshot(
+            context: Context,
+            address: String,
+            advertisement: ReAdvertisement,
+            receivedAtMillis: Long,
+            observedElapsedNanos: Long? = null,
+        ): Boolean {
+            if (receivedAtMillis <= 0L) return false
+            val prefs = devicePreferences(context, address)
+            val shared = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            // On the first result after upgrading, compare with the matching
+            // legacy cache as well. An old queued batch must not replace it.
+            val previous = if (prefs.getLong("time", 0L) > 0L ||
+                !address.equals(shared.getString("address", null), ignoreCase = true)
+            ) prefs else shared
+            // UI observers can persist a restored reading again. Without the
+            // original monotonic timestamp, the same millisecond is a duplicate,
+            // not a newer sample estimated from a slightly different clock read.
+            if (observedElapsedNanos == null && receivedAtMillis == previous.getLong("time", 0L)) return false
+            val now = System.currentTimeMillis()
+            val elapsedNanos = SystemClock.elapsedRealtimeNanos()
+            val ageMillis = now - receivedAtMillis
+            val observedNanos = observedElapsedNanos ?: if (ageMillis in 0..(elapsedNanos / 1_000_000L)) {
+                elapsedNanos - ageMillis * 1_000_000L
+            } else 0L
+            val bootCount = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1)
+            if (!BackgroundScanTimestamps.isNewer(
+                    observedNanos, receivedAtMillis, bootCount,
+                    previous.getLong("observed_elapsed_nanos", 0L), previous.getLong("time", 0L), previous.getInt("boot_count", -1),
+                )) return false
+            writeSnapshot(prefs.edit(), address, advertisement, receivedAtMillis)
+                .putLong("observed_elapsed_nanos", observedNanos)
+                .putInt("boot_count", bootCount)
+                .apply()
+
+            val editor = shared.edit()
+            if (address.equals(preferredAddress(context), ignoreCase = true)) {
+                writeSnapshot(editor, address, advertisement, receivedAtMillis)
+            }
+            editor.putLong(KEY_SNAPSHOT_REVISION, shared.getLong(KEY_SNAPSHOT_REVISION, 0L) + 1L).apply()
+            return true
+        }
+
+        private fun writeSnapshot(
+            editor: SharedPreferences.Editor,
+            address: String,
+            adv: ReAdvertisement,
+            receivedAtMillis: Long,
+        ): SharedPreferences.Editor = editor
+            .putString("address", address)
+            .putFloat("voltage", adv.voltage)
+            .putInt("soc", adv.soc)
+            .putInt("status", adv.status)
+            .putInt("battery_type", adv.batteryType)
+            .putFloat("crank_voltage", adv.savedCrankVoltage)
+            .putInt("crank_status", adv.crankStatus)
+            .putInt("firmware", adv.firmware)
+            .putInt("unknown15", adv.unknown15)
+            .putString("plain_hex", adv.plainHex)
+            .putLong("time", receivedAtMillis)
+
+        private fun readSnapshot(prefs: SharedPreferences, address: String): BackgroundAdvertisementSnapshot? = runCatching {
+            if (!address.equals(prefs.getString("address", null), ignoreCase = true)) return@runCatching null
+            val time = prefs.getLong("time", 0L)
+            if (time <= 0L) return@runCatching null
+            BackgroundAdvertisementSnapshot(
+                address,
+                ReAdvertisement(
+                    voltage = prefs.getFloat("voltage", 0f),
+                    soc = prefs.getInt("soc", 0),
+                    status = prefs.getInt("status", 0),
+                    batteryType = prefs.getInt("battery_type", 0),
+                    savedCrankVoltage = prefs.getFloat("crank_voltage", 0f),
+                    crankStatus = prefs.getInt("crank_status", 0),
+                    firmware = prefs.getInt("firmware", 0),
+                    unknown15 = prefs.getInt("unknown15", 0),
+                    plainHex = prefs.getString("plain_hex", "") ?: "",
+                ),
+                time,
+            )
+        }.getOrElse {
+            Log.w("BatteryMonitor", "Unable to read cached background measurement", it)
+            null
+        }
     }
 }

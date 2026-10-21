@@ -1,0 +1,90 @@
+package de.batterymonitor.app.ble
+
+import de.batterymonitor.app.protocol.ReAdvertisement
+
+enum class MeasurementSource { LIVE, ADVERTISEMENT }
+
+data class DisplayMeasurement(
+    val voltage: Float,
+    val soc: Int,
+    val status: Int,
+    val receivedAtMillis: Long,
+    val source: MeasurementSource,
+)
+
+/** A transport change is not a measurement. Always show the newest received sample. */
+fun BatteryMonitorState.latestMeasurement(address: String? = deviceAddress ?: advertisementAddress): DisplayMeasurement? {
+    if (address == null) return null
+    val latestLive = live?.takeIf { deviceAddress.equals(address, ignoreCase = true) }
+        ?.let { value -> liveReceivedAtMillis?.takeIf { it > 0L }?.let { time ->
+            DisplayMeasurement(value.voltage, value.soc, value.status, time, MeasurementSource.LIVE)
+        } }
+    val latestAdvertisement = advertisement?.takeIf { advertisementAddress.equals(address, ignoreCase = true) }
+        ?.let { value -> advertisementReceivedAtMillis?.takeIf { it > 0L }?.let { time ->
+            DisplayMeasurement(value.voltage, value.soc, value.status, time, MeasurementSource.ADVERTISEMENT)
+        } }
+    return if (latestLive != null && (latestAdvertisement == null || latestLive.receivedAtMillis >= latestAdvertisement.receivedAtMillis)) {
+        latestLive
+    } else latestAdvertisement
+}
+
+/** E8 and advertising both confirm a battery type; prefer the more recent reply. */
+fun BatteryMonitorState.latestBatteryType(address: String? = deviceAddress ?: advertisementAddress): Int? {
+    if (address == null) return null
+    val fromGatt = batteryType?.typeNormalized?.takeIf { deviceAddress.equals(address, true) && it in 1..3 }
+    val fromAdvertisement = advertisement?.batteryType?.takeIf { advertisementAddress.equals(address, true) && it in 1..3 }
+    return if (fromGatt != null && (fromAdvertisement == null || (batteryTypeReceivedAtMillis ?: 0L) >= (advertisementReceivedAtMillis ?: 0L))) {
+        fromGatt
+    } else fromAdvertisement
+}
+
+/** Cached data belongs to an address, never to whichever device happens to connect next. */
+internal fun BatteryMonitorState.forDevice(address: String, name: String? = deviceName): BatteryMonitorState {
+    val sameDevice = deviceAddress.equals(address, ignoreCase = true) ||
+        (deviceAddress == null && advertisementAddress.equals(address, ignoreCase = true))
+    if (sameDevice) return copy(deviceAddress = address, deviceName = name)
+    return BatteryMonitorState(
+        deviceAddress = address,
+        deviceName = name,
+        devices = devices,
+        deviceLastSeenAtMillis = deviceLastSeenAtMillis,
+        deviceAdvertisementReceivedAtMillis = deviceAdvertisementReceivedAtMillis,
+        lastSeenAtMillis = deviceLastSeenAtMillis[address.uppercase(java.util.Locale.ROOT)],
+        bluetoothAvailable = bluetoothAvailable,
+        blePermissionGranted = blePermissionGranted,
+        connectionGeneration = connectionGeneration + 1,
+    )
+}
+
+internal fun BatteryMonitorState.withAdvertisement(address: String, value: ReAdvertisement, receivedAtMillis: Long): BatteryMonitorState {
+    if (receivedAtMillis <= 0L || (deviceAddress != null && !deviceAddress.equals(address, ignoreCase = true))) return this
+    if (advertisementAddress.equals(address, ignoreCase = true) && receivedAtMillis <= (advertisementReceivedAtMillis ?: 0L)) return this
+    return copy(
+        deviceAddress = deviceAddress ?: address,
+        advertisement = value,
+        advertisementAddress = address,
+        advertisementReceivedAtMillis = receivedAtMillis,
+        lastSeenAtMillis = maxOf(lastSeenAtMillis ?: 0L, receivedAtMillis),
+    )
+}
+
+internal fun BatteryMonitorState.withoutConnection(status: String): BatteryMonitorState = copy(
+    connected = false,
+    connecting = false,
+    firmwareLoading = false,
+    firmwareFresh = false,
+    batteryConfigLoading = false,
+    batteryConfigFresh = false,
+    historyLoading = false,
+    crankLoading = false,
+    chargePhase = 0,
+    connectionGeneration = connectionGeneration + 1,
+    statusText = status,
+)
+
+/** ScanResult timestamps describe observation time, including delayed/batched delivery. */
+internal fun scanObservationTimeMillis(timestampNanos: Long, nowElapsedNanos: Long, nowWallMillis: Long): Long {
+    if (timestampNanos <= 0L || timestampNanos > nowElapsedNanos) return nowWallMillis
+    val ageMillis = (nowElapsedNanos - timestampNanos) / 1_000_000L
+    return (nowWallMillis - ageMillis).coerceAtLeast(0L)
+}

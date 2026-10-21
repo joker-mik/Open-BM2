@@ -1,25 +1,37 @@
 package de.batterymonitor.app
 
 import android.app.Application
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.batterymonitor.app.background.BackgroundAlertEvaluator
 import de.batterymonitor.app.background.BackgroundBleMonitor
 import de.batterymonitor.app.background.BackgroundScanReceiver
 import de.batterymonitor.app.ble.BatteryMonitorBleClient
+import de.batterymonitor.app.ble.BatteryMonitorState
 import de.batterymonitor.app.ble.ScanDevice
+import de.batterymonitor.app.ble.latestBatteryType
 import de.batterymonitor.app.protocol.Bm2Protocol
 import de.batterymonitor.app.protocol.CrankTestInfo
-import de.batterymonitor.app.protocol.ReAdvertisement
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import kotlin.math.roundToInt
 
 data class StoredCrankTest(
     val fetchedAtMillis: Long,
@@ -41,14 +53,51 @@ data class TripRecord(
 class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private val client = BatteryMonitorBleClient(application)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Application.MODE_PRIVATE)
+    private val knownDeviceStore = KnownDeviceStore(prefs)
     private val crankPrefs = application.getSharedPreferences(CRANK_PREFS, Application.MODE_PRIVATE)
     private val backgroundPrefs = application.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)
     @Volatile private var uiVisible = false
+    private enum class SettingsPage { NONE, DEVICE_INFO, BATTERY }
+    private var settingsPage = SettingsPage.NONE
+    private var settingsConnectionOwned = false
+    private var settingsConnectionAttempted = false
+    private var settingsReadGeneration: Long? = null
+    private var batterySaveJob: Job? = null
+
+    private val _knownDevices = MutableStateFlow(knownDeviceStore.load())
+    val knownDevices = _knownDevices.asStateFlow()
+    private val _displayName = MutableStateFlow(preferredDisplayName)
+    val displayName = _displayName.asStateFlow()
+    private val _batterySaveInProgress = MutableStateFlow(false)
+    val batterySaveInProgress = _batterySaveInProgress.asStateFlow()
+    private val _batterySaveError = MutableStateFlow<String?>(null)
+    val batterySaveError = _batterySaveError.asStateFlow()
+    private val _batterySaveCompleted = MutableStateFlow(0L)
+    val batterySaveCompleted = _batterySaveCompleted.asStateFlow()
 
     val state = client.state
 
     private val backgroundListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "time") publishBackgroundSnapshot()
+        if (key == BackgroundScanReceiver.KEY_SNAPSHOT_REVISION || key == "time") publishBackgroundSnapshot()
+    }
+
+    private val bluetoothReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+            client.refreshBluetoothAvailability()
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                BluetoothAdapter.STATE_ON -> if (uiVisible) {
+                    if (settingsPage != SettingsPage.NONE) {
+                        settingsConnectionAttempted = false
+                        startSettingsConnectionIfNeeded()
+                    } else scanPreferredBroadcast(force = true)
+                }
+                BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
+                    client.stopScan()
+                    client.disconnect()
+                }
+            }
+        }
     }
 
     private val _crankHistory = MutableStateFlow(loadCrankHistory())
@@ -58,54 +107,57 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     val languageMode = _languageMode.asStateFlow()
 
     init {
+        preferredAddress?.let { address ->
+            _knownDevices.value = knownDeviceStore.upsertSelected(address, preferredBluetoothName ?: "BM2", prefs.getString(KEY_DEVICE_DISPLAY_NAME, null))
+        }
         backgroundPrefs.registerOnSharedPreferenceChangeListener(backgroundListener)
-        BackgroundBleMonitor.startForPreferredDevice(application)
+        ContextCompat.registerReceiver(application, bluetoothReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED)
+        BackgroundBleMonitor.startForKnownDevices(application)
         publishBackgroundSnapshot()
         viewModelScope.launch {
             var lastCrankRaw: String? = null
-            var lastLiveAt: Long? = null
-            var lastAdvertisementAt: Long? = null
+            var lastLiveAt = client.state.value.liveReceivedAtMillis
+            var lastAdvertisementAt = client.state.value.advertisementReceivedAtMillis
             var transportActive = false
-            var lastFirmware: Long? = null
+            var connectedBefore = false
             client.state.collect { s ->
                 val activeNow = s.connected || s.connecting
-                if (activeNow && !transportActive) BackgroundBleMonitor.stop(application)
                 if (!activeNow && transportActive) {
-                    if (uiVisible && preferredAddress != null) {
-                        BackgroundBleMonitor.stop(application)
-                        client.startScan(preferredAddress)
-                    } else {
-                        BackgroundBleMonitor.startForPreferredDevice(application)
-                        publishBackgroundSnapshot()
+                    // A ptype-only connection may have been running when the
+                    // settings page opened. Start its one real read connection
+                    // only after that transport has completely closed.
+                    if (settingsPage != SettingsPage.NONE && !settingsConnectionAttempted) startSettingsConnectionIfNeeded()
+                    if (uiVisible && preferredAddress != null && !state.value.scanning && !state.value.connected && !state.value.connecting) {
+                        client.startScan(preferredAddress, knownAddresses = knownAddresses())
                     }
+                    publishBackgroundSnapshot()
                 }
                 transportActive = activeNow
-
-                if (s.deviceAddress.equals(preferredAddress, ignoreCase = true)) {
-                    val ptype = s.ptype
-                    if (preferredPtype == null && !ptype.isNullOrBlank()) {
-                        prefs.edit().putString(KEY_DEVICE_PTYPE, ptype).apply()
-                    }
-                    val fw = s.firmware?.version
-                    if (fw != null && fw != lastFirmware) {
-                        prefs.edit().putLong(KEY_DEVICE_FIRMWARE, fw).apply()
-                        lastFirmware = fw
+                if (s.connected && !connectedBefore && s.deviceAddress.equals(preferredAddress, ignoreCase = true)) {
+                    preferredAddress?.let { address ->
+                        _knownDevices.value = knownDeviceStore.upsertConnected(address, preferredBluetoothName ?: "BM2", prefs.getString(KEY_DEVICE_DISPLAY_NAME, null), System.currentTimeMillis())
                     }
                 }
+                connectedBefore = s.connected
+                refreshSettingsIfNeeded(s)
+
+                cachePreferredMetadata(s)
 
                 val crank = s.crankTest
                 if (crank != null && crank.rawHex.isNotBlank() && crank.rawHex != lastCrankRaw) {
                     saveCrank(crank)
                     lastCrankRaw = crank.rawHex
                 }
-                if (s.live != null && s.liveReceivedAtMillis != null && s.liveReceivedAtMillis != lastLiveAt) {
-                    BackgroundAlertEvaluator.evaluateLive(
-                        context = application,
-                        voltage = s.live.voltage,
-                        status = s.live.status,
-                        activityFlag = s.live.activityFlag,
-                        now = s.liveReceivedAtMillis,
-                    )
+                if (s.live != null && s.liveReceivedAtMillis != null && s.liveReceivedAtMillis != lastLiveAt && s.deviceAddress.equals(preferredAddress, ignoreCase = true)) {
+                    if (isRecentMeasurement(s.liveReceivedAtMillis)) {
+                        BackgroundAlertEvaluator.evaluateLive(
+                            context = application,
+                            voltage = s.live.voltage,
+                            status = s.live.status,
+                            activityFlag = s.live.activityFlag,
+                            now = s.liveReceivedAtMillis,
+                        )
+                    }
                     lastLiveAt = s.liveReceivedAtMillis
                 }
 
@@ -116,20 +168,18 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     s.advertisementAddress.equals(preferredAddress, ignoreCase = true)
                 ) {
                     val adv = s.advertisement
-                    val editor = prefs.edit()
-                    if (adv.firmware > 0) editor.putLong(KEY_DEVICE_FIRMWARE, adv.firmware.toLong())
-                    if (adv.batteryType in 1..3) editor.putInt(KEY_DEVICE_BATTERY_TYPE, adv.batteryType)
-                    editor.apply()
-
-                    BackgroundAlertEvaluator.evaluateBroadcast(
-                        context = application,
-                        voltage = adv.voltage,
-                        soc = adv.soc,
-                        status = adv.status,
-                        crankVoltage = adv.savedCrankVoltage,
-                        crankStatus = adv.crankStatus,
-                        now = s.advertisementReceivedAtMillis,
-                    )
+                    BackgroundScanReceiver.storeSnapshot(application, requireNotNull(s.advertisementAddress), adv, s.advertisementReceivedAtMillis)
+                    if (isRecentMeasurement(s.advertisementReceivedAtMillis)) {
+                        BackgroundAlertEvaluator.evaluateBroadcast(
+                            context = application,
+                            voltage = adv.voltage,
+                            soc = adv.soc,
+                            status = adv.status,
+                            crankVoltage = adv.savedCrankVoltage,
+                            crankStatus = adv.crankStatus,
+                            now = s.advertisementReceivedAtMillis,
+                        )
+                    }
                     lastAdvertisementAt = s.advertisementReceivedAtMillis
                 }
             }
@@ -157,36 +207,25 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         get() = prefs.getInt(KEY_DEVICE_BATTERY_TYPE, -1).takeIf { it in 1..3 }
 
     fun scan() {
-        BackgroundBleMonitor.stop(getApplication())
         if (state.value.connected || state.value.connecting) client.disconnect()
-        client.startScan()
+        client.startScan(force = true)
     }
 
-    fun scanPreferredBroadcast() {
+    fun scanPreferredBroadcast(force: Boolean = false) {
         val address = preferredAddress ?: return
-        BackgroundBleMonitor.stop(getApplication())
         publishBackgroundSnapshot()
-        client.startScan(address)
+        BackgroundBleMonitor.startForKnownDevices(getApplication())
+        client.startScan(address, force = force, knownAddresses = knownAddresses())
     }
 
     fun stopScan() {
         client.stopScan()
-        if (!state.value.connected && !state.value.connecting) {
-            val address = preferredAddress
-            if (uiVisible && address != null) {
-                BackgroundBleMonitor.stop(getApplication())
-                publishBackgroundSnapshot()
-                client.startScan(address)
-            } else {
-                BackgroundBleMonitor.startForPreferredDevice(getApplication())
-                publishBackgroundSnapshot()
-            }
-        }
+        BackgroundBleMonitor.startForKnownDevices(getApplication())
+        publishBackgroundSnapshot()
     }
 
     fun connect(device: ScanDevice, rememberDevice: Boolean = true) {
-        BackgroundBleMonitor.stop(getApplication())
-        if (rememberDevice) savePreferredDevice(device)
+        if (rememberDevice) savePreferredDevice(device.address, device.name)
         client.connect(device)
     }
 
@@ -194,17 +233,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val sameDevice = preferredAddress?.equals(device.address, ignoreCase = true) == true
         val existingPtype = if (sameDevice) preferredPtype else null
 
-        BackgroundBleMonitor.stop(getApplication())
-        savePreferredDevice(device)
-        val now = System.currentTimeMillis()
-        client.selectPassiveDevice(device.address, device.name, device.advertisement, now)
+        savePreferredDevice(device.address, device.name)
+        client.selectPassiveDevice(device.address, device.name, device.advertisement, device.advertisementReceivedAtMillis)
+        publishBackgroundSnapshot()
 
-        device.advertisement?.let {
-            val editor = prefs.edit()
-            if (it.firmware > 0) editor.putLong(KEY_DEVICE_FIRMWARE, it.firmware.toLong())
-            if (it.batteryType in 1..3) editor.putInt(KEY_DEVICE_BATTERY_TYPE, it.batteryType)
-            editor.apply()
-        }
+        cachePreferredMetadata(state.value)
 
         val ptypeKnown = when {
             !existingPtype.isNullOrBlank() -> true
@@ -221,15 +254,24 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             // afterwards; the cached ptype is not recalculated for this device.
             client.identifyPtype(device)
         } else if (uiVisible) {
-            client.startScan(device.address)
-        } else {
-            BackgroundBleMonitor.startForPreferredDevice(getApplication())
+            client.startScan(device.address, force = true, knownAddresses = knownAddresses())
         }
+        BackgroundBleMonitor.startForKnownDevices(getApplication())
+    }
+
+    fun selectKnownDevice(device: KnownDevice) {
+        if (_batterySaveInProgress.value) return
+        savePreferredDevice(device.address, device.bluetoothName)
+        val cached = BackgroundScanReceiver.loadSnapshot(getApplication(), device.address)
+        client.selectPassiveDevice(device.address, device.bluetoothName, cached?.advertisement, cached?.receivedAtMillis)
+        publishBackgroundSnapshot()
+        if (uiVisible) client.startScan(device.address, force = true, knownAddresses = knownAddresses())
+        BackgroundBleMonitor.startForKnownDevices(getApplication())
     }
 
     fun connectPreferred() {
         val address = preferredAddress ?: return
-        BackgroundBleMonitor.stop(getApplication())
+        if ((state.value.connected || state.value.connecting) && state.value.deviceAddress.equals(address, ignoreCase = true)) return
         client.connectAddress(address, preferredBluetoothName ?: preferredDisplayName)
     }
 
@@ -237,31 +279,84 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         client.disconnect()
         val address = preferredAddress
         if (uiVisible && address != null) {
-            BackgroundBleMonitor.stop(getApplication())
-            client.startScan(address)
-        } else {
-            BackgroundBleMonitor.startForPreferredDevice(getApplication())
-            publishBackgroundSnapshot()
+            client.startScan(address, knownAddresses = knownAddresses())
         }
+        BackgroundBleMonitor.startForKnownDevices(getApplication())
+        publishBackgroundSnapshot()
     }
 
     fun onUiStarted() {
+        val enteringForeground = !uiVisible
         uiVisible = true
-        val address = preferredAddress
-        if (!state.value.connected && !state.value.connecting && address != null) {
-            BackgroundBleMonitor.stop(getApplication())
-            publishBackgroundSnapshot()
-            client.startScan(address)
+        BackgroundBleMonitor.setUiVisible(getApplication(), true)
+        client.refreshBluetoothAvailability()
+        BackgroundBleMonitor.startForKnownDevices(getApplication())
+        publishBackgroundSnapshot()
+        if (settingsPage != SettingsPage.NONE) {
+            if (enteringForeground) settingsConnectionAttempted = false
+            startSettingsConnectionIfNeeded()
+            refreshSettingsIfNeeded(state.value)
+        } else if (preferredAddress != null && !state.value.connected && !state.value.connecting) {
+            client.startScan(preferredAddress, force = enteringForeground, knownAddresses = knownAddresses())
         }
     }
 
     fun onUiStopped() {
         uiVisible = false
+        BackgroundBleMonitor.setUiVisible(getApplication(), false)
+        cancelBatterySave()
         // Im Hintergrund kein dauerhaftes GATT: sonst würde das BM2 nicht mehr
         // advertis-en und die passiven Warnungen hätten keine Datenquelle.
         if (state.value.connected || state.value.connecting) client.disconnect()
         client.stopScan()
-        BackgroundBleMonitor.startForPreferredDevice(getApplication())
+        BackgroundBleMonitor.startForKnownDevices(getApplication())
+    }
+
+    private fun knownAddresses(): List<String> = _knownDevices.value.map { it.address }
+
+    fun onDeviceInfoOpened() = openSettingsPage(SettingsPage.DEVICE_INFO)
+    fun onDeviceInfoClosed() = closeSettingsPage(SettingsPage.DEVICE_INFO)
+    fun onBatteryParametersOpened() = openSettingsPage(SettingsPage.BATTERY)
+    fun onBatteryParametersClosed() = closeSettingsPage(SettingsPage.BATTERY)
+
+    private fun openSettingsPage(page: SettingsPage) {
+        settingsPage = page
+        settingsConnectionAttempted = false
+        settingsReadGeneration = null
+        settingsConnectionOwned = !state.value.connected && !state.value.connecting
+        if (page == SettingsPage.BATTERY) _batterySaveError.value = null
+        startSettingsConnectionIfNeeded()
+        refreshSettingsIfNeeded(state.value)
+    }
+
+    private fun closeSettingsPage(page: SettingsPage) {
+        if (settingsPage != page) return
+        settingsPage = SettingsPage.NONE
+        settingsReadGeneration = null
+        if (page == SettingsPage.BATTERY) cancelBatterySave()
+        if (settingsConnectionOwned) disconnect()
+        settingsConnectionOwned = false
+        settingsConnectionAttempted = false
+    }
+
+    private fun startSettingsConnectionIfNeeded() {
+        if (!uiVisible || settingsPage == SettingsPage.NONE || settingsConnectionAttempted || preferredAddress == null) return
+        if (state.value.connected || state.value.connecting) return
+        settingsConnectionAttempted = true
+        settingsConnectionOwned = true
+        connectPreferred()
+    }
+
+    private fun refreshSettingsIfNeeded(snapshot: BatteryMonitorState) {
+        if (!uiVisible || settingsPage == SettingsPage.NONE || !snapshot.connected || !snapshot.deviceAddress.equals(preferredAddress, ignoreCase = true)) return
+        if (settingsReadGeneration == snapshot.connectionGeneration || _batterySaveInProgress.value) return
+        if (snapshot.historyLoading || snapshot.crankLoading || snapshot.chargePhase != 0 || snapshot.firmwareLoading || snapshot.batteryConfigLoading) return
+        val accepted = when (settingsPage) {
+            SettingsPage.DEVICE_INFO -> client.readFirmwareIfNeeded()
+            SettingsPage.BATTERY -> client.readBatteryConfigIfNeeded()
+            SettingsPage.NONE -> false
+        }
+        if (accepted) settingsReadGeneration = snapshot.connectionGeneration
     }
 
     fun readHistory(maxPoints: Int? = null) = client.readHistory(maxPoints)
@@ -273,10 +368,94 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun startChargeTest() = client.startChargeTest()
     fun continueChargeTest() = client.continueChargeTest()
 
+    /** Apply the user's draft in order and report success only after device readback. */
+    fun saveBatteryParameters(type: Int, customMode: Int, curve: List<Float>?) {
+        if (_batterySaveInProgress.value) return
+        val before = state.value
+        val address = preferredAddress
+        val custom = if (type == 3) customMode else 1
+        val values = curve?.toList()
+        _batterySaveError.value = null
+        if (type !in 1..3 || custom !in 1..2 || (values != null && (type != 3 || custom != 2 || values.size != 11 || values.any { !it.isFinite() || it !in 8f..16f }))) {
+            _batterySaveError.value = text("Die Batterieparameter sind ungültig.", "The battery parameters are invalid.")
+            return
+        }
+        if (address == null || !before.connected || !before.deviceAddress.equals(address, true) || !before.batteryConfigFresh || before.batteryConfigLoading || before.firmwareLoading || before.historyLoading || before.crankLoading || before.chargePhase != 0) {
+            _batterySaveError.value = text("Die aktuellen Batterieparameter müssen zuerst vollständig geladen sein.", "The current battery parameters must finish loading first.")
+            return
+        }
+        val generation = before.connectionGeneration
+        _batterySaveInProgress.value = true
+        batterySaveJob = viewModelScope.launch {
+            try {
+                val previousType = before.batteryType
+                if (previousType == null || previousType.typeNormalized != type || previousType.customTypeNormalized != custom) {
+                    client.setBatteryType(type, custom)
+                    val confirmed = awaitBatteryReadback(address, generation)
+                    val confirmedType = confirmed.batteryType
+                    check(confirmedType != null && confirmedType.typeNormalized == type && confirmedType.customTypeNormalized == custom) {
+                        text("Das Modul hat den Batterietyp nicht bestätigt.", "The module did not confirm the battery type.")
+                    }
+                }
+                if (values != null && !curvesMatch(state.value.socCurve?.voltages, values)) {
+                    client.saveSocCurve(values)
+                    val confirmed = awaitBatteryReadback(address, generation)
+                    check(curvesMatch(confirmed.socCurve?.voltages, values)) {
+                        text("Das Modul hat die Spannungskennlinie nicht bestätigt.", "The module did not confirm the voltage table.")
+                    }
+                }
+                val confirmed = state.value
+                check(confirmed.connected && confirmed.connectionGeneration == generation && confirmed.deviceAddress.equals(address, true)) {
+                    text("Die Verbindung wurde beim Speichern unterbrochen.", "The connection was interrupted while saving.")
+                }
+                prefs.edit().putInt(KEY_DEVICE_BATTERY_TYPE, type).apply()
+                _batterySaveCompleted.value += 1L
+            } catch (_: TimeoutCancellationException) {
+                _batterySaveError.value = text("Das Modul hat die Speicherung nicht rechtzeitig bestätigt. Bitte die angezeigten Werte prüfen.", "The module did not confirm the save in time. Please check the displayed values.")
+            } catch (cancelled: CancellationException) {
+                _batterySaveError.value = text("Die Speicherung wurde unterbrochen. Beim nächsten Öffnen werden die Modulwerte neu gelesen.", "Saving was interrupted. Module values will be read again when you reopen this screen.")
+                throw cancelled
+            } catch (failure: IllegalStateException) {
+                _batterySaveError.value = failure.message ?: text("Die Speicherung wurde nicht bestätigt.", "Saving was not confirmed.")
+            } finally {
+                _batterySaveInProgress.value = false
+            }
+        }
+    }
+
+    private suspend fun awaitBatteryReadback(address: String, generation: Long): BatteryMonitorState {
+        val result = withTimeout(20_000L) {
+            state.first { !it.connected || it.connectionGeneration != generation || !it.deviceAddress.equals(address, true) || !it.batteryConfigLoading }
+        }
+        check(result.connected && result.connectionGeneration == generation && result.deviceAddress.equals(address, true)) {
+            text("Die Verbindung wurde beim Speichern unterbrochen.", "The connection was interrupted while saving.")
+        }
+        check(result.batteryConfigError == null && result.batteryConfigFresh) {
+            result.batteryConfigError ?: text("Das Modul hat die Einstellungen nicht bestätigt.", "The module did not confirm the settings.")
+        }
+        return result
+    }
+
+    private fun curvesMatch(actual: List<Float>?, expected: List<Float>): Boolean =
+        actual != null && actual.size == expected.size && actual.zip(expected).all { (a, b) -> (a * 100f).roundToInt() == (b * 100f).roundToInt() }
+
+    private fun isRecentMeasurement(receivedAtMillis: Long): Boolean =
+        System.currentTimeMillis() - receivedAtMillis in 0L..30_000L
+
+    private fun cancelBatterySave() {
+        batterySaveJob?.cancel()
+        batterySaveJob = null
+    }
+
+    private fun text(de: String, en: String) = if (isGerman()) de else en
+
     fun renamePreferredDevice(name: String) {
         val clean = name.trim().take(40)
-        if (clean.isEmpty()) return
+        val address = preferredAddress ?: return
+        if (clean.isEmpty() || clean == preferredDisplayName) return
         prefs.edit().putString(KEY_DEVICE_DISPLAY_NAME, clean).apply()
+        _displayName.value = clean
+        _knownDevices.value = knownDeviceStore.updateDisplayName(address, clean)
     }
 
     fun setLanguageMode(mode: String) {
@@ -292,7 +471,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun forgetPreferredDevice() {
-        BackgroundBleMonitor.stop(getApplication())
+        if (_batterySaveInProgress.value) return
+        preferredAddress?.let { _knownDevices.value = knownDeviceStore.remove(it) }
         prefs.edit()
             .remove(KEY_DEVICE_ADDRESS)
             .remove(KEY_DEVICE_BT_NAME)
@@ -301,7 +481,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             .remove(KEY_DEVICE_FIRMWARE)
             .remove(KEY_DEVICE_BATTERY_TYPE)
             .apply()
-        client.disconnect()
+        settingsPage = SettingsPage.NONE
+        client.clearSelectedDevice()
+        _displayName.value = preferredDisplayName
+        BackgroundBleMonitor.startForKnownDevices(getApplication())
     }
 
     fun trips(): List<TripRecord> {
@@ -370,7 +553,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun saveCrank(info: CrankTestInfo) {
         val old = _crankHistory.value
-        if (old.any { it.rawHex == info.rawHex }) return
+        if (old.any { it.rawHex == info.rawHex && it.deviceAddress.equals(preferredAddress, ignoreCase = true) }) return
         val item = StoredCrankTest(
             fetchedAtMillis = System.currentTimeMillis(),
             deviceAddress = preferredAddress,
@@ -430,48 +613,57 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         crankPrefs.edit().putString(KEY_CRANK_ITEMS, array.toString()).apply()
     }
 
-    private fun savePreferredDevice(device: ScanDevice) {
+    private fun savePreferredDevice(address: String, bluetoothName: String) {
         val oldAddress = preferredAddress
+        val saved = _knownDevices.value.firstOrNull { it.address.equals(address, true) }
         val editor = prefs.edit()
-            .putString(KEY_DEVICE_ADDRESS, device.address)
-            .putString(KEY_DEVICE_BT_NAME, device.name)
-        if (oldAddress == null || !oldAddress.equals(device.address, ignoreCase = true)) {
-            editor.remove(KEY_DEVICE_DISPLAY_NAME)
+            .putString(KEY_DEVICE_ADDRESS, address)
+            .putString(KEY_DEVICE_BT_NAME, bluetoothName)
+        if (oldAddress == null || !oldAddress.equals(address, ignoreCase = true)) {
+            if (saved?.displayName != null) editor.putString(KEY_DEVICE_DISPLAY_NAME, saved.displayName)
+            else editor.remove(KEY_DEVICE_DISPLAY_NAME)
             editor.remove(KEY_DEVICE_PTYPE)
             editor.remove(KEY_DEVICE_FIRMWARE)
             editor.remove(KEY_DEVICE_BATTERY_TYPE)
         }
         editor.apply()
+        _displayName.value = preferredDisplayName
+        _knownDevices.value = knownDeviceStore.upsertSelected(address, bluetoothName, prefs.getString(KEY_DEVICE_DISPLAY_NAME, null))
+        BackgroundBleMonitor.startForKnownDevices(getApplication())
     }
 
     private fun publishBackgroundSnapshot() {
         val preferred = preferredAddress ?: return
-        val address = backgroundPrefs.getString("address", null) ?: return
-        if (!address.equals(preferred, ignoreCase = true)) return
-        val time = backgroundPrefs.getLong("time", 0L)
-        if (time <= 0L) return
-        val adv = ReAdvertisement(
-            voltage = backgroundPrefs.getFloat("voltage", 0f),
-            soc = backgroundPrefs.getInt("soc", 0),
-            status = backgroundPrefs.getInt("status", 0),
-            batteryType = backgroundPrefs.getInt("battery_type", 0),
-            savedCrankVoltage = backgroundPrefs.getFloat("crank_voltage", 0f),
-            crankStatus = backgroundPrefs.getInt("crank_status", 0),
-            firmware = backgroundPrefs.getInt("firmware", 0),
-            unknown15 = backgroundPrefs.getInt("unknown15", 0),
-            plainHex = backgroundPrefs.getString("plain_hex", "") ?: "",
-        )
-        client.applyBackgroundAdvertisement(address, adv, time)
-        val editor = prefs.edit()
-        if (adv.firmware > 0) editor.putLong(KEY_DEVICE_FIRMWARE, adv.firmware.toLong())
-        if (adv.batteryType in 1..3) editor.putInt(KEY_DEVICE_BATTERY_TYPE, adv.batteryType)
-        editor.apply()
+        val snapshot = BackgroundScanReceiver.loadSnapshot(getApplication(), preferred) ?: return
+        val adv = snapshot.advertisement
+        client.applyBackgroundAdvertisement(snapshot.address, adv, snapshot.receivedAtMillis)
+        cachePreferredMetadata(state.value)
+    }
+
+    private fun cachePreferredMetadata(snapshot: BatteryMonitorState) {
+        val address = preferredAddress ?: return
+        val selected = snapshot.deviceAddress.equals(address, ignoreCase = true)
+        val adv = snapshot.advertisement.takeIf { snapshot.advertisementAddress.equals(address, ignoreCase = true) }
+        val liveFirmware = snapshot.firmware?.version?.takeIf { selected }
+        val advFirmware = adv?.firmware?.toLong()?.takeIf { it > 0L }
+        val firmware = if (liveFirmware != null && (advFirmware == null || (snapshot.firmwareReceivedAtMillis ?: 0L) >= (snapshot.advertisementReceivedAtMillis ?: 0L))) liveFirmware else advFirmware
+        val batteryType = snapshot.latestBatteryType(address)
+        val ptype = snapshot.ptype?.takeIf { selected && it.isNotBlank() }
+        if ((firmware == null || firmware == preferredFirmware) && (batteryType == null || batteryType == preferredBatteryType) && (ptype == null || ptype == preferredPtype)) return
+        val edit = prefs.edit()
+        if (firmware != null) edit.putLong(KEY_DEVICE_FIRMWARE, firmware)
+        if (batteryType != null) edit.putInt(KEY_DEVICE_BATTERY_TYPE, batteryType)
+        if (ptype != null) edit.putString(KEY_DEVICE_PTYPE, ptype)
+        edit.apply()
     }
 
     override fun onCleared() {
+        cancelBatterySave()
         backgroundPrefs.unregisterOnSharedPreferenceChangeListener(backgroundListener)
+        getApplication<Application>().unregisterReceiver(bluetoothReceiver)
         client.close()
-        BackgroundBleMonitor.startForPreferredDevice(getApplication())
+        BackgroundBleMonitor.startForKnownDevices(getApplication())
+        super.onCleared()
     }
 
     companion object {
