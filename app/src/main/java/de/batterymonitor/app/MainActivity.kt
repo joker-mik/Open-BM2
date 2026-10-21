@@ -112,7 +112,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = android.graphics.Color.rgb(20, 23, 30)
+        window.navigationBarColor = android.graphics.Color.BLACK
+        if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         window.decorView.systemUiVisibility = 0
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = false
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = AppBlack, surface = Panel)) {
                 BatteryMonitorApp(bm2ViewModel)
@@ -362,7 +365,6 @@ private fun DeviceRow(device: ScanDevice, german: Boolean, select: () -> Unit) {
 private fun LanguageScreen(vm: Bm2ViewModel, pad: PaddingValues, selected: String, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
     LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text(tr("Standard: Systemsprache. Wenn diese weder Deutsch noch Englisch ist, verwendet Battery Monitor Englisch.", "Default: system language. If it is neither German nor English, Battery Monitor uses English."), color = Color.LightGray) }
         item { LanguageRow("Systemsprache / System language", selected == Bm2ViewModel.LANGUAGE_SYSTEM) { vm.setLanguageMode(Bm2ViewModel.LANGUAGE_SYSTEM) } }
         item { LanguageRow("Deutsch", selected == Bm2ViewModel.LANGUAGE_DE) { vm.setLanguageMode(Bm2ViewModel.LANGUAGE_DE) } }
         item { LanguageRow("English", selected == Bm2ViewModel.LANGUAGE_EN) { vm.setLanguageMode(Bm2ViewModel.LANGUAGE_EN) } }
@@ -483,7 +485,7 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
                 val minV = 9f; val maxV = 16f; val end = newestTime ?: System.currentTimeMillis(); val start = end - FIVE_MINUTES_MS
                 val visible = points.filter { it.timeMillis in start..end }
                 val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.LTGRAY; textSize = 10.sp.toPx() }
-                listOf(10f, 12f, 14f, 16f).forEach { level ->
+                listOf(9f, 11f, 13f, 15f).forEach { level ->
                     val y = bottom - ((level - minV) / (maxV - minV)) * (bottom - top)
                     drawLine(Color.DarkGray, Offset(left, y), Offset(right, y), 1.dp.toPx())
                     drawContext.canvas.nativeCanvas.drawText("${level.toInt()}V", 2.dp.toPx(), y + 3.dp.toPx(), paint)
