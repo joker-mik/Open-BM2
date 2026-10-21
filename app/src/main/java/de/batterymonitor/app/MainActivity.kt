@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,6 +44,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -109,6 +111,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.rgb(20, 23, 30)
+        window.decorView.systemUiVisibility = 0
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = AppBlack, surface = Panel)) {
                 BatteryMonitorApp(bm2ViewModel)
@@ -175,7 +179,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
 
     ModalNavigationDrawer(
         drawerState = drawer,
-        gesturesEnabled = drawerPage != DrawerPage.BATTERY || !batterySaving,
+        gesturesEnabled = false,
         drawerContent = {
             ModalDrawerSheet(drawerContainerColor = Panel) {
                 Spacer(Modifier.height(22.dp))
@@ -188,7 +192,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerEntry(tr("Sprache", "Language")) { drawerPage = DrawerPage.LANGUAGE; scope.launch { drawer.close() } }
                 DrawerEntry(tr("Datenexport", "Data export")) { drawerPage = DrawerPage.EXPORT; scope.launch { drawer.close() } }
                 Spacer(Modifier.height(12.dp))
-                Text(tr("Offline · keine Internet-Berechtigung", "Offline · no Internet permission"), color = Good, modifier = Modifier.padding(20.dp))
+
             }
         },
     ) {
@@ -252,7 +256,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                         R.drawable.ic_nav_trips,
                         R.drawable.ic_nav_history,
                     )
-                    NavigationBar(containerColor = Color(0xFF11151A)) {
+                    NavigationBar(containerColor = Color.Black) {
                         labels.forEachIndexed { i, label ->
                             NavigationBarItem(
                                 selected = page == i,
@@ -265,6 +269,13 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                     )
                                 },
                                 label = { Text(label, fontSize = 10.sp) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = Color.White,
+                                    unselectedIconColor = Color.White,
+                                    selectedTextColor = Color.White,
+                                    unselectedTextColor = Color.White,
+                                    indicatorColor = Color(0xFF292929),
+                                ),
                             )
                         }
                     }
@@ -424,22 +435,27 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
     val batteryType = state.latestBatteryType(preferred) ?: vm.preferredBatteryType
     val voltagePoints by vm.voltageTrends.collectAsState()
 
-    LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("${tr("Letzte Messung", "Last measurement")}: ${updatedAt?.let(::formatDate) ?: "–"}", color = Color.LightGray, fontSize = 13.sp) }
-        item { BatteryGauge(voltage, soc, batteryType?.let { batteryTypeName(it, german) } ?: "–") }
-        item { Text("${tr("Zustand", "Condition")}: ${status?.let { overviewStatusName(it, german) } ?: "–"}", fontWeight = FontWeight.Bold) }
-        item {
-            val last = adv?.takeIf { it.savedCrankVoltage > 0f }
-            Text("${tr("Letzter Startvorgang", "Last start")}: ${last?.let { crankRatingName(it.crankStatus, german) + " (%.2f V)".format(Locale.US, it.savedCrankVoltage) } ?: "–"}")
+    Column(
+        Modifier.fillMaxSize().padding(pad).background(AppBlack).padding(horizontal = 18.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text("${tr("Letzte Messung", "Last measurement")}: ${updatedAt?.let(::formatDate) ?: "–"}", color = Color.LightGray, fontSize = 12.sp)
+        Box(Modifier.weight(1.2f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            BatteryGauge(voltage, soc, batteryType?.let { batteryTypeName(it, german) } ?: "–")
         }
-        item { VoltageTrendChart(voltagePoints.toList(), updatedAt, german) }
+        Text("${tr("Zustand", "Condition")}: ${status?.let { overviewStatusName(it, german) } ?: "–"}", fontWeight = FontWeight.Bold)
+        val last = adv?.takeIf { it.savedCrankVoltage > 0f }
+        Text("${tr("Letzter Startvorgang", "Last start")}: ${last?.let { crankRatingName(it.crankStatus, german) + " (%.2f V)".format(Locale.US, it.savedCrankVoltage) } ?: "–"}")
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
+        }
     }
 }
 
 @Composable
 private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String) {
-    Box(Modifier.fillMaxWidth().height(245.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(220.dp)) {
+    Box(Modifier.fillMaxWidth().fillMaxHeight(), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(190.dp)) {
             val stroke = 18.dp.toPx()
             val inset = stroke / 2f
             val arcSize = Size(size.width - stroke, size.height - stroke)
@@ -460,9 +476,8 @@ private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String) {
 
 @Composable
 private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, german: Boolean) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color.Black), modifier = Modifier.fillMaxWidth().height(210.dp)) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color.Black), modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(10.dp)) {
-            Text(if (german) "Spannungsverlauf · letzte 5 min" else "Voltage · last 5 min", color = Color.LightGray)
             Canvas(Modifier.fillMaxSize()) {
                 val left = 38.dp.toPx(); val top = 12.dp.toPx(); val right = size.width - 8.dp.toPx(); val bottom = size.height - 24.dp.toPx()
                 val minV = 9f; val maxV = 16f; val end = newestTime ?: System.currentTimeMillis(); val start = end - FIVE_MINUTES_MS
@@ -472,6 +487,10 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
                     val y = bottom - ((level - minV) / (maxV - minV)) * (bottom - top)
                     drawLine(Color.DarkGray, Offset(left, y), Offset(right, y), 1.dp.toPx())
                     drawContext.canvas.nativeCanvas.drawText("${level.toInt()}V", 2.dp.toPx(), y + 3.dp.toPx(), paint)
+                }
+                listOf(0, 1, 2, 3, 4, 5).forEach { minute ->
+                    val x = left + (right - left) * minute / 5f
+                    drawLine(Color.DarkGray, Offset(x, top), Offset(x, bottom), 1.dp.toPx())
                 }
                 listOf(0, 2, 4).forEach { minute ->
                     val tick = start + minute * 60_000L
