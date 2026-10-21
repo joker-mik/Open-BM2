@@ -413,7 +413,9 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
 private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
     val preferred = vm.preferredAddress
-    val measurement = state.latestMeasurement(preferred)
+    val retained by vm.retainedMeasurement.collectAsState()
+    val liveMeasurement = state.latestMeasurement(preferred)
+    val measurement = if (liveMeasurement != null && liveMeasurement.receivedAtMillis >= (retained?.receivedAtMillis ?: 0L)) liveMeasurement else retained
     val adv = state.advertisement.takeIf { state.advertisementAddress.equals(preferred, ignoreCase = true) }
     val voltage = measurement?.voltage
     val soc = measurement?.soc
@@ -423,32 +425,12 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
     val voltagePoints by vm.voltageTrends.collectAsState()
 
     LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("${tr("Letzte Aktualisierung", "Last update")}: ${updatedAt?.let(::formatDate) ?: "–"}", color = Color.LightGray, fontSize = 13.sp) }
+        item { Text("${tr("Letzte Messung", "Last measurement")}: ${updatedAt?.let(::formatDate) ?: "–"}", color = Color.LightGray, fontSize = 13.sp) }
         item { BatteryGauge(voltage, soc, batteryType?.let { batteryTypeName(it, german) } ?: "–") }
         item { Text("${tr("Zustand", "Condition")}: ${status?.let { overviewStatusName(it, german) } ?: "–"}", fontWeight = FontWeight.Bold) }
         item {
             val last = adv?.takeIf { it.savedCrankVoltage > 0f }
             Text("${tr("Letzter Startvorgang", "Last start")}: ${last?.let { crankRatingName(it.crankStatus, german) + " (%.2f V)".format(Locale.US, it.savedCrankVoltage) } ?: "–"}")
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text(status?.let { overviewStatusName(it, german) } ?: tr("Warte auf Daten", "Waiting for data"), fontSize = 21.sp, fontWeight = FontWeight.Bold, color = status?.let(::statusColor) ?: Color.LightGray)
-                        Text("${tr("Batterietyp", "Battery type")}: ${batteryType?.let { batteryTypeName(it, german) } ?: "–"}", color = Color.LightGray)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        measurement?.let {
-                            Text(
-                                if (it.source == MeasurementSource.LIVE) tr("Messung", "Measurement") else tr("Funksignal", "Broadcast"),
-                                color = if (it.source == MeasurementSource.LIVE) Good else Accent,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        if (status == 4) Text(tr("Wird geladen…", "Charging…"), color = Good, fontSize = 13.sp)
-                    }
-                }
-            }
         }
         item { VoltageTrendChart(voltagePoints.toList(), updatedAt, german) }
     }

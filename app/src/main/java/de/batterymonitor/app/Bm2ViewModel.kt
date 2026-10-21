@@ -77,6 +77,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     val batterySaveCompleted = _batterySaveCompleted.asStateFlow()
 
     val state = client.state
+    private val _retainedMeasurement = MutableStateFlow(loadRetainedMeasurement())
+    val retainedMeasurement = _retainedMeasurement.asStateFlow()
     private val _voltageTrends = MutableStateFlow<List<VoltagePoint>>(emptyList())
     val voltageTrends = _voltageTrends.asStateFlow()
     private var trendAddress: String? = null
@@ -148,6 +150,14 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 cachePreferredMetadata(s)
                 val sample = s.latestMeasurement(preferredAddress)
                 if (sample != null) {
+                    if (sample.receivedAtMillis > (_retainedMeasurement.value?.receivedAtMillis ?: 0L)) {
+                        _retainedMeasurement.value = sample
+                        preferredAddress?.let { address ->
+                            prefs.edit().putString("last_measurement_" + address.uppercase(Locale.ROOT),
+                                JSONObject().put("voltage", sample.voltage.toDouble()).put("soc", sample.soc)
+                                    .put("status", sample.status).put("time", sample.receivedAtMillis).toString()).apply()
+                        }
+                    }
                     if (!preferredAddress.equals(trendAddress, true)) {
                         trendAddress = preferredAddress
                         _voltageTrends.value = emptyList()
@@ -249,6 +259,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val existingPtype = if (sameDevice) preferredPtype else null
 
         savePreferredDevice(device.address, device.name)
+        _retainedMeasurement.value = loadRetainedMeasurement()
         client.selectPassiveDevice(device.address, device.name, device.advertisement, device.advertisementReceivedAtMillis)
         publishBackgroundSnapshot()
 
@@ -277,6 +288,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun selectKnownDevice(device: KnownDevice) {
         if (_batterySaveInProgress.value) return
         savePreferredDevice(device.address, device.bluetoothName)
+        _retainedMeasurement.value = loadRetainedMeasurement()
         val cached = BackgroundScanReceiver.loadSnapshot(getApplication(), device.address)
         client.selectPassiveDevice(device.address, device.bluetoothName, cached?.advertisement, cached?.receivedAtMillis)
         publishBackgroundSnapshot()
@@ -646,6 +658,13 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         _knownDevices.value = knownDeviceStore.upsertSelected(address, bluetoothName, prefs.getString(KEY_DEVICE_DISPLAY_NAME, null))
         BackgroundBleMonitor.startForKnownDevices(getApplication())
     }
+
+    private fun loadRetainedMeasurement(): de.batterymonitor.app.ble.DisplayMeasurement? = runCatching {
+        val address = preferredAddress ?: return@runCatching null
+        val json = JSONObject(prefs.getString("last_measurement_" + address.uppercase(Locale.ROOT), null) ?: return@runCatching null)
+        de.batterymonitor.app.ble.DisplayMeasurement(json.getDouble("voltage").toFloat(), json.getInt("soc"),
+            json.getInt("status"), json.getLong("time"), de.batterymonitor.app.ble.MeasurementSource.ADVERTISEMENT)
+    }.getOrNull()
 
     private fun publishBackgroundSnapshot() {
         val preferred = preferredAddress ?: return
