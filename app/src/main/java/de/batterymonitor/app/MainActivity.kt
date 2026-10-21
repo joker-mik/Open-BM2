@@ -13,6 +13,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +54,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -98,7 +101,6 @@ private val Bad = Color(0xFFFF625A)
 private val Orange = Color(0xFFFF6A00)
 private const val FIVE_MINUTES_MS = 5 * 60 * 1000L
 
-private data class VoltagePoint(val timeMillis: Long, val voltage: Float)
 private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, LANGUAGE, EXPORT }
 private enum class HistoryType { ALL, EVENTS, STARTS, STOPS }
 
@@ -225,26 +227,11 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                         }
                     },
                     actions = {
-                        if (vm.preferredAddress != null || state.connected) {
-                            TextButton(
-                                onClick = {
-                                    when {
-                                        state.connected -> vm.disconnect()
-                                        state.connecting -> Unit
-                                        else -> vm.connectPreferred()
-                                    }
-                                },
-                                enabled = !state.connecting && !batterySaving,
-                            ) {
-                                Text(
-                                    when {
-                                        state.connected -> tr("Trennen", "Disconnect")
-                                        state.connecting -> tr("Verbinde…", "Connecting…")
-                                        else -> tr("Verbinden", "Connect")
-                                    },
-                                    color = if (batterySaving || state.connecting) Color.Gray else if (state.connected) Warn else Accent,
-                                )
-                            }
+                        if (drawerPage == DrawerPage.NONE) {
+                            val lastSeen = state.lastSeenAtMillis ?: 0L
+                            val found = vm.preferredAddress != null && System.currentTimeMillis() - lastSeen in 0..90_000L
+                            Text(if (found) "●" else "○", color = if (found) Good else Color.Gray, fontSize = 27.sp,
+                                modifier = Modifier.padding(horizontal = 18.dp))
                         }
                     },
                 )
@@ -433,20 +420,16 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
     val status = measurement?.status
     val updatedAt = measurement?.receivedAtMillis
     val batteryType = state.latestBatteryType(preferred) ?: vm.preferredBatteryType
-    val voltagePoints = remember(preferred) { mutableStateListOf<VoltagePoint>() }
-    var detailsExpanded by remember(preferred) { mutableStateOf(false) }
-
-    LaunchedEffect(updatedAt, voltage) {
-        if (updatedAt != null && voltage != null && voltagePoints.lastOrNull()?.timeMillis != updatedAt) {
-            voltagePoints += VoltagePoint(updatedAt, voltage)
-            val cutoff = updatedAt - FIVE_MINUTES_MS
-            while (voltagePoints.isNotEmpty() && voltagePoints.first().timeMillis < cutoff) voltagePoints.removeAt(0)
-        }
-    }
+    val voltagePoints by vm.voltageTrends.collectAsState()
 
     LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("${tr("Letzte Aktualisierung", "Last update")}: ${updatedAt?.let(::formatDate) ?: "–"}", color = Color.LightGray, fontSize = 13.sp) }
-        item { BatteryGauge(voltage, soc) }
+        item { BatteryGauge(voltage, soc, batteryType?.let { batteryTypeName(it, german) } ?: "–") }
+        item { Text("${tr("Zustand", "Condition")}: ${status?.let { overviewStatusName(it, german) } ?: "–"}", fontWeight = FontWeight.Bold) }
+        item {
+            val last = adv?.takeIf { it.savedCrankVoltage > 0f }
+            Text("${tr("Letzter Startvorgang", "Last start")}: ${last?.let { crankRatingName(it.crankStatus, german) + " (%.2f V)".format(Locale.US, it.savedCrankVoltage) } ?: "–"}")
+        }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -467,25 +450,12 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
                 }
             }
         }
-        if (adv != null) item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth().clickable { detailsExpanded = !detailsExpanded }) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(if (detailsExpanded) tr("Details ausblenden", "Hide details") else tr("Details anzeigen", "Show details"), fontWeight = FontWeight.Bold)
-                    if (detailsExpanded) {
-                        Text("MAC: ${state.advertisementAddress ?: vm.preferredAddress ?: "–"}", color = Color.LightGray)
-                        Text("${tr("Startbezogener Wert", "Start-related value")}: %.2f V".format(Locale.US, adv.savedCrankVoltage), color = Color.LightGray)
-                        Text("${tr("Startbewertung", "Start rating")}: ${adv.crankStatus}", color = Color.LightGray)
-                        Text(tr("Firmware nur per GATT", "Firmware via GATT only"), color = Color.Gray, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
         item { VoltageTrendChart(voltagePoints.toList(), updatedAt, german) }
     }
 }
 
 @Composable
-private fun BatteryGauge(voltage: Float?, soc: Int?) {
+private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String) {
     Box(Modifier.fillMaxWidth().height(245.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(220.dp)) {
             val stroke = 18.dp.toPx()
@@ -501,6 +471,7 @@ private fun BatteryGauge(voltage: Float?, soc: Int?) {
                 Text(soc?.let { "$it %" } ?: "-- %", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Good)
                 Text("SOC", color = Color.LightGray, fontSize = 13.sp)
             }
+            Text(batteryType, color = Color.LightGray, fontSize = 13.sp)
         }
     }
 }
@@ -520,6 +491,12 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
                     drawLine(Color.DarkGray, Offset(left, y), Offset(right, y), 1.dp.toPx())
                     drawContext.canvas.nativeCanvas.drawText("${level.toInt()}V", 2.dp.toPx(), y + 3.dp.toPx(), paint)
                 }
+                listOf(0, 2, 4).forEach { minute ->
+                    val tick = start + minute * 60_000L
+                    val x = left + (right - left) * minute / 5f
+                    val label = java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(tick))
+                    drawContext.canvas.nativeCanvas.drawText(label, x - 13.dp.toPx(), size.height - 3.dp.toPx(), paint)
+                }
                 if (visible.isEmpty()) return@Canvas
                 val path = Path()
                 visible.forEachIndexed { index, point ->
@@ -535,29 +512,41 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
 
 @Composable
 private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
-    fun tr(de: String, en: String) = if (german) de else en
-    val stored by vm.crankHistory.collectAsState()
-    LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = vm::readCrankTest, enabled = state.connected && !state.crankLoading, modifier = Modifier.weight(1f)) { Text(tr("Starttest lesen", "Read crank test")) }
-                if (!state.connected) OutlinedButton(onClick = vm::connectPreferred, modifier = Modifier.weight(1f)) { Text(tr("Verbinden", "Connect")) }
-            }
-        }
-        if (state.crankLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        if (stored.isEmpty()) item { Text(tr("Noch keine Startkurven lokal gespeichert.", "No crank curves saved locally yet."), color = Color.LightGray) }
-        items(stored) { item ->
-            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("${tr("BM2-Bewertung", "BM2 rating")} ${item.status}", color = if (item.status == 1) Good else Warn, fontWeight = FontWeight.Bold)
-                    Text("${tr("BM2-Startwert", "BM2 start value")}: %.2f V".format(Locale.US, item.crankVoltage), fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                    Text("${tr("Tiefster Kurvenwert", "Curve minimum")}: ${item.curveMinimum?.let { "%.2f V".format(Locale.US, it) } ?: "–"}")
-                    Text(formatDate(item.fetchedAtMillis), color = Color.Gray, fontSize = 12.sp)
-                    if (item.curve.size >= 2) MiniLineChart(item.curve, 6f, 15f)
+    val all by vm.crankHistory.collectAsState()
+    val stored = all.filter { it.deviceAddress.equals(vm.preferredAddress, ignoreCase = true) }.take(5)
+    val pager = rememberPagerState(pageCount = { stored.size.coerceAtLeast(1) })
+    LaunchedEffect(vm.preferredAddress) { if (!state.connected && !state.connecting) vm.connectPreferred() }
+    LaunchedEffect(state.connected, state.connectionGeneration) {
+        if (state.connected && state.deviceAddress.equals(vm.preferredAddress, true)) vm.readCrankTest()
+    }
+    Column(Modifier.fillMaxSize().padding(pad).background(AppBlack).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(if (german) "Letzte Startvorgänge" else "Recent starts", fontWeight = FontWeight.Bold, fontSize = 21.sp)
+        if (state.crankLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (stored.isEmpty()) {
+            Text(if (german) "Noch keine Startkurven gespeichert. Beim Öffnen wird der letzte Start vom BM2 gelesen." else "No starts saved yet. The last start is read when opening this tab.", color = Color.LightGray)
+        } else {
+            Text("${pager.currentPage + 1} / ${stored.size}  ·  ←  →", color = Color.LightGray)
+            HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth()) { index ->
+                val item = stored[index]
+                Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(crankRatingName(item.status, german), color = if (item.status == 1) Good else Warn, fontWeight = FontWeight.Bold)
+                        Text("%.2f V".format(Locale.US, item.crankVoltage), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                        Text("${if (german) "Kurvenminimum" else "Curve minimum"}: ${item.curveMinimum?.let { "%.2f V".format(Locale.US, it) } ?: "–"}")
+                        Text(formatDate(item.fetchedAtMillis), color = Color.Gray)
+                        if (item.curve.size >= 2) MiniLineChart(item.curve, 6f, 15f)
+                    }
                 }
             }
         }
     }
+}
+
+private fun crankRatingName(status: Int, german: Boolean): String = when (status) {
+    1 -> if (german) "Start in Ordnung" else "Start OK"
+    2 -> if (german) "Schwacher Start" else "Weak start"
+    0 -> if (german) "Keine Bewertung" else "No rating"
+    else -> if (german) "Startbewertung $status" else "Start rating $status"
 }
 
 @Composable

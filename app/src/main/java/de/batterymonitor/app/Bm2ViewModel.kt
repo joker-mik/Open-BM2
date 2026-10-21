@@ -18,6 +18,7 @@ import de.batterymonitor.app.ble.BatteryMonitorBleClient
 import de.batterymonitor.app.ble.BatteryMonitorState
 import de.batterymonitor.app.ble.ScanDevice
 import de.batterymonitor.app.ble.latestBatteryType
+import de.batterymonitor.app.ble.latestMeasurement
 import de.batterymonitor.app.protocol.Bm2Protocol
 import de.batterymonitor.app.protocol.CrankTestInfo
 import kotlinx.coroutines.CancellationException
@@ -76,6 +77,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     val batterySaveCompleted = _batterySaveCompleted.asStateFlow()
 
     val state = client.state
+    private val _voltageTrends = MutableStateFlow<List<VoltagePoint>>(emptyList())
+    val voltageTrends = _voltageTrends.asStateFlow()
+    private var trendAddress: String? = null
 
     private val backgroundListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == BackgroundScanReceiver.KEY_SNAPSHOT_REVISION || key == "time") publishBackgroundSnapshot()
@@ -142,6 +146,17 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 refreshSettingsIfNeeded(s)
 
                 cachePreferredMetadata(s)
+                val sample = s.latestMeasurement(preferredAddress)
+                if (sample != null) {
+                    if (!preferredAddress.equals(trendAddress, true)) {
+                        trendAddress = preferredAddress
+                        _voltageTrends.value = emptyList()
+                    }
+                    if (_voltageTrends.value.lastOrNull()?.timeMillis != sample.receivedAtMillis) {
+                        val cutoff = sample.receivedAtMillis - 300_000L
+                        _voltageTrends.value = (_voltageTrends.value + VoltagePoint(sample.receivedAtMillis, sample.voltage)).filter { it.timeMillis >= cutoff }.takeLast(600)
+                    }
+                }
 
                 val crank = s.crankTest
                 if (crank != null && crank.rawHex.isNotBlank() && crank.rawHex != lastCrankRaw) {
@@ -564,7 +579,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             curveMinimum = info.curveMinimum,
             rawHex = info.rawHex,
         )
-        val updated = (listOf(item) + old).take(5)
+        val updated = (listOf(item) + old).groupBy { it.deviceAddress?.uppercase(Locale.ROOT) }.values.flatMap { it.take(5) }.sortedByDescending { it.fetchedAtMillis }
         persistCrankHistory(updated)
         _crankHistory.value = updated
     }
@@ -590,12 +605,12 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     ),
                 )
             }
-        }.take(5)
+        }
     }.getOrDefault(emptyList())
 
     private fun persistCrankHistory(items: List<StoredCrankTest>) {
         val array = JSONArray()
-        items.take(5).forEach { item ->
+        items.forEach { item ->
             val curve = JSONArray()
             item.curve.forEach { curve.put(it.toDouble()) }
             array.put(
