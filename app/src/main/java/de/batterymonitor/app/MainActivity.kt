@@ -497,8 +497,10 @@ private fun BatteryGauge(voltage: Float?, soc: Int?) {
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(voltage?.let { "%.2f V".format(Locale.US, it) } ?: "--.-- V", fontSize = 42.sp, fontWeight = FontWeight.Bold)
-            Text(soc?.let { "$it %" } ?: "-- %", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Good)
-            Text("SOC", color = Color.LightGray, fontSize = 13.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(soc?.let { "$it %" } ?: "-- %", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Good)
+                Text("SOC", color = Color.LightGray, fontSize = 13.sp)
+            }
         }
     }
 }
