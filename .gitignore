@@ -6,3 +6,11 @@ build/
 *.iml
 .DS_Store
 captures/
+
+# Never commit signing keys or local signing configuration.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+.signing/
