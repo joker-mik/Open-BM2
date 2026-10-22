@@ -60,6 +60,7 @@ internal fun BatteryMonitorState.forDevice(address: String, name: String? = devi
         deviceAddress = address,
         deviceName = name,
         devices = devices,
+        discoveredDeviceAddresses = discoveredDeviceAddresses,
         deviceLastSeenAtMillis = deviceLastSeenAtMillis,
         deviceAdvertisementReceivedAtMillis = deviceAdvertisementReceivedAtMillis,
         lastSeenAtMillis = deviceLastSeenAtMillis[address.uppercase(java.util.Locale.ROOT)],

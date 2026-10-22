@@ -41,6 +41,10 @@ import kotlin.math.roundToInt
 
 data class BatteryMonitorState(
     val scanning: Boolean = false,
+    // Only a user-initiated all-device discovery scan, not passive selected-device monitoring.
+    val discoveryScanning: Boolean = false,
+    // Addresses seen by the latest explicit discovery, retained after it finishes.
+    val discoveredDeviceAddresses: Set<String> = emptySet(),
     val connecting: Boolean = false,
     val connected: Boolean = false,
     val deviceName: String? = null,
@@ -152,7 +156,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         override fun onScanFailed(errorCode: Int) {
             handler.post {
                 if (generation == discoveryScanGeneration) {
-                    _state.value = _state.value.copy(scanning = false, statusText = "Scanfehler: $errorCode")
+                    _state.value = _state.value.copy(scanning = false, discoveryScanning = false, statusText = "Scanfehler: $errorCode")
                 }
             }
         }
@@ -219,6 +223,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         val withSample = if (acceptedAdv != null) old.withAdvertisement(device.address, acceptedAdv, receivedAt) else old
         _state.value = withSample.copy(
             devices = merged,
+            discoveredDeviceAddresses = if (isBm2 && old.discoveryScanning) old.discoveredDeviceAddresses + addressKey else old.discoveredDeviceAddresses,
             scanResultCount = resultCount,
             scanBm2Count = bm2Count,
             deviceLastSeenAtMillis = lastSeen.filterKeys { key -> merged.any { it.address.equals(key, true) } },
@@ -241,7 +246,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
         val bt = adapter
         if (bt == null || !runCatching { bt.isEnabled }.getOrDefault(false)) {
-            _state.value = _state.value.copy(scanning = false, statusText = "Bluetooth ist ausgeschaltet")
+            _state.value = _state.value.copy(scanning = false, discoveryScanning = false, statusText = "Bluetooth ist ausgeschaltet")
             return
         }
         val scanner = runCatching { bt.bluetoothLeScanner }.getOrNull() ?: run {
@@ -263,6 +268,8 @@ class BatteryMonitorBleClient(private val context: Context) {
         val old = preferredAddress?.let { _state.value.forDevice(it) } ?: _state.value
         _state.value = old.copy(
             scanning = true,
+            discoveryScanning = preferredAddress == null,
+            discoveredDeviceAddresses = if (preferredAddress == null) emptySet() else old.discoveredDeviceAddresses,
             // Do not blank the previous discovery result while a refresh is in
             // progress. The OEM app keeps the last card visible until the refresh
             // has conclusively finished.
@@ -293,7 +300,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         runCatching {
             scanner.startScan(filters, settings, callback)
         }.onFailure { error ->
-            _state.value = _state.value.copy(scanning = false, statusText = "Scan konnte nicht gestartet werden: ${error.message ?: error.javaClass.simpleName}")
+            _state.value = _state.value.copy(scanning = false, discoveryScanning = false, statusText = "Scan konnte nicht gestartet werden: ${error.message ?: error.javaClass.simpleName}")
             return
         }
 
@@ -341,7 +348,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         scanCallback = null
         discoveryScanGeneration += 1
         if (callback != null && hasBlePermissions()) runCatching { adapter?.bluetoothLeScanner?.stopScan(callback) }
-        _state.value = _state.value.copy(scanning = false)
+        _state.value = _state.value.copy(scanning = false, discoveryScanning = false)
     }
 
     @SuppressLint("MissingPermission")
