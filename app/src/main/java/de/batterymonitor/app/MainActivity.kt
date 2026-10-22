@@ -111,7 +111,7 @@ private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, L
 private enum class HistoryType { ALL, EVENTS, STARTS, STOPS }
 
 class MainActivity : ComponentActivity() {
-    private val bm2ViewModel: Bm2ViewModel by viewModels()
+    private val bm2ViewModel: Bm2ViewModel by viewmodelsPlaceholder()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -354,7 +354,7 @@ private fun SettingsScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pa
                         Button(onClick = vm::readFirmware) { Text(tr("Firmware lesen", "Read firmware")) }
                     } else Text(tr("Firmware: Verbindung erforderlich", "Firmware: connection required"), color = Color.Gray)
                     Text("History: ${state.history.size}")
-                    state.historyLastUpdatedMillis?.let { Text("${tr("Stand", "Updated")} ${formatDate(it)}", color = Color.LightGray) }
+                    state.historyLastUpdatedMillis?.let { Text("${tr("Stand", "Updated")}: ${formatDate(it)}", color = Color.LightGray) }
                 }
             }
         }
@@ -697,7 +697,7 @@ private fun CrankingVoltageChart(values: List<Float>, modifier: Modifier = Modif
         val path = Path()
         values.forEachIndexed { i, value ->
             val x = left + (right - left) * i / max(1, values.lastIndex).toFloat()
-            val y = bottom - (value.coerceIn(minV, maxV) - minV) / (maxV - minV) * (bottom - top)
+            val y = bottom - (value.coerceIn(minV, maxV) - minV) / (maxV - minV)) * (bottom - top)
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         drawPath(path, Good, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
@@ -750,27 +750,7 @@ private fun ChargeScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Padd
 
 @Composable
 private fun TripsScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
-    fun tr(de: String, en: String) = if (german) de else en
-    val trips = vm.trips()
-    val dayFormat = SimpleDateFormat("yyyy/MM/dd", Locale.getDefault())
-    val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
-    val grouped = trips.groupBy { dayFormat.format(Date(it.startMillis)) }
-    LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-        item {
-            Text(tr("Aus Start/Stop-Ereignissen der 2-Minuten-History abgeleitet; Zeiten sind näherungsweise.", "Derived from 2-minute history start/stop events; times are approximate."), color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
-        }
-        if (trips.isEmpty()) item { Text(tr("Noch keine Fahrten ableitbar.", "No trips available yet."), modifier = Modifier.padding(20.dp), color = Color.LightGray) }
-        grouped.forEach { (day, dayTrips) ->
-            item { Box(Modifier.fillMaxWidth().background(Orange).padding(horizontal = 18.dp, vertical = 8.dp)) { Text(day, fontSize = 20.sp, fontWeight = FontWeight.Bold) } }
-            items(dayTrips) { trip ->
-                Column(Modifier.fillMaxWidth().background(Color(0xFF303030)).padding(horizontal = 22.dp, vertical = 16.dp)) {
-                    Text("${tr("Ende", "End")}: ${timeFormat.format(Date(trip.endMillis))}", fontSize = 20.sp)
-                    Text("${tr("Start", "Start")}: ${timeFormat.format(Date(trip.startMillis))}", fontSize = 20.sp)
-                    Text("${tr("Dauer", "Duration")}: ${trip.durationMinutes} ${tr("Min", "min")}", fontSize = 20.sp)
-                }
-            }
-        }
-    }
+    TripLogScreen(vm, pad, german)
 }
 
 @Composable
