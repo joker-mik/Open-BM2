@@ -3,6 +3,8 @@ package de.batterymonitor.app.protocol
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class Bm2ProtocolTest {
@@ -122,6 +124,36 @@ class Bm2ProtocolTest {
     }
 
     @Test
+    fun `E6 header value and device rating stay independent of the raw curve minimum`() {
+        // Regression for the documented 10.47 V header / 9.46 V minimum case.
+        val parsed = requireNotNull(Bm2Protocol.parseCrankTest(hex("F4 FF 00 00 41 71 4F 63 B2 FF FE FE")))
+        assertEquals(10.47f, parsed.crankVoltage, 0.001f)
+        assertEquals(9.46f, requireNotNull(parsed.curveMinimum), 0.001f)
+        assertEquals(1, parsed.status)
+        assertEquals(listOf(12.70f, 9.46f), parsed.curve)
+    }
+
+    @Test
+    fun `an incomplete E6 transfer is never a confirmed saved start`() {
+        val complete = hex("F4 FF 00 01 38 02 4F 63 80 FF FE FE")
+        for (length in 0 until complete.size) {
+            assertNull("Partial transfer of $length bytes", Bm2Protocol.parseCrankTest(complete.copyOf(length)))
+        }
+        assertNotNull(Bm2Protocol.parseCrankTest(complete))
+    }
+
+    @Test
+    fun `repeat E6 reads with advanced age block identify the same saved result`() {
+        val first = "f4ff000138024f6380fffefe"
+        val repeated = "f4ff000238024f6380fffefe"
+        assertEquals(Bm2Protocol.crankResultKey(first), Bm2Protocol.crankResultKey(repeated))
+        assertNotEquals(Bm2Protocol.crankResultKey(first), Bm2Protocol.crankResultKey("f4ff000238124f6380fffefe"))
+        assertNotEquals(Bm2Protocol.crankResultKey(first), Bm2Protocol.crankResultKey("f4ff000138024f6381fffefe"))
+        assertNull(Bm2Protocol.crankResultKey("advertisement"))
+        assertNull(Bm2Protocol.crankResultKey(first.dropLast(6)))
+    }
+
+    @Test
     fun `corrects crank age using 25 Hz time fields`() {
         val live = LiveData(12.5f, 1, 99, timeB = 745, timeC = 1545)
         assertEquals(88.0f, Bm2Protocol.estimatedCrankAgeSeconds(1, live)!!, 0.01f)
@@ -143,3 +175,4 @@ class Bm2ProtocolTest {
         .map { it.toInt(16).toByte() }
         .toByteArray()
 }
+

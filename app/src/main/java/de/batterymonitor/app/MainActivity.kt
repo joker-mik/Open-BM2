@@ -16,9 +16,16 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,8 +34,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -75,13 +84,30 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import de.batterymonitor.app.ble.BatteryMonitorState
+import de.batterymonitor.app.ble.CrankMeasurementSource
 import de.batterymonitor.app.ble.MeasurementSource
 import de.batterymonitor.app.ble.ScanDevice
+import de.batterymonitor.app.ble.batteryChemistryLabel
+import de.batterymonitor.app.ble.batteryStatusLabel
+import de.batterymonitor.app.ble.crankStatusLabel
 import de.batterymonitor.app.ble.latestBatteryType
 import de.batterymonitor.app.ble.latestMeasurement
 import de.batterymonitor.app.protocol.Bm2Protocol
@@ -301,7 +327,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerPage.LANGUAGE -> LanguageScreen(vm, pad, languageMode, german)
                 DrawerPage.EXPORT -> ExportScreen(vm, pad, german)
                 DrawerPage.NONE -> when (page) {
-                    0 -> VoltageScreen(state, vm, pad, german)
+                    0 -> VoltageScreen(state, vm, pad, german) { page = 1 }
                     1 -> CrankScreen(state, vm, pad, german)
                     2 -> ChargeScreen(state, vm, pad, german)
                     3 -> TripsScreen(vm, pad, german)
@@ -423,13 +449,13 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
 }
 
 @Composable
-private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
+private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean, openStart: () -> Unit) {
     fun tr(de: String, en: String) = if (german) de else en
     val preferred = vm.preferredAddress
     val retained by vm.retainedMeasurement.collectAsState()
     val liveMeasurement = state.latestMeasurement(preferred)
     val measurement = if (liveMeasurement != null && liveMeasurement.receivedAtMillis >= (retained?.receivedAtMillis ?: 0L)) liveMeasurement else retained
-    val adv = state.advertisement.takeIf { state.advertisementAddress.equals(preferred, ignoreCase = true) }
+    val lastStart by vm.lastCrankMeasurement.collectAsState()
     val voltage = measurement?.voltage
     val soc = measurement?.soc
     val status = measurement?.status
@@ -437,44 +463,103 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
     val batteryType = state.latestBatteryType(preferred) ?: vm.preferredBatteryType
     val voltagePoints by vm.voltageTrends.collectAsState()
 
-    Column(
-        Modifier.fillMaxSize().padding(pad).background(AppBlack).padding(horizontal = 18.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Text("${tr("Letzte Messung", "Last measurement")}: ${updatedAt?.let(::formatDate) ?: "–"}", color = Color.LightGray, fontSize = 12.sp)
-        Box(Modifier.weight(1.2f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            BatteryGauge(voltage, soc, batteryType?.let { batteryTypeName(it, german) } ?: "–")
-        }
-        Text("${tr("Zustand", "Condition")}: ${status?.let { overviewStatusName(it, german) } ?: "–"}", fontWeight = FontWeight.Bold)
-        val last = adv?.takeIf { it.savedCrankVoltage > 0f }
-        Text("${tr("Letzter Startvorgang", "Last start")}: ${last?.let { crankRatingName(it.crankStatus, german) + " (%.2f V)".format(Locale.US, it.savedCrankVoltage) } ?: "–"}")
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxSize().padding(pad).background(AppBlack).padding(horizontal = 18.dp, vertical = 8.dp)) {
+        // Reserve the gauge's actual height; all spare space belongs to the chart.
+        // Scroll on short displays or with large system text instead of clipping data.
+        val contentHeight = maxOf(maxHeight, 480.dp * fontScale.coerceIn(1f, 2f))
+        val diameter = minOf(maxWidth, 230.dp, contentHeight * 0.42f)
+        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().height(contentHeight), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${tr("Letzte Messung", "Last measurement")}: ${updatedAt?.let(::formatDate) ?: "–"}", color = Color.LightGray, fontSize = 12.sp)
+                BatteryGauge(
+                    voltage = voltage,
+                    soc = soc,
+                    batteryType = batteryType?.let { batteryChemistryLabel(it, german) } ?: "–",
+                    diameter = diameter,
+                    german = german,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+                Text(
+                    "${tr("Zustand", "Condition")}: ${status?.let { batteryStatusLabel(it, german) } ?: "–"}",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                )
+                Column(Modifier.fillMaxWidth().clickable(onClick = openStart).padding(vertical = 4.dp)) {
+                    Text(tr("Letzter Start", "Last start"), color = Color.LightGray, fontSize = 12.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(lastStart?.let { crankStatusLabel(it.status, german) } ?: "–", modifier = Modifier.weight(1f), fontSize = 15.sp)
+                        Text(
+                            lastStart?.let { formatVoltage(it.voltage, german) } ?: "–",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                        )
+                    }
+                    val startNote = when {
+                        lastStart?.source == CrankMeasurementSource.LEGACY_UNCONFIRMED -> tr("Frühere Teilaufzeichnung · erneut abrufen", "Earlier partial recording · read again")
+                        lastStart?.source == CrankMeasurementSource.ADVERTISEMENT -> tr("Vorläufiger Gerätewert · Startdaten öffnen", "Provisional device reading · open start data")
+                        lastStart?.refreshSuggested == true -> tr("Startdaten können abweichen · zum Prüfen öffnen", "Start data may differ · open to check")
+                        else -> null
+                    }
+                    if (startNote != null) {
+                        Text(startNote, color = Warn, fontSize = 11.sp)
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String) {
-    Box(Modifier.fillMaxWidth().fillMaxHeight(), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(190.dp)) {
-            val stroke = 18.dp.toPx()
+private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String, diameter: Dp, german: Boolean, modifier: Modifier = Modifier) {
+    // The open lower fifth of the arc needs no layout space beneath the labels.
+    Box(modifier.width(diameter).height(diameter * 0.9f)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = size.width * 0.075f
             val inset = stroke / 2f
-            val arcSize = Size(size.width - stroke, size.height - stroke)
+            val arcSize = Size(size.width - stroke, size.width - stroke)
             val topLeft = Offset(inset, inset)
             drawArc(Panel2, 135f, 270f, false, topLeft, arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round))
             if (soc != null) drawArc(Good, 135f, 270f * soc.coerceIn(0, 100) / 100f, false, topLeft, arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round))
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(voltage?.let { "%.2f V".format(Locale.US, it) } ?: "--.-- V", fontSize = 42.sp, fontWeight = FontWeight.Bold)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(soc?.let { "$it %" } ?: "-- %", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Good)
-                Text("SOC", color = Color.LightGray, fontSize = 13.sp)
-            }
-            Text(batteryType, color = Color.LightGray, fontSize = 13.sp)
+        Column(
+            Modifier.width(diameter * 0.64f).height(diameter * 0.56f).align(Alignment.TopCenter).offset(y = diameter * 0.22f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+        ) {
+            GaugeLabel(AnnotatedString(voltage?.let { formatVoltage(it, german) } ?: "– V"), (diameter.value * 0.16f).sp, Color.White, FontWeight.Bold)
+            GaugeLabel(
+                buildAnnotatedString {
+                    append(soc?.let { "$it %" } ?: "– %")
+                    withStyle(SpanStyle(fontSize = 0.43.em, color = Color.LightGray)) { append(" SOC") }
+                },
+                (diameter.value * 0.13f).sp,
+                Good,
+                FontWeight.Bold,
+            )
+            GaugeLabel(AnnotatedString(batteryType), 13.sp, Color.LightGray, FontWeight.Normal)
         }
     }
 }
+
+@Composable
+private fun GaugeLabel(text: AnnotatedString, maximumSize: TextUnit, color: Color, weight: FontWeight) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val style = MaterialTheme.typography.bodyLarge.copy(fontSize = maximumSize, fontWeight = weight, textAlign = TextAlign.Center)
+        val available = with(density) { maxWidth.toPx() - 2.dp.toPx() }
+        val measured = measurer.measure(text, style = style, softWrap = false, maxLines = 1)
+        val fittedSize = maximumSize * (available / measured.size.width.coerceAtLeast(1)).coerceIn(0.1f, 1f)
+        Text(text, color = color, style = style.copy(fontSize = fittedSize, lineHeight = fittedSize * 1.15f), maxLines = 1, softWrap = false)
+    }
+}
+
+private fun formatVoltage(voltage: Float, german: Boolean): String =
+    "%.2f V".format(if (german) Locale.GERMANY else Locale.US, voltage)
 
 @Composable
 private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, german: Boolean) {
@@ -518,38 +603,71 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
     val all by vm.crankHistory.collectAsState()
     val stored = all.filter { it.deviceAddress.equals(vm.preferredAddress, ignoreCase = true) }.take(5)
     val pager = rememberPagerState(pageCount = { stored.size.coerceAtLeast(1) })
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(stored.firstOrNull()?.fetchedAtMillis) { pager.scrollToPage(0) }
     LaunchedEffect(vm.preferredAddress) { if (!state.connected && !state.connecting) vm.connectPreferred() }
     LaunchedEffect(state.connected, state.connectionGeneration) {
         if (state.connected && state.deviceAddress.equals(vm.preferredAddress, true)) vm.readCrankTest()
     }
-    Column(Modifier.fillMaxSize().padding(pad).background(AppBlack).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(if (german) "Letzte Startvorgänge" else "Recent starts", fontWeight = FontWeight.Bold, fontSize = 21.sp)
+    Column(Modifier.fillMaxSize().padding(pad).background(AppBlack)) {
         if (state.crankLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (stored.isEmpty()) {
-            Text(if (german) "Noch keine Startkurven gespeichert. Beim Öffnen wird der letzte Start vom BM2 gelesen." else "No starts saved yet. The last start is read when opening this tab.", color = Color.LightGray)
-        } else {
-            Text("${pager.currentPage + 1} / ${stored.size}  ·  ←  →", color = Color.LightGray)
-            HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth()) { index ->
-                val item = stored[index]
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(crankRatingName(item.status, german), color = if (item.status == 1) Good else Warn, fontWeight = FontWeight.Bold)
-                        Text("%.2f V".format(Locale.US, item.crankVoltage), fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                        Text("${if (german) "Kurvenminimum" else "Curve minimum"}: ${item.curveMinimum?.let { "%.2f V".format(Locale.US, it) } ?: "–"}")
-                        Text(formatDate(item.fetchedAtMillis), color = Color.Gray)
-                        if (item.curve.size >= 2) MiniLineChart(item.curve, 6f, 15f)
+            Column(Modifier.weight(1f).fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.Center) {
+                Text(if (german) "Noch kein Start gespeichert" else "No start saved yet", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (german) "Der letzte Start wird beim Verbinden vom BM2 gelesen." else "The last start is read from the BM2 when connected.",
+                    color = Color.LightGray,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                if (!state.connected && !state.connecting) {
+                    OutlinedButton(onClick = vm::connectPreferred, modifier = Modifier.padding(top = 14.dp)) {
+                        Text(if (german) "Verbinden" else "Connect")
                     }
+                } else if (state.connected && !state.crankLoading) {
+                    Text(state.crankStageText, color = Warn, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+                    OutlinedButton(onClick = vm::readCrankTest, modifier = Modifier.padding(top = 8.dp)) {
+                        Text(if (german) "Erneut lesen" else "Read again")
+                    }
+                }
+            }
+        } else {
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                key = { index -> "${stored[index].fetchedAtMillis}:${stored[index].rawHex}:$index" },
+            ) { index ->
+                CrankResultPage(stored[index], german, Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(5) { index ->
+                val available = index < stored.size
+                val selected = available && pager.currentPage == index
+                Box(
+                    Modifier.size(48.dp)
+                        .selectable(selected = selected, enabled = available, role = Role.Tab, onClick = { scope.launch { pager.animateScrollToPage(index) } })
+                        .semantics {
+                            contentDescription = if (german) {
+                                if (available) "Start ${index + 1} von ${stored.size}" else "Start ${index + 1}, noch nicht gespeichert"
+                            } else {
+                                if (available) "Start ${index + 1} of ${stored.size}" else "Start ${index + 1}, not saved yet"
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.size(if (selected) 10.dp else 7.dp)
+                            .background(if (selected) Accent else if (available) Color(0xFF777F89) else Color.Transparent, CircleShape)
+                            .border(1.dp, if (available) Color.Transparent else Color(0xFF39414B), CircleShape),
+                    )
                 }
             }
         }
     }
-}
-
-private fun crankRatingName(status: Int, german: Boolean): String = when (status) {
-    1 -> if (german) "Start in Ordnung" else "Start OK"
-    2 -> if (german) "Schwacher Start" else "Weak start"
-    0 -> if (german) "Keine Bewertung" else "No rating"
-    else -> if (german) "Startbewertung $status" else "Start rating $status"
 }
 
 @Composable
@@ -693,20 +811,6 @@ private fun LineChart(values: List<Float>, minV: Float, maxV: Float, title: Stri
     }
 }
 
-private fun overviewStatusName(status: Int, german: Boolean) = when (status) {
-    1 -> if (german) "Batterie OK" else "Battery OK"
-    2 -> if (german) "Batterie niedrig" else "Battery low"
-    3 -> if (german) "Batterie leer" else "Battery empty"
-    4 -> if (german) "Laden erkannt" else "Charging detected"
-    else -> "Status $status"
-}
-
-private fun statusColor(status: Int) = when (status) { 1, 4 -> Good; 2 -> Warn; 3 -> Bad; else -> Color.LightGray }
-private fun batteryTypeName(type: Int, german: Boolean) = when (type) {
-    1 -> if (german) "Blei" else "Lead-acid"
-    2 -> "AGM"
-    3 -> if (german) "Benutzerdefiniert" else "Custom"
-    else -> if (german) "Unbekannt" else "Unknown"
-}
 private fun formatDate(time: Long): String = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(time))
 private fun formatBytes(bytes: Long): String = if (bytes < 1024 * 1024) "%.1f kB".format(Locale.US, bytes / 1024.0) else "%.1f MB".format(Locale.US, bytes / 1024.0 / 1024.0)
+

@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import de.batterymonitor.app.background.BackgroundBleMonitor
 import de.batterymonitor.app.ble.BatteryMonitorState
 import de.batterymonitor.app.ble.ScanDevice
+import de.batterymonitor.app.ble.batteryChemistryLabel
 import de.batterymonitor.app.ble.latestBatteryType
 import de.batterymonitor.app.ble.latestMeasurement
 import de.batterymonitor.app.protocol.Bm2Protocol
@@ -684,16 +685,16 @@ internal fun BatteryParametersScreen(
         }
         item {
             BatteryTypeButton(
-                text = tr("Blei-Säure Batterie", "Lead-acid battery"),
+                text = batteryChemistryLabel(1, german),
                 selected = selectedType == 1,
                 enabled = editable,
             ) { chooseType(1) }
         }
         item {
-            BatteryTypeButton(text = tr("AGM-Batterie", "AGM battery"), selected = selectedType == 2, enabled = editable) { chooseType(2) }
+            BatteryTypeButton(text = batteryChemistryLabel(2, german), selected = selectedType == 2, enabled = editable) { chooseType(2) }
         }
         item {
-            BatteryTypeButton(text = tr("Benutzerdefinierter Akku", "Custom battery"), selected = selectedType == 3, enabled = editable) { chooseType(3) }
+            BatteryTypeButton(text = batteryChemistryLabel(3, german), selected = selectedType == 3, enabled = editable) { chooseType(3) }
         }
 
         if (selectedType == 3) {
@@ -842,12 +843,8 @@ private fun SocVoltageRow(
     }
 }
 
-private fun batteryTypeShortLabel(type: Int, german: Boolean): String = when (type) {
-    1 -> if (german) "Blei-Säure Batterie" else "Lead-acid battery"
-    2 -> "AGM"
-    3 -> if (german) "Benutzerdefiniert" else "Custom"
-    else -> if (german) "Unbekannt" else "Unknown"
-}
+private fun batteryTypeShortLabel(type: Int, german: Boolean): String = batteryChemistryLabel(type, german)
 
 private fun formatKnownDeviceDate(time: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(time))
+

@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.batterymonitor.app.ble.BatteryMonitorState
+import de.batterymonitor.app.ble.batteryStatusLabel
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -107,13 +108,7 @@ private fun ReValueRow(label: String, value: String, highlight: Boolean = false)
     }
 }
 
-private fun reStatusLabel(status: Int): String = when (status) {
-    1 -> "normal / nicht ladend"
-    2 -> "Batterie niedrig"
-    3 -> "Batterie leer"
-    4 -> "Ladung erkannt"
-    else -> "unbekannt"
-}
+private fun reStatusLabel(status: Int): String = batteryStatusLabel(status, german = true)
 
 private fun reActivityLabel(flag: Int): String = when (flag) {
     0 -> "inaktiv"
@@ -122,3 +117,4 @@ private fun reActivityLabel(flag: Int): String = when (flag) {
 }
 
 private fun formatReClock(timeMillis: Long): String = SimpleDateFormat("HH:mm:ss.SSS", Locale.GERMANY).format(Date(timeMillis))
+

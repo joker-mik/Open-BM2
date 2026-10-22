@@ -82,6 +82,7 @@ data class BatteryMonitorState(
     val historyLastUpdatedMillis: Long? = null,
     val historyFromCache: Boolean = false,
     val crankTest: CrankTestInfo? = null,
+    val crankReceivedAtMillis: Long? = null,
     val crankLoading: Boolean = false,
     val crankReceivedBytes: Int = 0,
     val crankStageText: String = "Bereit",
@@ -116,6 +117,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var crankMode = false
     private var crankGeneration = 0
     private val crankBuffer = ByteArrayOutputStream()
+    private var crankLastReceivedAtMillis: Long? = null
     private var socCurvePart1: ByteArray? = null
     private var socCurvePart2: ByteArray? = null
     private var batteryConfigGeneration = 0L
@@ -587,11 +589,16 @@ class BatteryMonitorBleClient(private val context: Context) {
         crankMode = true; crankGeneration += 1
         val generation = crankGeneration
         crankBuffer.reset()
-        _state.value = _state.value.copy(crankLoading = true, crankTest = null, crankReceivedBytes = 0, crankStageText = "Anfrage gesendet", crankEstimatedAgeSeconds = null, statusText = "Lese letzten Startvorgang …")
-        send(Bm2Protocol.cmdCrankTest)
+        crankLastReceivedAtMillis = null
+        // Keep the last complete result while refreshing; a request is not a measurement.
+        _state.value = _state.value.copy(crankLoading = true, crankReceivedBytes = 0, crankStageText = "Anfrage gesendet", statusText = "Lese letzten Start …")
+        if (!send(Bm2Protocol.cmdCrankTest)) {
+            abortCrank("Startdaten konnten nicht angefordert werden")
+            return
+        }
         handler.postDelayed({
             if (!crankMode || generation != crankGeneration) return@postDelayed
-            val parsed = parseCrankFlexible(crankBuffer.toByteArray())
+            val parsed = Bm2Protocol.parseCrankTest(crankBuffer.toByteArray())
             if (parsed != null) finishCrank(parsed) else abortCrank("Keine gültige Starttest-Antwort innerhalb von 3 s")
         }, CRANK_TIMEOUT_MS)
     }
@@ -773,13 +780,18 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
 
         if (crankMode || plain.indexOfSequence(CRANK_START) >= 0) {
-            if (!crankMode) { crankMode = true; crankGeneration += 1; crankBuffer.reset() }
+            if (!crankMode) {
+                crankMode = true; crankGeneration += 1; crankBuffer.reset(); crankLastReceivedAtMillis = null
+                val generation = crankGeneration
+                handler.postDelayed({
+                    if (crankMode && generation == crankGeneration) abortCrank("Starttest-Antwort unvollständig")
+                }, CRANK_TIMEOUT_MS)
+            }
             crankBuffer.write(plain)
+            crankLastReceivedAtMillis = maxOf(crankLastReceivedAtMillis ?: 0L, receivedAtMillis)
             val received = crankBuffer.size()
             _state.value = _state.value.copy(crankLoading = true, crankReceivedBytes = received, crankStageText = "Antwort empfangen · $received Byte")
             Bm2Protocol.parseCrankTest(crankBuffer.toByteArray())?.let { finishCrank(it); return }
-            val gen = crankGeneration; val size = received
-            handler.postDelayed({ if (crankMode && gen == crankGeneration && crankBuffer.size() == size) parseCrankFlexible(crankBuffer.toByteArray())?.let(::finishCrank) }, CRANK_QUIET_WINDOW_MS)
             return
         }
 
@@ -885,28 +897,14 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     private fun finishCrank(parsed: CrankTestInfo) {
+        val receivedAtMillis = crankLastReceivedAtMillis ?: return
         crankMode = false; crankGeneration += 1; crankBuffer.reset()
+        crankLastReceivedAtMillis = null
         val age = Bm2Protocol.estimatedCrankAgeSeconds(parsed.block, _state.value.live)
-        _state.value = _state.value.copy(crankTest = parsed, crankLoading = false, crankStageText = "Starttest gelesen", crankEstimatedAgeSeconds = age, statusText = "Starttest gelesen")
+        _state.value = _state.value.copy(crankTest = parsed, crankReceivedAtMillis = receivedAtMillis, crankLoading = false, crankStageText = "Starttest gelesen", crankEstimatedAgeSeconds = age, statusText = "Starttest gelesen")
     }
 
-    private fun abortCrank(message: String) { crankMode = false; crankGeneration += 1; crankBuffer.reset(); _state.value = _state.value.copy(crankLoading = false, crankStageText = message, statusText = message) }
-
-    private fun parseCrankFlexible(raw: ByteArray): CrankTestInfo? {
-        Bm2Protocol.parseCrankTest(raw)?.let { return it }
-        val start = raw.indexOfSequence(CRANK_START); if (start < 0) return null
-        var end = raw.size; val trailer = raw.indexOfSequence(TRANSFER_END, start + CRANK_START.size); if (trailer > start) end = trailer
-        while (end > start && raw[end - 1] == 0.toByte()) end--
-        if (end - start < 6) return null
-        val body = raw.copyOfRange(start, end); val hex = Bm2Protocol.toHex(body); if (hex.length < 12) return null
-        return runCatching {
-            val block = hex.substring(4, 8).toInt(16); val crankRaw = hex.substring(8, 11).toInt(16); val status = hex.substring(11, 12).toInt(16)
-            val curve = ArrayList<Float>(); var pos = 12
-            while (pos + 3 <= hex.length) { val v = hex.substring(pos, pos + 3).toInt(16) / 100f; if (v in 4f..18f) curve += v; pos += 3 }
-            if (crankRaw !in 400..1800) return@runCatching null
-            CrankTestInfo(block, crankRaw / 100f, status, curve, curve.minOrNull(), Bm2Protocol.toHex(body))
-        }.getOrNull()
-    }
+    private fun abortCrank(message: String) { crankMode = false; crankGeneration += 1; crankBuffer.reset(); crankLastReceivedAtMillis = null; _state.value = _state.value.copy(crankLoading = false, crankStageText = message, statusText = message) }
 
     private fun requestHistory(count: Int) {
         val safe = count.coerceIn(1, 0xFFFFFF); historyMode = true; historyBuffer.reset()
@@ -1105,6 +1103,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         crankMode = false
         crankGeneration += 1
         crankBuffer.reset()
+        crankLastReceivedAtMillis = null
         batteryConfigGeneration += 1
         firmwareRequestGeneration += 1
         deviceInfoReadPending = false
@@ -1139,7 +1138,6 @@ class BatteryMonitorBleClient(private val context: Context) {
         private const val SETTINGS_TIMEOUT_MS = 8000L
         private const val ALL_HISTORY = Int.MAX_VALUE
         private const val CRANK_TIMEOUT_MS = 3000L
-        private const val CRANK_QUIET_WINDOW_MS = 250L
         private const val BATTERY_WRITE_READBACK_DELAY_MS = 300L
         private const val SOC_WRITE_SPACING_MS = 120L
         private val ACCEPTED_NAMES = setOf("Battery Monitor", "ZX-1689", "Li Battery Monitor")
@@ -1164,3 +1162,4 @@ private fun ByteArray.indexOfSequence(needle: ByteArray, fromIndex: Int = 0): In
     }
     return -1
 }
+

@@ -16,8 +16,11 @@ import de.batterymonitor.app.background.BackgroundBleMonitor
 import de.batterymonitor.app.background.BackgroundScanReceiver
 import de.batterymonitor.app.ble.BatteryMonitorBleClient
 import de.batterymonitor.app.ble.BatteryMonitorState
+import de.batterymonitor.app.ble.CrankMeasurementSource
+import de.batterymonitor.app.ble.DisplayCrankMeasurement
 import de.batterymonitor.app.ble.ScanDevice
 import de.batterymonitor.app.ble.latestBatteryType
+import de.batterymonitor.app.ble.latestCrankMeasurement
 import de.batterymonitor.app.ble.latestMeasurement
 import de.batterymonitor.app.protocol.Bm2Protocol
 import de.batterymonitor.app.protocol.CrankTestInfo
@@ -25,8 +28,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -43,7 +49,11 @@ data class StoredCrankTest(
     val curve: List<Float>,
     val curveMinimum: Float?,
     val rawHex: String,
-)
+    val lastReadAtMillis: Long = fetchedAtMillis,
+) {
+    /** Older builds also persisted partial E6 transfers; keep them without claiming completeness. */
+    val isCompleteE6: Boolean get() = Bm2Protocol.crankResultKey(rawHex) != null
+}
 
 data class TripRecord(
     val startMillis: Long,
@@ -108,6 +118,17 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _crankHistory = MutableStateFlow(loadCrankHistory())
     val crankHistory = _crankHistory.asStateFlow()
+    val lastCrankMeasurement = combine(state, _crankHistory) { snapshot, history ->
+        val address = preferredAddress
+        // Match page 1 of the start pager exactly; confirmation time is not event order.
+        val stored = history.firstOrNull { it.deviceAddress.equals(address, true) }
+        val retained = stored?.takeIf { address != null }?.let {
+            DisplayCrankMeasurement(it.crankVoltage, it.status, it.lastReadAtMillis,
+                if (it.isCompleteE6) CrankMeasurementSource.E6 else CrankMeasurementSource.LEGACY_UNCONFIRMED,
+                requireNotNull(address))
+        }
+        snapshot.latestCrankMeasurement(address, retained)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _languageMode = MutableStateFlow(prefs.getString(KEY_LANGUAGE, LANGUAGE_SYSTEM) ?: LANGUAGE_SYSTEM)
     val languageMode = _languageMode.asStateFlow()
@@ -121,7 +142,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         BackgroundBleMonitor.startForKnownDevices(application)
         publishBackgroundSnapshot()
         viewModelScope.launch {
-            var lastCrankRaw: String? = null
+            var lastCrankReceipt: Pair<String?, Long?>? = null
             var lastLiveAt = client.state.value.liveReceivedAtMillis
             var lastAdvertisementAt = client.state.value.advertisementReceivedAtMillis
             var transportActive = false
@@ -169,9 +190,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val crank = s.crankTest
-                if (crank != null && crank.rawHex.isNotBlank() && crank.rawHex != lastCrankRaw) {
-                    saveCrank(crank)
-                    lastCrankRaw = crank.rawHex
+                val crankReceipt = s.deviceAddress?.uppercase(Locale.ROOT) to s.crankReceivedAtMillis
+                if (crank != null && s.deviceAddress != null && s.crankReceivedAtMillis != null && crankReceipt != lastCrankReceipt &&
+                    s.deviceAddress.equals(preferredAddress, true)) {
+                    saveCrank(crank, requireNotNull(s.deviceAddress), s.crankReceivedAtMillis)
+                    lastCrankReceipt = crankReceipt
                 }
                 if (s.live != null && s.liveReceivedAtMillis != null && s.liveReceivedAtMillis != lastLiveAt && s.deviceAddress.equals(preferredAddress, ignoreCase = true)) {
                     if (isRecentMeasurement(s.liveReceivedAtMillis)) {
@@ -578,12 +601,22 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun openWriter(uri: Uri) = requireNotNull(getApplication<Application>().contentResolver.openOutputStream(uri, "w")).bufferedWriter(Charsets.UTF_8)
 
-    private fun saveCrank(info: CrankTestInfo) {
+    private fun saveCrank(info: CrankTestInfo, address: String, receivedAtMillis: Long) {
+        val key = Bm2Protocol.crankResultKey(info.rawHex) ?: return
         val old = _crankHistory.value
-        if (old.any { it.rawHex == info.rawHex && it.deviceAddress.equals(preferredAddress, ignoreCase = true) }) return
+        val latestIndex = old.indexOfFirst { it.deviceAddress.equals(address, true) }
+        if (latestIndex >= 0 && Bm2Protocol.crankResultKey(old[latestIndex].rawHex) == key) {
+            // A repeated read confirms existing data; it does not invent a new
+            // start or replace the original fetch time shown with that curve.
+            val updated = old.toMutableList()
+            updated[latestIndex] = old[latestIndex].copy(lastReadAtMillis = maxOf(old[latestIndex].lastReadAtMillis, receivedAtMillis))
+            persistCrankHistory(updated)
+            _crankHistory.value = updated
+            return
+        }
         val item = StoredCrankTest(
-            fetchedAtMillis = System.currentTimeMillis(),
-            deviceAddress = preferredAddress,
+            fetchedAtMillis = receivedAtMillis,
+            deviceAddress = address,
             block = info.block,
             crankVoltage = info.crankVoltage,
             status = info.status,
@@ -614,6 +647,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                         curve = curve,
                         curveMinimum = if (o.isNull("curveMinimum")) null else o.optDouble("curveMinimum").toFloat(),
                         rawHex = o.optString("rawHex"),
+                        lastReadAtMillis = o.optLong("lastReadAtMillis", o.optLong("fetchedAtMillis")),
                     ),
                 )
             }
@@ -628,6 +662,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             array.put(
                 JSONObject()
                     .put("fetchedAtMillis", item.fetchedAtMillis)
+                    .put("lastReadAtMillis", item.lastReadAtMillis)
                     .put("deviceAddress", item.deviceAddress.orEmpty())
                     .put("block", item.block)
                     .put("crankVoltage", item.crankVoltage.toDouble())
@@ -716,3 +751,4 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_LANGUAGE = "language_mode"
     }
 }
+

@@ -1,5 +1,14 @@
 # Battery Monitor
 
+## 0.5.0-alpha8 · overview and start display
+
+The overview now fits voltage/SOC inside the gauge and uses the same battery,
+start-status and chemistry labels as the other screens. The latest saved E6
+start result is shared with the start page; advertising is only a provisional
+fallback. The start page uses the full available height for retrieval time,
+a voltage bar with a reference range, and a larger chart with five page dots.
+See [the change and verification notes](docs/UI_START_2026-10-22.md).
+
 ## Reliability update
 
 The `0.5.0-alpha3` changes cover Android background reception, stable retained
@@ -37,3 +46,4 @@ Locally, use Android Studio with JDK 17 and Android SDK 36. The CI currently use
 This is an early diagnostic build. The protocol implementation is based on static reverse engineering and still needs verification against a real BM2. In particular, history framing, the unknown 16-bit history field and BLE operation timing must be validated with real captures before treating the parser as production-ready.
 
 Firmware update support is intentionally out of scope for the MVP.
+

@@ -346,6 +346,19 @@ object Bm2Protocol {
         }.getOrNull()
     }
 
+    /**
+     * The E6 block/time field advances between reads of the same saved test.
+     * Exclude only that field when detecting repeat reads, retaining the complete
+     * device voltage/status/curve. Equal data cannot prove two distinct starts.
+     */
+    fun crankResultKey(rawHex: String): String? {
+        val normalized = rawHex.lowercase(java.util.Locale.ROOT)
+        if (normalized.length < 18 || normalized.length % 2 != 0 ||
+            !normalized.startsWith("f4ff") || !normalized.endsWith("fffefe") ||
+            normalized.any { it !in "0123456789abcdef" }) return null
+        return normalized.removeRange(4, 8)
+    }
+
     fun estimatedCrankAgeSeconds(block: Int, live: LiveData?): Float? {
         live ?: return null
         val seconds = block * 120f - (live.timeC / 25f) + (live.timeB / 25f)
