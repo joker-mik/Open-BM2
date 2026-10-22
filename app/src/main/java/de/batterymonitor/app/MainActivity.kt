@@ -111,7 +111,7 @@ private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, L
 private enum class HistoryType { ALL, EVENTS, STARTS, STOPS }
 
 class MainActivity : ComponentActivity() {
-    private val bm2ViewModel: Bm2ViewModel by viewmodelsPlaceholder()
+    private val bm2ViewModel: Bm2ViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -354,7 +354,7 @@ private fun SettingsScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pa
                         Button(onClick = vm::readFirmware) { Text(tr("Firmware lesen", "Read firmware")) }
                     } else Text(tr("Firmware: Verbindung erforderlich", "Firmware: connection required"), color = Color.Gray)
                     Text("History: ${state.history.size}")
-                    state.historyLastUpdatedMillis?.let { Text("${tr("Stand", "Updated")}: ${formatDate(it)}", color = Color.LightGray) }
+                    state.historyLastUpdatedMillis?.let { Text("${tr("Stand", "Updated")} ${formatDate(it)}", color = Color.LightGray) }
                 }
             }
         }
@@ -697,7 +697,7 @@ private fun CrankingVoltageChart(values: List<Float>, modifier: Modifier = Modif
         val path = Path()
         values.forEachIndexed { i, value ->
             val x = left + (right - left) * i / max(1, values.lastIndex).toFloat()
-            val y = bottom - (value.coerceIn(minV, maxV) - minV) / (maxV - minV)) * (bottom - top)
+            val y = bottom - (value.coerceIn(minV, maxV) - minV) / (maxV - minV) * (bottom - top)
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         drawPath(path, Good, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
