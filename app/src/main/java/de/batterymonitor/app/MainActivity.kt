@@ -85,6 +85,8 @@ import de.batterymonitor.app.ble.MeasurementSource
 import de.batterymonitor.app.ble.ScanDevice
 import de.batterymonitor.app.ble.latestBatteryType
 import de.batterymonitor.app.ble.latestMeasurement
+import de.batterymonitor.app.ble.hasRecentAdvertisement
+import de.batterymonitor.app.ble.hasActiveGattConnection
 import de.batterymonitor.app.protocol.Bm2Protocol
 import de.batterymonitor.app.protocol.HistorySample
 import kotlinx.coroutines.launch
@@ -236,10 +238,17 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                     },
                     actions = {
                         if (drawerPage == DrawerPage.NONE) {
-                            val lastSeen = state.lastSeenAtMillis ?: 0L
-                            val found = vm.preferredAddress != null && System.currentTimeMillis() - lastSeen in 0..90_000L
-                            Text(if (found) "●" else "○", color = if (found) Good else Color.Gray, fontSize = 27.sp,
-                                modifier = Modifier.padding(horizontal = 18.dp))
+                            val selected = vm.preferredAddress
+                            val broadcast = state.hasRecentAdvertisement(selected, System.currentTimeMillis())
+                            val gatt = state.hasActiveGattConnection(selected)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("●", color = if (broadcast) Good else Color.DarkGray, fontSize = 23.sp)
+                                Text("●", color = if (gatt) Accent else Color.DarkGray, fontSize = 23.sp)
+                            }
                         }
                     },
                 )
@@ -428,31 +437,41 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
     fun tr(de: String, en: String) = if (german) de else en
     val preferred = vm.preferredAddress
     val retained by vm.retainedMeasurement.collectAsState()
-    val liveMeasurement = state.latestMeasurement(preferred)
-    val measurement = if (liveMeasurement != null && liveMeasurement.receivedAtMillis >= (retained?.receivedAtMillis ?: 0L)) liveMeasurement else retained
-    val adv = state.advertisement.takeIf { state.advertisementAddress.equals(preferred, ignoreCase = true) }
-    val voltage = adv?.voltage ?: measurement?.voltage
-    val soc = adv?.soc ?: measurement?.soc
-    val status = adv?.status ?: measurement?.status
-    val updatedAt = if (adv != null) state.advertisementReceivedAtMillis else measurement?.receivedAtMillis
+    val newestReceived = state.latestMeasurement(preferred)
+    // A previously received advertisement must never override a newer GATT F5 notification.
+    val measurement = if (newestReceived != null &&
+        newestReceived.receivedAtMillis >= (retained?.receivedAtMillis ?: 0L)) newestReceived else retained
+    val voltage = measurement?.voltage
+    val soc = measurement?.soc
+    val status = measurement?.status
+    val updatedAt = measurement?.receivedAtMillis
     val batteryType = state.latestBatteryType(preferred) ?: vm.preferredBatteryType
     val voltagePoints by vm.voltageTrends.collectAsState()
+    val crankHistory by vm.crankHistory.collectAsState()
+
+    // Broadcast byte 11/12 can be a stale saved register value (e.g. 13.26 V);
+    // it is not proof of the last completed cranking event. Prefer the actual
+    // E6 start-test result, read through GATT and persisted per device.
+    val gattCrank = state.crankTest?.takeIf { state.deviceAddress.equals(preferred, ignoreCase = true) }
+    val storedCrank = crankHistory.firstOrNull { it.deviceAddress.equals(preferred, ignoreCase = true) }
+    val lastCrankVoltage = gattCrank?.crankVoltage ?: storedCrank?.crankVoltage
+    val lastCrankStatus = gattCrank?.status ?: storedCrank?.status
+    val lastCrankText = if (lastCrankVoltage != null && lastCrankVoltage > 0f) {
+        "${lastCrankStatus?.let { crankRatingName(it, german) } ?: "–"} (%.2f V)".format(Locale.US, lastCrankVoltage)
+    } else tr("– (Startvorgang zum Auslesen öffnen)", "– (open Cranking to read)")
 
     Column(
         Modifier.fillMaxSize().padding(pad).background(AppBlack).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Text("${tr("Letzte Messung", "Last measurement")}: ${updatedAt?.let(::formatDate) ?: "–"}", color = Color.LightGray, fontSize = 12.sp)
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(voltage?.let { "%.2f V".format(Locale.US, it) } ?: "--.-- V", fontSize = 38.sp, fontWeight = FontWeight.Bold)
-            Text(soc?.let { "$it % · SOC" } ?: "-- % · SOC", fontSize = 23.sp, color = Good, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
-            BatteryGauge(soc)
-            Text(batteryType?.let { batteryTypeName(it, german) } ?: tr("Blei-Säure", "Lead-acid"), color = Color.LightGray, fontSize = 14.sp)
-        }
+        BatteryGauge(
+            voltage = voltage,
+            soc = soc,
+            batteryType = batteryType?.let { batteryTypeName(it, german) } ?: tr("Blei-Säure", "Lead-acid"),
+        )
         Text("${tr("Zustand", "Condition")}: ${status?.let { overviewStatusName(it, german) } ?: "–"}", fontWeight = FontWeight.Bold)
-        val last = adv?.takeIf { it.savedCrankVoltage > 0f }
-        Text("${tr("Letzter Start", "Last start")}: ${last?.let { crankRatingName(it.crankStatus, german) + " (%.2f V)".format(Locale.US, it.savedCrankVoltage) } ?: "–"}")
+        Text("${tr("Letzter Start", "Last start")}: $lastCrankText")
         Box(Modifier.weight(1f).fillMaxWidth()) {
             VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
         }
@@ -460,17 +479,23 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
 }
 
 @Composable
-private fun BatteryGauge(soc: Int?) {
-    Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(152.dp)) {
-            val stroke = 16.dp.toPx()
+private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String) {
+    Box(Modifier.fillMaxWidth().height(205.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(192.dp)) {
+            val stroke = 18.dp.toPx()
             val inset = stroke / 2f
             val arcSize = Size(size.width - stroke, size.height - stroke)
             val topLeft = Offset(inset, inset)
             drawArc(Panel2, 135f, 270f, false, topLeft, arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round))
-            if (soc != null) drawArc(Good, 135f, 270f * soc.coerceIn(0, 100) / 100f, false, topLeft, arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round))
+            if (soc != null) drawArc(Good, 135f, 270f * soc.coerceIn(0, 100) / 100f, false, topLeft, arcSize,
+                style = Stroke(width = stroke, cap = StrokeCap.Round))
         }
-        Text(soc?.let { "$it %" } ?: "-- %", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Good)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(voltage?.let { "%.2f V".format(Locale.US, it) } ?: "--.-- V", fontSize = 33.sp, fontWeight = FontWeight.Bold)
+            Text(soc?.let { "$it % · SOC" } ?: "-- % · SOC", fontSize = 24.sp,
+                color = Good, fontWeight = FontWeight.Bold)
+            Text(batteryType, fontSize = 13.sp, color = Color.LightGray)
+        }
     }
 }
 
