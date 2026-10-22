@@ -28,6 +28,19 @@ fun BatteryMonitorState.latestMeasurement(address: String? = deviceAddress ?: ad
     } else latestAdvertisement
 }
 
+/** The green indicator means a *recent broadcast*, never just an old GATT timestamp.
+ * Bluetooth must still be enabled, otherwise a cached advertising timestamp is misleading.
+ */
+fun BatteryMonitorState.hasRecentAdvertisement(address: String?, nowMillis: Long, maxAgeMillis: Long = 90_000L): Boolean {
+    if (!bluetoothAvailable || address == null || !advertisementAddress.equals(address, ignoreCase = true)) return false
+    val receivedAt = advertisementReceivedAtMillis ?: return false
+    return nowMillis - receivedAt in 0L..maxAgeMillis
+}
+
+/** The blue debug indicator means a completed, currently active GATT connection. */
+fun BatteryMonitorState.hasActiveGattConnection(address: String?): Boolean =
+    bluetoothAvailable && connected && address != null && deviceAddress.equals(address, ignoreCase = true)
+
 /** E8 and advertising both confirm a battery type; prefer the more recent reply. */
 fun BatteryMonitorState.latestBatteryType(address: String? = deviceAddress ?: advertisementAddress): Int? {
     if (address == null) return null

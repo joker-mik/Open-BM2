@@ -128,4 +128,39 @@ class BatteryMonitorPresentationTest {
         assertEquals(1, changed.latestBatteryType(address))
         assertNull(changed.latestBatteryType(otherAddress))
     }
+    @Test
+    fun newestGattFrameUpdatesOverviewInsteadOfShowingOlderBroadcast() {
+        val initial = BatteryMonitorState().forDevice(address)
+            .withAdvertisement(address, advertisement(voltage = 13.26f), 1000L)
+            .copy(bluetoothAvailable = true, connected = true)
+        val receiving = initial.copy(live = live(voltage = 12.48f), liveReceivedAtMillis = 2000L)
+        assertEquals(MeasurementSource.LIVE, receiving.latestMeasurement(address)?.source)
+        assertEquals(12.48f, receiving.latestMeasurement(address)!!.voltage, 0.001f)
+        assertEquals(2000L, receiving.latestMeasurement(address)!!.receivedAtMillis)
+        val nextGatt = receiving.copy(live = live(voltage = 12.71f), liveReceivedAtMillis = 3000L)
+        assertEquals(12.71f, nextGatt.latestMeasurement(address)!!.voltage, 0.001f)
+    }
+
+    @Test
+    fun greenDotTurnsOffWhenBluetoothDisabledDespiteRecentTimestamp() {
+        val broadcast = BatteryMonitorState().forDevice(address)
+            .withAdvertisement(address, advertisement(), 1000L)
+            .copy(bluetoothAvailable = true)
+        assertTrue(broadcast.hasRecentAdvertisement(address, 1500L))
+        assertFalse(broadcast.copy(bluetoothAvailable = false).hasRecentAdvertisement(address, 1500L))
+        assertFalse(broadcast.hasRecentAdvertisement(otherAddress, 1500L))
+        assertFalse(broadcast.hasRecentAdvertisement(address, 100_000L))
+        assertFalse(broadcast.hasRecentAdvertisement(address, 500L))
+    }
+
+    @Test
+    fun blueDotRequiresEnabledBluetoothAndGattForSelectedDevice() {
+        val state = BatteryMonitorState().forDevice(address)
+            .copy(bluetoothAvailable = true, connected = true)
+        assertTrue(state.hasActiveGattConnection(address))
+        assertFalse(state.copy(bluetoothAvailable = false).hasActiveGattConnection(address))
+        assertFalse(state.copy(connected = false, connecting = true).hasActiveGattConnection(address))
+        assertFalse(state.hasActiveGattConnection(otherAddress))
+    }
+
 }
