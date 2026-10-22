@@ -1,0 +1,86 @@
+package de.batterymonitor.app
+
+import de.batterymonitor.app.ble.BatteryMonitorState
+import de.batterymonitor.app.ble.DisplayMeasurement
+import de.batterymonitor.app.ble.MeasurementSource
+import de.batterymonitor.app.ble.forDevice
+import de.batterymonitor.app.protocol.LiveData
+import de.batterymonitor.app.protocol.ReAdvertisement
+import org.junit.Assert.*
+import org.junit.Test
+
+class DeviceMenuPresentationTest {
+    private val address = "AA:BB:CC:DD:EE:01"
+    private val other = "AA:BB:CC:DD:EE:02"
+    private fun sample(time: Long = 1_000L) = DisplayMeasurement(12.3f, 80, 1, time, MeasurementSource.ADVERTISEMENT)
+    private fun advertisement() = ReAdvertisement(12.3f, 80, 1, 1, 10.5f, 1, 9, 0, "sample")
+
+    @Test fun serialIsExplicitlyDerivedFromValidMac() {
+        assertEquals("AABBCCDDEE01", deviceSerialNumber(address.lowercase()))
+        assertEquals("AABBCCDDEE01", deviceSerialNumber("AA-BB-CC-DD-EE-01"))
+        assertNull(deviceSerialNumber(null))
+        assertNull(deviceSerialNumber("not-a-serial"))
+        assertNull(deviceSerialNumber("AA:BB:CC:DD:EE"))
+    }
+
+    @Test fun passiveScanDoesNotShowStopDiscoveryButton() {
+        val passive = BatteryMonitorState(scanning = true)
+        assertFalse(passive.discoveryScanning)
+        val discovery = passive.copy(discoveryScanning = true, discoveredDeviceAddresses = setOf(address))
+        assertTrue(discovery.discoveryScanning)
+        assertFalse(discovery.copy(scanning = false, discoveryScanning = false).discoveryScanning)
+    }
+
+    @Test fun discoveryResultsMatchMacCaseAndSurviveSelection() {
+        val state = BatteryMonitorState(discoveredDeviceAddresses = setOf(address))
+        assertTrue(wasDiscovered(address.lowercase(), state.discoveredDeviceAddresses))
+        assertFalse(wasDiscovered(other, state.discoveredDeviceAddresses))
+        val selected = state.forDevice(other)
+        assertEquals(state.discoveredDeviceAddresses, selected.discoveredDeviceAddresses)
+        assertFalse(selected.discoveryScanning)
+    }
+
+    @Test fun presenceExpiresWithoutAnotherPacket() {
+        val state = BatteryMonitorState(bluetoothAvailable = true, blePermissionGranted = true,
+            deviceLastSeenAtMillis = mapOf(address to 1_000L))
+        assertTrue(state.menuDevicePresent(address, 30_000L))
+        assertFalse(state.menuDevicePresent(address, 31_001L))
+        assertFalse(state.menuDevicePresent(address, 999L))
+        assertFalse(state.menuDevicePresent(other, 2_000L))
+    }
+
+    @Test fun bluetoothOffOrMissingPermissionAlwaysMeansUnavailable() {
+        val state = BatteryMonitorState(deviceAddress = address, connected = true,
+            bluetoothAvailable = true, blePermissionGranted = true, lastSeenAtMillis = 1_000L)
+        assertTrue(state.menuDevicePresent(address, 60_000L))
+        assertFalse(state.copy(bluetoothAvailable = false).menuDevicePresent(address, 2_000L))
+        assertFalse(state.copy(blePermissionGranted = false).menuDevicePresent(address, 2_000L))
+        assertFalse(state.menuDevicePresent(other, 2_000L))
+    }
+
+    @Test fun currentGattMeasurementWinsOverOlderBroadcast() {
+        val state = BatteryMonitorState(deviceAddress = address,
+            live = LiveData(14.2f, 4, 100, 100, 0), liveReceivedAtMillis = 2_000L,
+            advertisement = advertisement(), advertisementAddress = address, advertisementReceivedAtMillis = 1_000L)
+        val shown = state.menuMeasurement(address, address, sample())!!
+        assertEquals(14.2f, shown.voltage, 0.001f)
+        assertEquals(100, shown.soc)
+        assertEquals(2_000L, shown.receivedAtMillis)
+        assertEquals(MeasurementSource.LIVE, shown.source)
+    }
+
+    @Test fun offlineRetainedDataDoesNotLeakIntoAnotherSavedDevice() {
+        val state = BatteryMonitorState()
+        assertEquals(sample(), state.menuMeasurement(address, address, sample()))
+        assertNull(state.menuMeasurement(other, address, sample()))
+        assertNull(state.menuMeasurement(address, null, sample()))
+    }
+
+    @Test fun unknownBatteryTypeIsNotInventedAsLeadAcid() {
+        assertEquals("Blei-Säure", deviceBatteryTypeName(1, true))
+        assertEquals("AGM", deviceBatteryTypeName(2, true))
+        assertEquals("Benutzerdefiniert", deviceBatteryTypeName(3, true))
+        assertEquals("Unbekannt", deviceBatteryTypeName(null, true))
+        assertEquals("Unknown", deviceBatteryTypeName(99, false))
+    }
+}
