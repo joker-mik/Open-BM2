@@ -27,18 +27,18 @@ Nur auf einem vertrauenswürdigen lokalen Rechner arbeiten. Einen Schlüssel
 Voraussetzung: JDK mit `keytool`.
 
 ```sh
-keytool -genkeypair -keystore bm2-updates.p12 -storetype PKCS12 -alias bm2-updates -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Battery Monitor Update"
+keytool -genkeypair -keystore batterymonitor.p12 -storetype PKCS12 -alias batterymonitor -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Battery Monitor"
 ```
 
 Ein langes, einzigartiges Passwort wählen und sicher aufbewahren. Den
-`bm2-updates.p12`-Schlüssel außerhalb des Repositorys und zusätzlich
+`batterymonitor.p12`-Schlüssel außerhalb des Repositorys und zusätzlich
 verschlüsselt an einem zweiten, sicheren Ort sichern. Keystore und Passwort
 niemals committen, in Issues posten oder hier in den Chat hochladen.
 
 Fingerprint des Zertifikats bestimmen:
 
 ```sh
-keytool -list -v -keystore bm2-updates.p12 -storetype PKCS12 -alias bm2-updates
+keytool -list -v -keystore batterymonitor.p12 -storetype PKCS12 -alias batterymonitor
 ```
 
 Den Wert `SHA256` aus dem Abschnitt *Certificate fingerprints* notieren,
@@ -51,20 +51,26 @@ Folgende Werte anlegen:
 
 | Bereich | Name | Inhalt |
 |---|---|---|
-| Repository secret | `BM2_SIGNING_KEYSTORE_B64` | Base64-Inhalt der **gesamten Binärdatei** `bm2-updates.p12` (ohne Zeilenumbrüche) |
-| Repository secret | `BM2_SIGNING_PASSWORD` | Passwort der PKCS12-Datei (gleiches Passwort für Schlüssel) |
-| Repository variable | `BM2_SIGNING_CERT_SHA256` | 64-stelliger SHA-256-Fingerprint des Zertifikats ohne Doppelpunkte |
+| Repository secret | `BATTERYMONITOR_SIGNING_KEYSTORE_B64` | Base64-Inhalt der **gesamten Binärdatei** `batterymonitor.p12` (ohne Zeilenumbrüche) |
+| Repository secret | `BATTERYMONITOR_SIGNING_PASSWORD` | Passwort der PKCS12-Datei (gleiches Passwort für Schlüssel) |
+| Repository variable | `BATTERYMONITOR_SIGNING_CERT_SHA256` | 64-stelliger SHA-256-Fingerprint des Zertifikats ohne Doppelpunkte |
+
+Base64 erzeugen (Windows PowerShell, direkt in die Zwischenablage):
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path .\batterymonitor.p12))) | Set-Clipboard
+```
 
 Base64 erzeugen (Linux):
 
 ```sh
-base64 -w 0 bm2-updates.p12
+base64 -w 0 batterymonitor.p12
 ```
 
 macOS:
 
 ```sh
-base64 < bm2-updates.p12 | tr -d '\n'
+base64 < batterymonitor.p12 | tr -d '\n'
 ```
 
 Die Ausgabe ausschließlich in das GitHub-Secret-Feld einfügen. Nicht in
@@ -96,7 +102,7 @@ Zum Überführen eines vorhandenen Debug-Schlüssels in das benötigte
 PKCS12-Format (sofern man den alten privaten Schlüssel besitzt):
 
 ```sh
-keytool -importkeystore -srckeystore debug.keystore -srcalias androiddebugkey -destkeystore bm2-updates.p12 -deststoretype PKCS12 -destalias bm2-updates
+keytool -importkeystore -srckeystore debug.keystore -srcalias androiddebugkey -destkeystore batterymonitor.p12 -deststoretype PKCS12 -destalias batterymonitor
 ```
 
 Die Befehlszeile fragt vorhandenes und neues Passwort interaktiv ab.
