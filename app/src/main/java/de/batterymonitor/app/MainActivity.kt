@@ -431,10 +431,10 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
     val liveMeasurement = state.latestMeasurement(preferred)
     val measurement = if (liveMeasurement != null && liveMeasurement.receivedAtMillis >= (retained?.receivedAtMillis ?: 0L)) liveMeasurement else retained
     val adv = state.advertisement.takeIf { state.advertisementAddress.equals(preferred, ignoreCase = true) }
-    val voltage = measurement?.voltage
-    val soc = measurement?.soc
+    val voltage = adv?.voltage ?: measurement?.voltage
+    val soc = adv?.soc ?: measurement?.soc
     val status = adv?.status ?: measurement?.status
-    val updatedAt = measurement?.receivedAtMillis
+    val updatedAt = if (adv != null) state.advertisementReceivedAtMillis else measurement?.receivedAtMillis
     val batteryType = state.latestBatteryType(preferred) ?: vm.preferredBatteryType
     val voltagePoints by vm.voltageTrends.collectAsState()
 
