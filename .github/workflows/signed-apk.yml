@@ -23,12 +23,12 @@ jobs:
 
       - name: Require configured stable signing identity
         env:
-          BM2_SIGNING_KEYSTORE_B64: ${{ secrets.BM2_SIGNING_KEYSTORE_B64 }}
-          BM2_SIGNING_PASSWORD: ${{ secrets.BM2_SIGNING_PASSWORD }}
-          BM2_SIGNING_CERT_SHA256: ${{ vars.BM2_SIGNING_CERT_SHA256 }}
+          BATTERYMONITOR_SIGNING_KEYSTORE_B64: ${{ secrets.BATTERYMONITOR_SIGNING_KEYSTORE_B64 }}
+          BATTERYMONITOR_SIGNING_PASSWORD: ${{ secrets.BATTERYMONITOR_SIGNING_PASSWORD }}
+          BATTERYMONITOR_SIGNING_CERT_SHA256: ${{ vars.BATTERYMONITOR_SIGNING_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          if [ -z "$BM2_SIGNING_KEYSTORE_B64" ] || [ -z "$BM2_SIGNING_PASSWORD" ] || [ -z "$BM2_SIGNING_CERT_SHA256" ]; then
+          if [ -z "$BATTERYMONITOR_SIGNING_KEYSTORE_B64" ] || [ -z "$BATTERYMONITOR_SIGNING_PASSWORD" ] || [ -z "$BATTERYMONITOR_SIGNING_CERT_SHA256" ]; then
             echo "::error::Stable APK signing is not configured. See docs/INSTALL_UPDATES_SIGNING.md."
             exit 1
           fi
@@ -55,15 +55,15 @@ jobs:
 
       - name: Sign APK and enforce original certificate fingerprint
         env:
-          BM2_SIGNING_KEYSTORE_B64: ${{ secrets.BM2_SIGNING_KEYSTORE_B64 }}
-          BM2_SIGNING_PASSWORD: ${{ secrets.BM2_SIGNING_PASSWORD }}
-          BM2_SIGNING_CERT_SHA256: ${{ vars.BM2_SIGNING_CERT_SHA256 }}
+          BATTERYMONITOR_SIGNING_KEYSTORE_B64: ${{ secrets.BATTERYMONITOR_SIGNING_KEYSTORE_B64 }}
+          BATTERYMONITOR_SIGNING_PASSWORD: ${{ secrets.BATTERYMONITOR_SIGNING_PASSWORD }}
+          BATTERYMONITOR_SIGNING_CERT_SHA256: ${{ vars.BATTERYMONITOR_SIGNING_CERT_SHA256 }}
         run: |
           set -euo pipefail
           umask 077
-          KEYSTORE="$RUNNER_TEMP/bm2-updates.p12"
+          KEYSTORE="$RUNNER_TEMP/batterymonitor.p12"
           trap 'rm -f "$KEYSTORE"' EXIT
-          printf '%s' "$BM2_SIGNING_KEYSTORE_B64" | base64 --decode > "$KEYSTORE"
+          printf '%s' "$BATTERYMONITOR_SIGNING_KEYSTORE_B64" | base64 --decode > "$KEYSTORE"
 
           BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
           UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
@@ -75,15 +75,15 @@ jobs:
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE" \
             --ks-type PKCS12 \
-            --ks-key-alias bm2-updates \
-            --ks-pass env:BM2_SIGNING_PASSWORD \
-            --key-pass env:BM2_SIGNING_PASSWORD \
+            --ks-key-alias batterymonitor \
+            --ks-pass env:BATTERYMONITOR_SIGNING_PASSWORD \
+            --key-pass env:BATTERYMONITOR_SIGNING_PASSWORD \
             --out "$SIGNED" "$ALIGNED"
 
           CHECK="$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$SIGNED")"
           printf '%s\n' "$CHECK"
           ACTUAL="$(printf '%s\n' "$CHECK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
-          EXPECTED="$(printf '%s' "$BM2_SIGNING_CERT_SHA256" | tr -cd '0-9a-fA-F' | tr 'A-F' 'a-f')"
+          EXPECTED="$(printf '%s' "$BATTERYMONITOR_SIGNING_CERT_SHA256" | tr -cd '0-9a-fA-F' | tr 'A-F' 'a-f')"
           if [ "${#EXPECTED}" -ne 64 ] || [ "$ACTUAL" != "$EXPECTED" ]; then
             echo "::error::Signing certificate does not match the pinned fingerprint. No update APK will be published."
             exit 1
