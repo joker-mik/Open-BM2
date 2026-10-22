@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.batterymonitor.app.ble.BatteryMonitorState
@@ -470,7 +471,14 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
             soc = soc,
             batteryType = batteryType?.let { batteryTypeName(it, german) } ?: tr("Blei-Säure", "Lead-acid"),
         )
-        Text("${tr("Zustand", "Condition")}: ${status?.let { overviewStatusName(it, german) } ?: "–"}", fontWeight = FontWeight.Bold)
+        Text(
+            overviewStatusName(status, german),
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            textAlign = TextAlign.Center,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold,
+            color = status?.let(::statusColor) ?: Color.LightGray,
+        )
         Text("${tr("Letzter Start", "Last start")}: $lastCrankText")
         Box(Modifier.weight(1f).fillMaxWidth()) {
             VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
@@ -480,8 +488,8 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
 
 @Composable
 private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String) {
-    Box(Modifier.fillMaxWidth().height(205.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(192.dp)) {
+    Box(Modifier.fillMaxWidth().height(246.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(228.dp)) {
             val stroke = 18.dp.toPx()
             val inset = stroke / 2f
             val arcSize = Size(size.width - stroke, size.height - stroke)
@@ -560,13 +568,13 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
                             Text(if (german) "Startspannung" else "Cranking voltage", color = Color.LightGray)
                             Text("%.2f V".format(Locale.US, item.crankVoltage), fontSize = 38.sp, fontWeight = FontWeight.Bold)
                             Text(crankRatingName(item.status, german), color = if (item.status == 1) Good else Warn, fontWeight = FontWeight.Bold)
-                            Text(if (german) "Orientierungsbereich: 9–12 V" else "Reference range: 9–12 V", color = Color.LightGray, fontSize = 12.sp)
+                            CrankVoltageRange(item.crankVoltage, german)
                         }
                     }
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.weight(1f).fillMaxWidth()) {
                         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(if (german) "Spannungsverlauf" else "Voltage curve", fontWeight = FontWeight.SemiBold)
-                            CrankingVoltageChart(item.curve, Modifier.weight(1f).fillMaxWidth())
+                            CrankingVoltageChart(item.curve, Modifier.weight(1f).fillMaxWidth(), german)
                             Text("${if (german) "Minimum" else "Minimum"}: ${item.curveMinimum?.let { "%.2f V".format(Locale.US, it) } ?: "–"}", color = Color.LightGray, fontSize = 13.sp)
                         }
                     }
@@ -583,13 +591,73 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
 }
 
 @Composable
-private fun CrankingVoltageChart(values: List<Float>, modifier: Modifier = Modifier) {
+private fun CrankVoltageRange(voltage: Float, german: Boolean) {
+    // The only confirmed V8 electrical rating boundary for the saved E6 header
+    // voltage is 9.60 V. The 0..12 V bar is a display scale, not another limit.
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(if (german) "Schwacher Start" else "Weak start", color = Warn, fontSize = 12.sp)
+            Text(if (german) "In Ordnung" else "OK", color = Good, fontSize = 12.sp)
+        }
+        Canvas(Modifier.fillMaxWidth().height(53.dp)) {
+            val left = 12.dp.toPx()
+            val right = size.width - 12.dp.toPx()
+            if (right <= left) return@Canvas
+            val barWidth = right - left
+            val barY = 19.dp.toPx()
+            val split = left + barWidth * BM2_CRANK_OK_MIN_VOLTS / CRANK_RANGE_DISPLAY_MAX_VOLTS
+            val markerX = left + barWidth * (voltage / CRANK_RANGE_DISPLAY_MAX_VOLTS).coerceIn(0f, 1f)
+
+            drawLine(Warn, Offset(left, barY), Offset(split, barY),
+                strokeWidth = 11.dp.toPx(), cap = StrokeCap.Round)
+            drawLine(Good, Offset(split, barY), Offset(right, barY),
+                strokeWidth = 11.dp.toPx(), cap = StrokeCap.Round)
+            drawLine(Color.White.copy(alpha = 0.85f),
+                Offset(split, barY - 11.dp.toPx()), Offset(split, barY + 12.dp.toPx()),
+                strokeWidth = 1.5.dp.toPx())
+            // Blue indicator shows the exact E6 result on the display scale.
+            drawLine(Accent, Offset(markerX, 1.dp.toPx()), Offset(markerX, barY - 4.dp.toPx()),
+                strokeWidth = 2.dp.toPx())
+            drawCircle(Accent, radius = 5.dp.toPx(), center = Offset(markerX, barY))
+
+            val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.LTGRAY
+                textSize = 11.sp.toPx()
+            }
+            val labelY = size.height - 4.dp.toPx()
+            val leftLabel = "0 V"
+            val thresholdLabel = "9,60 V"
+            val rightLabel = "12 V"
+            drawContext.canvas.nativeCanvas.drawText(leftLabel, left, labelY, paint)
+            drawContext.canvas.nativeCanvas.drawText(
+                thresholdLabel, split - paint.measureText(thresholdLabel) / 2f, labelY, paint,
+            )
+            drawContext.canvas.nativeCanvas.drawText(
+                rightLabel, right - paint.measureText(rightLabel), labelY, paint,
+            )
+        }
+        Text(
+            if (german) "BM2-Bewertungsgrenze: 9,60 V · Skala bis 12 V"
+            else "BM2 rating threshold: 9.60 V · Scale to 12 V",
+            color = Color.LightGray,
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun CrankingVoltageChart(values: List<Float>, modifier: Modifier = Modifier, german: Boolean) {
     Canvas(modifier) {
         if (values.size < 2) return@Canvas
         val left = 36.dp.toPx()
         val right = size.width - 12.dp.toPx()
         val top = 14.dp.toPx()
-        val bottom = size.height - 26.dp.toPx()
+        val bottom = size.height - 44.dp.toPx()
         if (right <= left || bottom <= top) return@Canvas
         val minV = 6f
         val maxV = 15f
@@ -603,6 +671,29 @@ private fun CrankingVoltageChart(values: List<Float>, modifier: Modifier = Modif
                 Offset(left, y), Offset(right, y), 1.dp.toPx())
             drawContext.canvas.nativeCanvas.drawText("${level.toInt()}V", 2.dp.toPx(), y + 4.dp.toPx(), paint)
         }
+
+        // OEM reverse engineering indicates ~10 ms between E6 curve samples.
+        // Times are approximate; don't invent a fixed six-second duration.
+        val duration = crankCurveDurationSeconds(values.size).coerceAtLeast(0.001f)
+        crankTimeTicksSeconds(values.size).forEach { seconds ->
+            val x = left + (right - left) * (seconds / duration).coerceIn(0f, 1f)
+            drawLine(Color.DarkGray.copy(alpha = 0.6f),
+                Offset(x, top), Offset(x, bottom), 1.dp.toPx())
+            drawLine(Color.LightGray, Offset(x, bottom), Offset(x, bottom + 7.dp.toPx()),
+                1.dp.toPx())
+            val label = if (seconds % 1f == 0f) "${seconds.toInt()} s"
+                else "%.1f s".format(Locale.US, seconds)
+            drawContext.canvas.nativeCanvas.drawText(
+                label, x - paint.measureText(label) / 2f, bottom + 21.dp.toPx(), paint,
+            )
+        }
+        drawLine(Color.Gray, Offset(left, bottom), Offset(right, bottom), 1.dp.toPx())
+        val axisTitle = if (german) "Zeit (s, ca.)" else "Time (s, approx.)"
+        drawContext.canvas.nativeCanvas.drawText(
+            axisTitle, (left + right - paint.measureText(axisTitle)) / 2f,
+            size.height - 2.dp.toPx(), paint,
+        )
+
         val path = Path()
         values.forEachIndexed { i, value ->
             val x = left + (right - left) * i / max(1, values.lastIndex).toFloat()
@@ -759,14 +850,6 @@ private fun LineChart(values: List<Float>, minV: Float, maxV: Float, title: Stri
             }
         }
     }
-}
-
-private fun overviewStatusName(status: Int, german: Boolean) = when (status) {
-    1 -> if (german) "Batterie OK" else "Battery OK"
-    2 -> if (german) "Batterie niedrig" else "Battery low"
-    3 -> if (german) "Batterie leer" else "Battery empty"
-    4 -> if (german) "Laden erkannt" else "Charging detected"
-    else -> "Status $status"
 }
 
 private fun statusColor(status: Int) = when (status) { 1, 4 -> Good; 2 -> Warn; 3 -> Bad; else -> Color.LightGray }
