@@ -6,7 +6,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.abs
 
 internal const val HISTORY_SLOT_MILLIS = 120_000L
 
@@ -106,5 +105,14 @@ internal fun formatHistoryRange(startDay: LocalDate, days: Int, german: Boolean)
     return "${startDay.format(formatter)} – ${historyRangeEndDay(startDay, days).format(formatter)}"
 }
 
-internal fun nearestHistoryPoint(points: List<HistoryChartPoint>, targetMillis: Long): HistoryChartPoint? =
-    points.minByOrNull { abs(it.timeMillis - targetMillis) }
+internal fun nearestHistoryPoint(points: List<HistoryChartPoint>, targetMillis: Long): HistoryChartPoint? {
+    if (points.isEmpty()) return null
+    val exact = points.binarySearchBy(targetMillis) { it.timeMillis }
+    if (exact >= 0) return points[exact]
+    val insertion = -exact - 1
+    if (insertion <= 0) return points.first()
+    if (insertion >= points.size) return points.last()
+    val before = points[insertion - 1]
+    val after = points[insertion]
+    return if (targetMillis - before.timeMillis <= after.timeMillis - targetMillis) before else after
+}
