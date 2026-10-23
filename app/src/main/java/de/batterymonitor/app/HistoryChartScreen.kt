@@ -149,14 +149,18 @@ internal fun HistoryChartScreen(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        OutlinedButton(
+            onClick = { showCalendar = true },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(formatHistoryRange(startDay, days, german), maxLines = 1, fontSize = 12.sp)
+        }
+
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedButton(onClick = { showCalendar = true }, modifier = Modifier.weight(1f)) {
-                Text(formatHistoryRange(startDay, days, german), maxLines = 1, fontSize = 12.sp)
-            }
             HistoryRanges.forEach { range ->
                 FilterChip(
                     selected = days == range,
@@ -170,6 +174,7 @@ internal fun HistoryChartScreen(
                         val label = if (range == 1) tr("1 Tag", "1 day") else tr(range.toString() + " Tage", range.toString() + " days")
                         Text(label, fontSize = 11.sp)
                     },
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -225,7 +230,9 @@ internal fun HistoryChartScreen(
                                 .putExtra(HistoryFullscreenActivity.EXTRA_GERMAN, german),
                         )
                     },
-                    modifier = Modifier.align(Alignment.TopEnd),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .semantics { contentDescription = tr("Diagramm im Vollbild öffnen", "Open chart fullscreen") },
                 ) {
                     Text("🔍", fontSize = 20.sp, color = Color.White)
                 }
@@ -465,7 +472,7 @@ private fun HistoryPlot(
         }
 
         selectedPoint?.let { point ->
-            val parts = mutableListOf(touchFormat.format(Date(point.timeMillis)))
+            val parts = mutableListOf("≈ " + touchFormat.format(Date(point.timeMillis)))
             if (showVoltage) parts += "%.2f V".format(Locale.US, point.voltage)
             if (showSoc) parts += "%.0f %% SOC".format(Locale.US, point.soc)
             if (point.eventType == 2 || point.eventType == 3) parts += Bm2Protocol.eventName(point.eventType)
