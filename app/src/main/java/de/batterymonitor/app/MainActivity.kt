@@ -316,7 +316,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                     1 -> CrankScreen(state, vm, pad, german)
                     2 -> ChargeScreen(state, vm, pad, german)
                     3 -> TripsScreen(vm, pad, german)
-                    else -> HistoryScreen(state, vm, pad, german)
+                    else -> HistoryChartScreen(state, vm, pad, german)
                 }
             }
         }

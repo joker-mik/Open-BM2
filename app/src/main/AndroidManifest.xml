@@ -32,6 +32,12 @@
             android:exported="false" />
 
         <activity
+            android:name=".HistoryFullscreenActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="false" />
 
