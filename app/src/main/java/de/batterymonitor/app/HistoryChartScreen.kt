@@ -161,8 +161,10 @@ internal fun HistoryChartScreen(
                 FilterChip(
                     selected = days == range,
                     onClick = {
+                        if (startEpochDay == Long.MIN_VALUE) {
+                            startEpochDay = initialHistoryStartDay(points, range, zone, LocalDate.now(zone)).toEpochDay()
+                        }
                         days = range
-                        startEpochDay = initialHistoryStartDay(points, range, zone, LocalDate.now(zone)).toEpochDay()
                     },
                     label = {
                         val label = if (range == 1) tr("1 Tag", "1 day") else tr(range.toString() + " Tage", range.toString() + " days")
