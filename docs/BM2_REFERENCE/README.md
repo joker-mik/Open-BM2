@@ -35,6 +35,8 @@ Diese Referenz konsolidiert V8-Firmware, V9-Mitschnitte, BM2-3.8.0-Android-App u
 - `E9 03` und `E9 E3` sind im untersuchten V8-Dispatcher nicht implementiert; dort 01/02, kein belegter Reset. Startkurven werden mit E6 gelesen, E9 ist die SOC-Tabelle.
 - V8-Historywriter: `K=1` konstant, `YYY=0x111` bei Normal/Stop, gespeicherter Startkennwert beim Start-Ereignis. Der F5-Builder uebergibt neun Nutzbytes; Behandlung der weiteren AES-Bytes bleibt offen.
 
+- **V8-A-SOC-Berechnung:** 25-Werte-Vorfilter, stueckweise lineare E9-Interpolation und anschliessender zustandsbehafteter 360er SOC-Ring mit Update alle zehn SOC-Durchlaeufe. Im Normalpfad wird ueber den Ring gemittelt; Ladepfad und E8-CC-Sonderfall umgehen die Mittelung. **History enthaelt keinen SOC:** Fuer 2-Minuten-History den SOC nur aus Spannung + E9 als Schaetzwert ableiten, den OEM-Ring nicht aus groben Slots nachbilden. [Details im V8-A-SOC-Audit](../audits/2026-10-23-v8a-soc/README.md).
+
 ## Audit und App-Grundlage
 
 - [History-Eventslot gegen F5 und OEM-Zeitanzeige](../audits/2026-09-12-history-event-slot/README.md)
