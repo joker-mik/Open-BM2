@@ -441,7 +441,9 @@ class BatteryMonitorBleClient(private val context: Context) {
             historyRawBytes = if (historyBelongsToDevice) old.historyRawBytes else 0,
             historyLastUpdatedMillis = if (historyBelongsToDevice) old.historyLastUpdatedMillis else null,
             historyFromCache = historyBelongsToDevice && old.historyFromCache,
+            chargeTest = null,
             chargePhase = 0,
+            chargeStage2StartedAtMillis = null,
             statusText = if (adv != null) "Broadcast empfangen" else "Gerät ausgewählt · warte auf Broadcast",
         )
         loadCachedDeviceData(address)
