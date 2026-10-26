@@ -118,6 +118,9 @@ internal fun HistoryChartScreen(
         }
     }
     val recordedDays = remember(points, zone) { historyRecordedDays(points, zone) }
+    val weakStartDays = remember(state.storedHistory, zone) {
+        historyWeakStartDays(state.storedHistory, zone)
+    }
 
     var days by rememberSaveable(address) { mutableIntStateOf(1) }
     var showVoltage by rememberSaveable(address) { mutableStateOf(true) }
@@ -271,6 +274,7 @@ internal fun HistoryChartScreen(
     if (showCalendar) {
         HistoryStartDateDialog(
             recordedDays = recordedDays,
+            weakStartDays = weakStartDays,
             selectedDay = startDay,
             german = german,
             onSelect = {
@@ -531,6 +535,7 @@ private fun HistoryPlot(
 @Composable
 private fun HistoryStartDateDialog(
     recordedDays: Set<LocalDate>,
+    weakStartDays: Set<LocalDate>,
     selectedDay: LocalDate,
     german: Boolean,
     onSelect: (LocalDate) -> Unit,
@@ -626,6 +631,7 @@ private fun HistoryStartDateDialog(
                                 Spacer(Modifier.weight(1f).height(48.dp))
                             } else {
                                 val hasRecords = day in recordedDays
+                                val hasWeakStart = day in weakStartDays
                                 val isSelected = day == selectedDay
                                 Column(
                                     Modifier
@@ -645,9 +651,17 @@ private fun HistoryStartDateDialog(
                                         )
                                         .clickable(role = Role.Button, onClick = { onSelect(day) })
                                         .semantics(mergeDescendants = true) {
-                                            contentDescription = formatTripDay(day) + ", " +
-                                                if (hasRecords) tr("Messwerte vorhanden", "samples available")
-                                                else tr("keine Messwerte", "no samples")
+                                            contentDescription = buildString {
+                                                append(formatTripDay(day))
+                                                append(", ")
+                                                append(
+                                                    when {
+                                                        hasWeakStart -> tr("auffälliger Start unter 9,60 Volt", "weak start below 9.60 volts")
+                                                        hasRecords -> tr("Messwerte vorhanden", "samples available")
+                                                        else -> tr("keine Messwerte", "no samples")
+                                                    },
+                                                )
+                                            }
                                             selected = isSelected
                                         }
                                         .padding(vertical = 5.dp),
@@ -662,10 +676,13 @@ private fun HistoryStartDateDialog(
                                     )
                                     Spacer(Modifier.height(3.dp))
                                     Box(
-                                        Modifier.size(5.dp).background(
-                                            if (!hasRecords) Color.Transparent
-                                            else if (isSelected) Color.Black
-                                            else HistoryAccent,
+                                        Modifier.size(6.dp).background(
+                                            when {
+                                                hasWeakStart -> Color(0xFFFF3B30)
+                                                !hasRecords -> Color.Transparent
+                                                isSelected -> Color.Black
+                                                else -> HistoryAccent
+                                            },
                                             CircleShape,
                                         ),
                                     )
@@ -675,13 +692,20 @@ private fun HistoryStartDateDialog(
                     }
                 }
 
-                Row(
+                Column(
                     Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Box(Modifier.size(6.dp).background(HistoryAccent, CircleShape))
-                    Spacer(Modifier.width(8.dp))
-                    Text(tr("Tage mit Messwerten", "Days with samples"), color = Color.LightGray, fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).background(HistoryAccent, CircleShape))
+                        Spacer(Modifier.width(8.dp))
+                        Text(tr("Tage mit Messwerten", "Days with samples"), color = Color.LightGray, fontSize = 12.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).background(Color(0xFFFF3B30), CircleShape))
+                        Spacer(Modifier.width(8.dp))
+                        Text(tr("Startspannung unter 9,60 V", "Cranking voltage below 9.60 V"), color = Color.LightGray, fontSize = 12.sp)
+                    }
                 }
             }
         }
