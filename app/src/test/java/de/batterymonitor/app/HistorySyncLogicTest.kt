@@ -22,6 +22,8 @@ class HistorySyncLogicTest {
             unknownNibble = 1,
             secondaryRaw = 0x111,
             secondaryVoltage = 2.73f,
+            startVoltage = null,
+            startRating = null,
             eventType = 1,
             rawValue = raw,
             firstSeenAtMillis = newestAt,
