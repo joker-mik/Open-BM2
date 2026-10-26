@@ -545,18 +545,20 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun exportHistoryCsv(uri: Uri): Boolean = runCatching {
         val samples = state.value.storedHistory
         openWriter(uri).use { writer ->
-            writer.appendLine("time_ms,device_serial,generation,voltage_v,estimated_soc_pct,soc_curve_fingerprint,secondary_raw,secondary_v,event_type,event_name,raw_hex,first_seen_ms,last_seen_ms")
+            writer.appendLine("time_ms,device_serial,generation,voltage_v,estimated_soc_pct,soc_curve_fingerprint,start_voltage_v,start_rating,secondary_raw,secondary_v,event_type,event_name,raw_hex,first_seen_ms,last_seen_ms")
             samples.forEach { sample ->
                 writer.appendLine(
                     String.format(
                         Locale.US,
-                        "%d,%s,%d,%.2f,%s,%s,%d,%.2f,%d,%s,%08X,%d,%d",
+                        "%d,%s,%d,%.2f,%s,%s,%s,%s,%d,%.2f,%d,%s,%08X,%d,%d",
                         sample.timeMillis,
                         sample.deviceSerial.orEmpty(),
                         sample.generation,
                         sample.voltage,
                         sample.estimatedSoc?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
                         sample.socCurveFingerprint.orEmpty(),
+                        sample.startVoltage?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                        sample.startRating?.toString().orEmpty(),
                         sample.secondaryRaw,
                         sample.secondaryVoltage,
                         sample.eventType,
