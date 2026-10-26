@@ -394,6 +394,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun readCrankTest() = client.readCrankTest()
     fun startChargeTest() = client.startChargeTest()
     fun continueChargeTest() = client.continueChargeTest()
+    fun resetChargeTest() = client.resetChargeTest()
 
     /** Apply the user's draft in order and report success only after device readback. */
     fun saveBatteryParameters(type: Int, customMode: Int, curve: List<Float>?) {

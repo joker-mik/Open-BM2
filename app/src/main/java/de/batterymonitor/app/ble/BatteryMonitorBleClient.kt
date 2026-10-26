@@ -94,8 +94,9 @@ data class BatteryMonitorState(
     val crankStageText: String = "Bereit",
     val crankEstimatedAgeSeconds: Float? = null,
     val chargeTest: ChargeTestInfo? = null,
-    // 0=bereit, 1=E1 wartet auf ACK, 2=E1 fertig/wartet auf Benutzer, 3=E2 Messung
+    // 0=bereit/Ergebnis, 1=E1 wartet auf ACK, 2=E1 fertig/wartet auf Benutzer, 3=E2 Messung
     val chargePhase: Int = 0,
+    val chargeStage2StartedAtMillis: Long? = null,
     val chargeStatusText: String = "Bereit",
     val statusText: String = "Bereit",
 )
@@ -137,6 +138,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var awaitingCurveReadback = false
     private var deviceInfoReadPending = false
     private var awaitingInfoHistoryCount = false
+    private var chargeGeneration = 0L
 
     init {
         val userPrefs = context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
@@ -439,7 +441,9 @@ class BatteryMonitorBleClient(private val context: Context) {
             historyRawBytes = if (historyBelongsToDevice) old.historyRawBytes else 0,
             historyLastUpdatedMillis = if (historyBelongsToDevice) old.historyLastUpdatedMillis else null,
             historyFromCache = historyBelongsToDevice && old.historyFromCache,
+            chargeTest = null,
             chargePhase = 0,
+            chargeStage2StartedAtMillis = null,
             statusText = if (adv != null) "Broadcast empfangen" else "Gerät ausgewählt · warte auf Broadcast",
         )
         loadCachedDeviceData(address)
@@ -646,14 +650,71 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     fun startChargeTest() {
         if (!canStartOperation()) return
-        _state.value = _state.value.copy(chargeTest = null, chargePhase = 1, chargeStatusText = "Leerlaufwert wird im BM2 gespeichert …", statusText = "Ladetest: Leerlauf")
-        send(Bm2Protocol.cmdChargeStage1)
+        val operation = ++chargeGeneration
+        _state.value = _state.value.copy(
+            chargeTest = null,
+            chargePhase = 1,
+            chargeStage2StartedAtMillis = null,
+            chargeStatusText = "Leerlaufwert wird im BM2 gespeichert …",
+            statusText = "Ladetest: Leerlauf",
+        )
+        if (!send(Bm2Protocol.cmdChargeStage1)) {
+            _state.value = _state.value.copy(
+                chargePhase = 0,
+                chargeStatusText = "Leerlaufmessung konnte nicht gestartet werden",
+                statusText = "Ladetest konnte nicht gestartet werden",
+            )
+            return
+        }
+        handler.postDelayed({
+            if (operation == chargeGeneration && _state.value.chargePhase == 1) {
+                _state.value = _state.value.copy(
+                    chargePhase = 0,
+                    chargeStatusText = "Keine Bestätigung der Leerlaufmessung",
+                    statusText = "Ladetest: keine E1-Antwort",
+                )
+            }
+        }, CHARGE_STAGE1_TIMEOUT_MS)
     }
 
     fun continueChargeTest() {
         if (!_state.value.connected || _state.value.chargePhase != 2) return
-        _state.value = _state.value.copy(chargePhase = 3, chargeStatusText = "Messfenster läuft … Drehzahl stabil halten", statusText = "Ladetest: hohe Drehzahl")
-        send(Bm2Protocol.cmdChargeStage2)
+        val operation = chargeGeneration
+        val startedAt = System.currentTimeMillis()
+        _state.value = _state.value.copy(
+            chargePhase = 3,
+            chargeStage2StartedAtMillis = startedAt,
+            chargeStatusText = "Messfenster läuft … Drehzahl bei etwa 2500 U/min stabil halten",
+            statusText = "Ladetest: hohe Drehzahl",
+        )
+        if (!send(Bm2Protocol.cmdChargeStage2)) {
+            _state.value = _state.value.copy(
+                chargePhase = 2,
+                chargeStage2StartedAtMillis = null,
+                chargeStatusText = "Messung bei hoher Drehzahl konnte nicht gestartet werden",
+            )
+            return
+        }
+        handler.postDelayed({
+            if (operation == chargeGeneration && _state.value.chargePhase == 3) {
+                _state.value = _state.value.copy(
+                    chargePhase = 2,
+                    chargeStage2StartedAtMillis = null,
+                    chargeStatusText = "Keine E2-Antwort · Schritt 2 kann erneut gestartet werden",
+                    statusText = "Ladetest: keine E2-Antwort",
+                )
+            }
+        }, CHARGE_STAGE2_TIMEOUT_MS)
+    }
+
+    fun resetChargeTest() {
+        chargeGeneration += 1
+        _state.value = _state.value.copy(
+            chargeTest = null,
+            chargePhase = 0,
+            chargeStage2StartedAtMillis = null,
+            chargeStatusText = "Bereit",
+        )
     }
 
     fun disconnect() {
@@ -833,12 +894,22 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
 
         if (_state.value.chargePhase == 1 && Bm2Protocol.isChargeStage1Ack(plain)) {
-            _state.value = _state.value.copy(chargePhase = 2, chargeStatusText = "Leerlaufwert gespeichert. Jetzt Drehzahl erhöhen und stabilisieren.", statusText = "Ladetest wartet auf hohe Drehzahl")
+            _state.value = _state.value.copy(
+                chargePhase = 2,
+                chargeStatusText = "Leerlaufwert gespeichert. Jetzt Drehzahl auf etwa 2500 U/min erhöhen.",
+                statusText = "Ladetest wartet auf hohe Drehzahl",
+            )
             return
         }
         if (_state.value.chargePhase == 3) {
             Bm2Protocol.parseChargeTest(plain)?.let {
-                _state.value = _state.value.copy(chargeTest = it, chargePhase = 0, chargeStatusText = "BM2-Ladetest abgeschlossen", statusText = "Ladetest abgeschlossen")
+                _state.value = _state.value.copy(
+                    chargeTest = it,
+                    chargePhase = 0,
+                    chargeStage2StartedAtMillis = null,
+                    chargeStatusText = "BM2-Ladetest abgeschlossen",
+                    statusText = "Ladetest abgeschlossen",
+                )
                 return
             }
         }
@@ -1356,6 +1427,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         crankBuffer.reset()
         batteryConfigGeneration += 1
         firmwareRequestGeneration += 1
+        chargeGeneration += 1
         deviceInfoReadPending = false
         awaitingInfoHistoryCount = false
         awaitingBatteryReadback = false
@@ -1391,6 +1463,8 @@ class BatteryMonitorBleClient(private val context: Context) {
         private const val CRANK_QUIET_WINDOW_MS = 250L
         private const val BATTERY_WRITE_READBACK_DELAY_MS = 300L
         private const val SOC_WRITE_SPACING_MS = 120L
+        private const val CHARGE_STAGE1_TIMEOUT_MS = 5_000L
+        private const val CHARGE_STAGE2_TIMEOUT_MS = 15_000L
         private val ACCEPTED_NAMES = setOf("Battery Monitor", "ZX-1689", "Li Battery Monitor")
         private val CLASSIC_OTA_SERVICE_UUID = UUID.fromString("f000ffc0-0451-4000-b000-000000000000")
         private val ALT_OTA_SERVICE_UUID = UUID.fromString("0000fee0-0000-1000-8000-00805f9b34fb")

@@ -314,7 +314,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerPage.NONE -> when (page) {
                     0 -> VoltageScreen(state, vm, pad, german)
                     1 -> CrankScreen(state, vm, pad, german)
-                    2 -> ChargeScreen(state, vm, pad, german)
+                    2 -> ChargeTestScreen(state, vm, pad, german)
                     3 -> TripsScreen(vm, pad, german)
                     else -> HistoryChartScreen(state, vm, pad, german)
                 }
@@ -512,14 +512,28 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
     Card(colors = CardDefaults.cardColors(containerColor = Color.Black), modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(10.dp)) {
             Canvas(Modifier.fillMaxSize()) {
-                val left = 38.dp.toPx(); val top = 12.dp.toPx(); val right = size.width - 8.dp.toPx(); val bottom = size.height - 24.dp.toPx()
-                val minV = 9f; val maxV = 16f; val end = newestTime ?: System.currentTimeMillis(); val start = end - FIVE_MINUTES_MS
-                val visible = points.filter { it.timeMillis in start..end }
-                val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.LTGRAY; textSize = 10.sp.toPx() }
-                listOf(9f, 11f, 13f, 15f).forEach { level ->
+                val left = 42.dp.toPx()
+                val top = 12.dp.toPx()
+                val right = size.width - 8.dp.toPx()
+                val bottom = size.height - 24.dp.toPx()
+                val end = newestTime ?: System.currentTimeMillis()
+                val start = end - FIVE_MINUTES_MS
+                val visible = points
+                    .filter { it.timeMillis in start..end && it.voltage.isFinite() }
+                    .sortedBy { it.timeMillis }
+                val scale = voltageChartScale(visible)
+                val minV = scale.minVoltage
+                val maxV = scale.maxVoltage
+                val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.LTGRAY
+                    textSize = 10.sp.toPx()
+                }
+
+                scale.ticks.forEach { level ->
                     val y = bottom - ((level - minV) / (maxV - minV)) * (bottom - top)
                     drawLine(Color.DarkGray, Offset(left, y), Offset(right, y), 1.dp.toPx())
-                    drawContext.canvas.nativeCanvas.drawText("${level.toInt()}V", 2.dp.toPx(), y + 3.dp.toPx(), paint)
+                    val label = if (level % 1f == 0f) "${level.toInt()}V" else "%.1fV".format(Locale.US, level)
+                    drawContext.canvas.nativeCanvas.drawText(label, 2.dp.toPx(), y + 3.dp.toPx(), paint)
                 }
                 listOf(0, 1, 2, 3, 4, 5).forEach { minute ->
                     val x = left + (right - left) * minute / 5f
@@ -532,13 +546,27 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
                     drawContext.canvas.nativeCanvas.drawText(label, x - 13.dp.toPx(), size.height - 3.dp.toPx(), paint)
                 }
                 if (visible.isEmpty()) return@Canvas
+
+                fun yFor(voltage: Float): Float =
+                    bottom - ((voltage.coerceIn(minV, maxV) - minV) / (maxV - minV)) * (bottom - top)
+
                 val path = Path()
-                visible.forEachIndexed { index, point ->
-                    val x = left + (right - left) * ((point.timeMillis - start).toFloat() / FIVE_MINUTES_MS).coerceIn(0f, 1f)
-                    val y = bottom - ((point.voltage.coerceIn(minV, maxV) - minV) / (maxV - minV)) * (bottom - top)
-                    if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                var previous: VoltagePoint? = null
+                visible.forEach { point ->
+                    val x = left + (right - left) *
+                        ((point.timeMillis - start).toFloat() / FIVE_MINUTES_MS).coerceIn(0f, 1f)
+                    val y = yFor(point.voltage)
+                    if (liveChartBreaksBetween(previous, point)) path.moveTo(x, y) else path.lineTo(x, y)
+                    previous = point
                 }
-                if (visible.size >= 2) drawPath(path, Good, style = Stroke(2.dp.toPx()))
+                if (visible.size >= 2) {
+                    drawPath(path, Good, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+                } else {
+                    val only = visible.single()
+                    val x = left + (right - left) *
+                        ((only.timeMillis - start).toFloat() / FIVE_MINUTES_MS).coerceIn(0f, 1f)
+                    drawCircle(Good, 2.5.dp.toPx(), Offset(x, yFor(only.voltage)))
+                }
             }
         }
     }

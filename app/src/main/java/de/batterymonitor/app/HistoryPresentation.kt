@@ -8,6 +8,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal const val HISTORY_SLOT_MILLIS = 120_000L
+internal const val WEAK_START_THRESHOLD_V = 9.60f
 
 internal val HistoryDefaultSocCurve = listOf(
     12.90f, 12.80f, 12.70f, 12.60f, 12.50f, 12.40f,
@@ -70,6 +71,16 @@ internal fun historySocFromVoltage(voltage: Float, socCurve: List<Float>?): Floa
 
 internal fun historyRecordedDays(points: List<HistoryChartPoint>, zone: ZoneId): Set<LocalDate> =
     points.asSequence().map { Instant.ofEpochMilli(it.timeMillis).atZone(zone).toLocalDate() }.toSet()
+
+internal fun historyWeakStartDays(
+    points: List<StoredHistoryPoint>,
+    zone: ZoneId,
+    thresholdVoltage: Float = WEAK_START_THRESHOLD_V,
+): Set<LocalDate> =
+    points.asSequence()
+        .filter { it.eventType == 2 && (it.startVoltage ?: it.secondaryVoltage) < thresholdVoltage }
+        .map { Instant.ofEpochMilli(it.timeMillis).atZone(zone).toLocalDate() }
+        .toSet()
 
 internal fun historyPointsInRange(
     points: List<HistoryChartPoint>,
