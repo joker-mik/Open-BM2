@@ -19,6 +19,7 @@ internal data class HistoryChartPoint(
     val voltage: Float,
     val soc: Float,
     val eventType: Int,
+    val generation: Int = 0,
 )
 
 /**
@@ -39,11 +40,29 @@ internal fun historyChartPoints(
                 voltage = it.voltage,
                 soc = historySocFromVoltage(it.voltage, socCurve),
                 eventType = it.eventType,
+                generation = 0,
             )
         }
         .sortedBy { it.timeMillis }
         .toList()
 }
+
+internal fun storedHistoryChartPoints(
+    points: List<StoredHistoryPoint>,
+    socCurve: List<Float>?,
+): List<HistoryChartPoint> =
+    points.asSequence()
+        .map {
+            HistoryChartPoint(
+                timeMillis = it.timeMillis,
+                voltage = it.voltage,
+                soc = historySocFromVoltage(it.voltage, socCurve),
+                eventType = it.eventType,
+                generation = it.generation,
+            )
+        }
+        .sortedBy { it.timeMillis }
+        .toList()
 
 internal fun historySocFromVoltage(voltage: Float, socCurve: List<Float>?): Float {
     val curve = normalizedHistorySocCurve(socCurve)
