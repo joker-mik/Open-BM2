@@ -47,6 +47,25 @@ class HistorySyncLogicTest {
         assertEquals(existing.first().timeMillis + 3 * HISTORY_SLOT_MILLIS, plan.anchorMillis)
     }
 
+    @Test fun slotIndexGapsRemainGapsInAssignedTimestamps() {
+        val incoming = listOf(
+            sample(0, 10L),
+            sample(2, 11L),
+            sample(3, 12L),
+        )
+        val plan = planHistoryMerge(
+            incoming,
+            emptyList(),
+            null,
+            deviceCount = 3,
+            syncAtMillis = 1_000_000L,
+        )
+        assertEquals(
+            listOf(1_000_000L, 1_000_000L - 2 * HISTORY_SLOT_MILLIS, 1_000_000L - 3 * HISTORY_SLOT_MILLIS),
+            plan.samplesToInsert.map { it.second },
+        )
+    }
+
     @Test fun repeatedVoltageDoesNotMatterWhenRawSequenceConfirmsOverlap() {
         val existing = (1L..8L).mapIndexed { index, raw -> stored(index, raw, newestAt = 5_000_000L) }
         val incoming = (listOf(99L, 98L) + (1L..8L))
