@@ -13,9 +13,12 @@ class HistorySyncLogicTest {
     private fun stored(index: Int, raw: Long, generation: Int = 1, newestAt: Long = 1_000_000L) =
         StoredHistoryPoint(
             deviceAddress = "AA:BB:CC:DD:EE:FF",
+            deviceSerial = "AABBCCDDEEFF",
             generation = generation,
             timeMillis = newestAt - index * HISTORY_SLOT_MILLIS,
             voltage = 12.5f,
+            estimatedSoc = 60f,
+            socCurveFingerprint = "test-curve",
             unknownNibble = 1,
             secondaryRaw = 0x111,
             secondaryVoltage = 2.73f,
