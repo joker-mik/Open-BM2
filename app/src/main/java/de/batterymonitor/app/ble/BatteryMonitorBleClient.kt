@@ -952,7 +952,13 @@ class BatteryMonitorBleClient(private val context: Context) {
 
         val age = Bm2Protocol.estimatedCrankAgeSeconds(parsed.block, _state.value.live)
         val address = _state.value.deviceAddress
-        val enrichedHistory = address?.let {
+        val crankRaw = (parsed.crankVoltage * 100f).roundToInt()
+        val currentHistoryConfirmsStart = _state.value.history.any {
+            it.eventType == 2 && it.secondaryRaw == crankRaw
+        }
+        val enrichedHistory = address?.takeIf {
+            currentHistoryConfirmsStart && historyStore.latestStartNeedsRating(it)
+        }?.let {
             runCatching {
                 historyStore.attachLatestStartRating(
                     deviceAddress = it,
