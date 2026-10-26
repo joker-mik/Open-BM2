@@ -62,14 +62,27 @@ internal fun planHistoryMerge(
         )
     }
 
-    if (latestGeneration == null || existingNewestFirst.isEmpty()) {
-        val generation = (latestGeneration?.generation ?: 0) + if (latestGeneration == null) 1 else 0
+    if (latestGeneration == null) {
         return newGenerationPlan(
             samplesNewestFirst = samplesNewestFirst,
-            generation = generation.coerceAtLeast(1),
+            generation = 1,
             syncAtMillis = syncAtMillis,
             resetDetected = false,
             reason = "first_sync",
+        )
+    }
+
+    if (existingNewestFirst.isEmpty()) {
+        return HistoryMergePlan(
+            generation = latestGeneration.generation,
+            newGeneration = false,
+            resetDetected = false,
+            reason = "first_samples_after_empty_sync",
+            overlap = null,
+            anchorMillis = syncAtMillis,
+            samplesToInsert = samplesNewestFirst.map { sample ->
+                sample to (syncAtMillis - sample.slotIndex * HISTORY_SLOT_MILLIS)
+            },
         )
     }
 
