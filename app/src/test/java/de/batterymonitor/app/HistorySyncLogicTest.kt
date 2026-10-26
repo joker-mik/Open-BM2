@@ -75,6 +75,26 @@ class HistorySyncLogicTest {
         assertTrue((overlap?.length ?: 0) >= 6)
     }
 
+    @Test fun countDeltaUsesProtocolSlotIndexWhenZeroSlotsWereSkipped() {
+        val existing = (1L..8L).mapIndexed { index, raw -> stored(index, raw) }
+        val incoming = listOf(
+            sample(0, 90L),
+            sample(2, 91L),
+        ) + (1L..8L).mapIndexed { offset, raw -> sample(offset + 3, raw) }
+
+        val plan = planHistoryMerge(
+            incoming,
+            existing,
+            HistoryGenerationMeta(1, 8, 900_000L),
+            deviceCount = 11,
+            syncAtMillis = 2_000_000L,
+        )
+
+        assertFalse(plan.newGeneration)
+        assertEquals(2, plan.samplesToInsert.size)
+        assertEquals(3, plan.overlap?.let { incoming[it.newIndex].slotIndex })
+    }
+
     @Test fun deviceCountDecreaseStartsNewGeneration() {
         val existing = (1L..8L).mapIndexed { index, raw -> stored(index, raw) }
         val incoming = (50L..55L).mapIndexed { index, raw -> sample(index, raw) }
