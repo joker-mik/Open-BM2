@@ -120,6 +120,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private val discoverySeenAddresses = linkedSetOf<String>()
     private var historyMode = false
     private var pendingHistoryRequest: Int? = null
+    private var pendingHistoryAfterBatteryConfig: Int? = null
     private val historyBuffer = ByteArrayOutputStream()
     private var crankMode = false
     private var crankGeneration = 0
@@ -554,12 +555,21 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     private fun failBatteryConfig(message: String) {
+        val historyWasPending = pendingHistoryAfterBatteryConfig != null
+        pendingHistoryAfterBatteryConfig = null
         batteryConfigGeneration += 1
         awaitingBatteryReadback = false
         awaitingCurveReadback = false
         expectedBatteryType = null
         expectedSocCurve = null
-        _state.value = _state.value.copy(batteryConfigLoading = false, batteryConfigFresh = false, batteryConfigError = message, batteryConfigStatus = message)
+        _state.value = _state.value.copy(
+            batteryConfigLoading = false,
+            batteryConfigFresh = false,
+            batteryConfigError = message,
+            batteryConfigStatus = message,
+            historyLoading = if (historyWasPending) false else _state.value.historyLoading,
+            statusText = if (historyWasPending) "History abgebrochen: $message" else _state.value.statusText,
+        )
     }
 
     private fun failFirmware(message: String) {
@@ -571,22 +581,49 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     fun readHistory(maxPoints: Int? = null) {
         if (!canStartOperation()) return
-        // Always refresh E7 before a history transfer. A cached count can become
-        // invalid after BM2 power loss/reset even while the Android process lives.
-        pendingHistoryRequest = maxPoints ?: ALL_HISTORY
+
+        // History SOC must be reproducible. Always read the current E8/E9
+        // configuration first and only continue with E7/E3 after the full
+        // 11-point voltage/SOC curve has been confirmed.
+        pendingHistoryAfterBatteryConfig = maxPoints ?: ALL_HISTORY
+        beginBatteryConfig("Lese E8/E9 für History-SOC …")
+        awaitingBatteryReadback = true
+        _state.value = _state.value.copy(
+            historyLoading = true,
+            statusText = "Lese Batteriekennlinie für History-SOC …",
+        )
+        if (!send(Bm2Protocol.cmdBatteryType)) {
+            failBatteryConfig("Batteriekennlinie konnte nicht angefordert werden")
+        }
+    }
+
+    private fun startHistoryCountRequest(requested: Int) {
+        pendingHistoryRequest = requested
         val connection = _state.value.connectionGeneration
         _state.value = _state.value.copy(historyCount = null, statusText = "Lese History-Anzahl …")
         if (!send(Bm2Protocol.cmdHistoryCount)) {
             pendingHistoryRequest = null
-            _state.value = _state.value.copy(statusText = "History-Anzahl konnte nicht angefordert werden")
+            _state.value = _state.value.copy(historyLoading = false, statusText = "History-Anzahl konnte nicht angefordert werden")
             return
         }
         handler.postDelayed({
             if (_state.value.connectionGeneration == connection && pendingHistoryRequest != null) {
                 pendingHistoryRequest = null
-                _state.value = _state.value.copy(statusText = "Keine Antwort auf die History-Anzahl")
+                _state.value = _state.value.copy(historyLoading = false, statusText = "Keine Antwort auf die History-Anzahl")
             }
         }, SETTINGS_TIMEOUT_MS)
+    }
+
+    private fun resumePendingHistoryAfterBatteryConfig() {
+        val requested = pendingHistoryAfterBatteryConfig ?: return
+        val current = _state.value
+        val curve = current.socCurve?.voltages
+        if (!current.batteryConfigFresh || curve == null || curve.size != 11 || current.socCurveReceivedAtMillis == null) {
+            failBatteryConfig("E9-Kennlinie ist nicht vollständig")
+            return
+        }
+        pendingHistoryAfterBatteryConfig = null
+        startHistoryCountRequest(requested)
     }
 
     fun readCrankTest() {
@@ -651,7 +688,8 @@ class BatteryMonitorBleClient(private val context: Context) {
         _state.value = _state.value.copy(bluetoothAvailable = available, blePermissionGranted = allowed)
     }
 
-    private fun canStartOperation() = _state.value.connected && !historyMode && pendingHistoryRequest == null && !crankMode &&
+    private fun canStartOperation() = _state.value.connected && !historyMode && pendingHistoryRequest == null &&
+        pendingHistoryAfterBatteryConfig == null && !crankMode &&
         _state.value.chargePhase == 0 && !_state.value.batteryConfigLoading && !_state.value.firmwareLoading
 
     @SuppressLint("MissingPermission")
@@ -864,6 +902,7 @@ class BatteryMonitorBleClient(private val context: Context) {
                     batteryConfigError = null,
                     batteryConfigStatus = "E8/E9 vollständig gelesen",
                 )
+                resumePendingHistoryAfterBatteryConfig()
             } else {
                 _state.value = _state.value.copy(batteryConfigStatus = "E9 Teil $e9Part empfangen …")
             }
@@ -938,9 +977,27 @@ class BatteryMonitorBleClient(private val context: Context) {
             abortHistory("History konnte keinem Gerät zugeordnet werden")
             return
         }
-        val deviceCount = _state.value.historyCount ?: parsed.samples.size
+        val current = _state.value
+        val curve = current.socCurve?.voltages?.takeIf {
+            current.batteryConfigFresh && it.size == 11
+        } ?: run {
+            abortHistory("History abgebrochen: E9-Kennlinie fehlt")
+            return
+        }
+        val curveReadAt = current.socCurveReceivedAtMillis ?: run {
+            abortHistory("History abgebrochen: E9-Zeitstempel fehlt")
+            return
+        }
+        val deviceCount = current.historyCount ?: parsed.samples.size
         val merge = runCatching {
-            historyStore.merge(address, parsed.samples, deviceCount, now)
+            historyStore.merge(
+                deviceAddress = address,
+                samplesNewestFirst = parsed.samples,
+                deviceCount = deviceCount,
+                syncAtMillis = now,
+                socCurve = curve,
+                socCurveReadAtMillis = curveReadAt,
+            )
         }.getOrElse {
             abortHistory("History konnte lokal nicht gespeichert werden")
             return
@@ -976,10 +1033,24 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     private fun recordEmptyHistorySync(deviceCount: Int) {
-        val address = _state.value.deviceAddress ?: return
+        val current = _state.value
+        val address = current.deviceAddress ?: return
+        val curve = current.socCurve?.voltages?.takeIf {
+            current.batteryConfigFresh && it.size == 11
+        } ?: run {
+            abortHistory("History abgebrochen: E9-Kennlinie fehlt")
+            return
+        }
         val now = System.currentTimeMillis()
         val merge = runCatching {
-            historyStore.merge(address, emptyList(), deviceCount, now)
+            historyStore.merge(
+                deviceAddress = address,
+                samplesNewestFirst = emptyList(),
+                deviceCount = deviceCount,
+                syncAtMillis = now,
+                socCurve = curve,
+                socCurveReadAtMillis = current.socCurveReceivedAtMillis,
+            )
         }.getOrNull()
         _state.value = _state.value.copy(
             storedHistory = merge?.points ?: _state.value.storedHistory,
@@ -1196,6 +1267,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private fun resetModes() {
         historyMode = false
         pendingHistoryRequest = null
+        pendingHistoryAfterBatteryConfig = null
         historyBuffer.reset()
         crankMode = false
         crankGeneration += 1

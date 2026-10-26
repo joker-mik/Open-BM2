@@ -33,6 +33,39 @@ class HistoryPresentationTest {
         )
     }
 
+    @Test fun strictSocEstimatorRequiresValidE9Curve() {
+        assertEquals(75f, requireNotNull(estimateHistorySoc(12.65f, HistoryDefaultSocCurve)), 0.01f)
+        assertTrue(estimateHistorySoc(12.65f, listOf(12f, 13f)) == null)
+    }
+
+    @Test fun curveFingerprintIsStableAtCentivoltResolution() {
+        val slightlyNoisy = HistoryDefaultSocCurve.map { it + 0.00001f }
+        assertEquals(
+            historySocCurveFingerprint(HistoryDefaultSocCurve),
+            historySocCurveFingerprint(slightlyNoisy),
+        )
+    }
+
+    @Test fun storedHistoryUsesPersistedSocBeforeCurrentCurve() {
+        val stored = StoredHistoryPoint(
+            deviceAddress = "AA:BB:CC:DD:EE:FF",
+            deviceSerial = "AABBCCDDEEFF",
+            generation = 1,
+            timeMillis = 1_000L,
+            voltage = 12.5f,
+            estimatedSoc = 42f,
+            socCurveFingerprint = "curve",
+            unknownNibble = 1,
+            secondaryRaw = 0x111,
+            secondaryVoltage = 2.73f,
+            eventType = 1,
+            rawValue = 1L,
+            firstSeenAtMillis = 1_000L,
+            lastSeenAtMillis = 1_000L,
+        )
+        assertEquals(42f, storedHistoryChartPoints(listOf(stored), HistoryDefaultSocCurve).single().soc, 0.001f)
+    }
+
     @Test fun rangeUsesLocalCalendarDaysAcrossDst() {
         val points = listOf(
             HistoryChartPoint(Instant.parse("2026-10-24T21:59:00Z").toEpochMilli(), 12.4f, 50f, 1),

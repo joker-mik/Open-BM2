@@ -23,9 +23,9 @@ internal data class HistoryChartPoint(
 )
 
 /**
- * History E3 contains the measured voltage but no independently confirmed historic SOC value.
- * SOC for the chart is therefore derived from the currently known E9 voltage/SOC curve, or
- * from the app's standard curve if no valid E9 table is cached.
+ * History E3 contains voltage but no historic SOC. New database rows carry the
+ * SOC estimate calculated from the freshly read E9 curve at sync time. The
+ * fallback path below only exists for legacy rows that predate persisted SOC.
  */
 internal fun historyChartPoints(
     samples: List<HistorySample>,
@@ -56,7 +56,7 @@ internal fun storedHistoryChartPoints(
             HistoryChartPoint(
                 timeMillis = it.timeMillis,
                 voltage = it.voltage,
-                soc = historySocFromVoltage(it.voltage, socCurve),
+                soc = it.estimatedSoc ?: historySocFromVoltage(it.voltage, socCurve),
                 eventType = it.eventType,
                 generation = it.generation,
             )
@@ -64,29 +64,9 @@ internal fun storedHistoryChartPoints(
         .sortedBy { it.timeMillis }
         .toList()
 
-internal fun historySocFromVoltage(voltage: Float, socCurve: List<Float>?): Float {
-    val curve = normalizedHistorySocCurve(socCurve)
-    if (voltage >= curve.first()) return 100f
-    if (voltage <= curve.last()) return 0f
-    for (index in 0 until curve.lastIndex) {
-        val highVoltage = curve[index]
-        val lowVoltage = curve[index + 1]
-        if (voltage <= highVoltage && voltage >= lowVoltage) {
-            val highSoc = 100f - index * 10f
-            val lowSoc = highSoc - 10f
-            if (highVoltage <= lowVoltage) return lowSoc
-            val fraction = (voltage - lowVoltage) / (highVoltage - lowVoltage)
-            return lowSoc + fraction * 10f
-        }
-    }
-    return 0f
-}
-
-private fun normalizedHistorySocCurve(curve: List<Float>?): List<Float> {
-    if (curve == null || curve.size != 11 || curve.any { !it.isFinite() }) return HistoryDefaultSocCurve
-    if (curve.zipWithNext().any { (high, low) -> high < low }) return HistoryDefaultSocCurve
-    return curve
-}
+internal fun historySocFromVoltage(voltage: Float, socCurve: List<Float>?): Float =
+    estimateHistorySoc(voltage, socCurve)
+        ?: requireNotNull(estimateHistorySoc(voltage, HistoryDefaultSocCurve))
 
 internal fun historyRecordedDays(points: List<HistoryChartPoint>, zone: ZoneId): Set<LocalDate> =
     points.asSequence().map { Instant.ofEpochMilli(it.timeMillis).atZone(zone).toLocalDate() }.toSet()

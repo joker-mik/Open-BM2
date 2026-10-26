@@ -259,9 +259,9 @@ internal fun HistoryChartScreen(
 
         Text(
             if (german) {
-                "History: 2-Minuten-Raster. SOC* wird aus der gespeicherten Spannungs-/SOC-Kennlinie abgeleitet."
+                "History: 2-Minuten-Raster. SOC* wird beim Sync aus der frisch gelesenen E9-Kennlinie berechnet und gespeichert."
             } else {
-                "History uses a 2-minute raster. SOC* is derived from the stored voltage/SOC curve."
+                "History uses a 2-minute raster. SOC* is calculated and stored at sync time from the freshly read E9 curve."
             },
             color = Color.Gray,
             fontSize = 10.sp,
