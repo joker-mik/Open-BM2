@@ -22,6 +22,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import de.batterymonitor.app.HistoryStore
+import de.batterymonitor.app.StoredHistoryPoint
 import de.batterymonitor.app.protocol.BatteryTypeInfo
 import de.batterymonitor.app.protocol.Bm2Protocol
 import de.batterymonitor.app.protocol.ChargeTestInfo
@@ -79,6 +81,7 @@ data class BatteryMonitorState(
     val batteryConfigStatus: String = "Noch nicht gelesen",
     val historyCount: Int? = null,
     val history: List<HistorySample> = emptyList(),
+    val storedHistory: List<StoredHistoryPoint> = emptyList(),
     val historyLoading: Boolean = false,
     val historyRequestedCount: Int? = null,
     val historyReceivedBytes: Int = 0,
@@ -102,6 +105,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private val adapter: BluetoothAdapter? get() = manager?.adapter
     private val handler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val historyStore = HistoryStore(context)
 
     private val _state = MutableStateFlow(BatteryMonitorState())
     val state: StateFlow<BatteryMonitorState> = _state.asStateFlow()
@@ -138,7 +142,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             loadCachedDeviceData(address)
         }
         refreshBluetoothAvailability()
-        loadCachedHistory()
+        loadPersistentHistory()
     }
 
     private var scanCallback: ScanCallback? = null
@@ -387,8 +391,9 @@ class BatteryMonitorBleClient(private val context: Context) {
             firmwareError = null,
             batteryConfigFresh = false,
             batteryConfigError = null,
-            historyCount = if (historyBelongsToDevice) old.historyCount else null,
+            historyCount = null,
             history = if (historyBelongsToDevice) old.history else emptyList(),
+            storedHistory = if (historyBelongsToDevice) old.storedHistory else emptyList(),
             historyRequestedCount = null,
             historyReceivedBytes = if (historyBelongsToDevice) old.historyReceivedBytes else 0,
             historyRawBytes = if (historyBelongsToDevice) old.historyRawBytes else 0,
@@ -397,6 +402,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             statusText = "Verbinde …",
         )
         loadCachedDeviceData(device.address)
+        loadPersistentHistory(device.address)
         openGatt(device.device)
     }
 
@@ -422,8 +428,9 @@ class BatteryMonitorBleClient(private val context: Context) {
             deviceName = name,
             deviceAddress = address,
             batteryConfigLoading = false,
-            historyCount = if (historyBelongsToDevice) old.historyCount else null,
+            historyCount = null,
             history = if (historyBelongsToDevice) old.history else emptyList(),
+            storedHistory = if (historyBelongsToDevice) old.storedHistory else emptyList(),
             historyRequestedCount = null,
             historyReceivedBytes = if (historyBelongsToDevice) old.historyReceivedBytes else 0,
             historyRawBytes = if (historyBelongsToDevice) old.historyRawBytes else 0,
@@ -433,6 +440,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             statusText = if (adv != null) "Broadcast empfangen" else "Gerät ausgewählt · warte auf Broadcast",
         )
         loadCachedDeviceData(address)
+        loadPersistentHistory(address)
         if (adv != null && receivedAtMillis != null) _state.value = _state.value.withAdvertisement(address, adv, receivedAtMillis)
     }
 
@@ -563,30 +571,22 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     fun readHistory(maxPoints: Int? = null) {
         if (!canStartOperation()) return
-        val available = _state.value.historyCount
-        if (available == null) {
-            pendingHistoryRequest = maxPoints ?: ALL_HISTORY
-            val connection = _state.value.connectionGeneration
-            _state.value = _state.value.copy(statusText = "Lese History-Anzahl …")
-            if (!send(Bm2Protocol.cmdHistoryCount)) {
+        // Always refresh E7 before a history transfer. A cached count can become
+        // invalid after BM2 power loss/reset even while the Android process lives.
+        pendingHistoryRequest = maxPoints ?: ALL_HISTORY
+        val connection = _state.value.connectionGeneration
+        _state.value = _state.value.copy(historyCount = null, statusText = "Lese History-Anzahl …")
+        if (!send(Bm2Protocol.cmdHistoryCount)) {
+            pendingHistoryRequest = null
+            _state.value = _state.value.copy(statusText = "History-Anzahl konnte nicht angefordert werden")
+            return
+        }
+        handler.postDelayed({
+            if (_state.value.connectionGeneration == connection && pendingHistoryRequest != null) {
                 pendingHistoryRequest = null
-                _state.value = _state.value.copy(statusText = "History-Anzahl konnte nicht angefordert werden")
-                return
+                _state.value = _state.value.copy(statusText = "Keine Antwort auf die History-Anzahl")
             }
-            handler.postDelayed({
-                if (_state.value.connectionGeneration == connection && pendingHistoryRequest != null) {
-                    pendingHistoryRequest = null
-                    _state.value = _state.value.copy(statusText = "Keine Antwort auf die History-Anzahl")
-                }
-            }, SETTINGS_TIMEOUT_MS)
-            return
-        }
-        if (available <= 0) {
-            _state.value = _state.value.copy(statusText = "Keine History-Punkte vorhanden")
-            return
-        }
-        val requested = if (maxPoints == null) available else maxPoints.coerceIn(1, available)
-        requestHistory(requested)
+        }, SETTINGS_TIMEOUT_MS)
     }
 
     fun readCrankTest() {
@@ -876,8 +876,15 @@ class BatteryMonitorBleClient(private val context: Context) {
                 awaitingInfoHistoryCount = false
                 _state.value = _state.value.copy(firmwareLoading = false, firmwareFresh = true, firmwareError = null)
             }
-            val pending = pendingHistoryRequest; pendingHistoryRequest = null
-            if (pending != null && count > 0) requestHistory(if (pending == ALL_HISTORY) count else pending.coerceIn(1, count))
+            val pending = pendingHistoryRequest
+            pendingHistoryRequest = null
+            if (pending != null) {
+                if (count > 0) {
+                    requestHistory(if (pending == ALL_HISTORY) count else pending.coerceIn(1, count))
+                } else {
+                    recordEmptyHistorySync(count)
+                }
+            }
             return
         }
 
@@ -922,30 +929,111 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     private fun finishHistory(raw: ByteArray) {
-        val parsed = Bm2Protocol.parseHistoryTransfer(raw) ?: run { abortHistory("History-Antwort unvollständig"); return }
+        val parsed = Bm2Protocol.parseHistoryTransfer(raw) ?: run {
+            abortHistory("History-Antwort unvollständig")
+            return
+        }
         val now = System.currentTimeMillis()
-        val address = _state.value.deviceAddress
+        val address = _state.value.deviceAddress ?: run {
+            abortHistory("History konnte keinem Gerät zugeordnet werden")
+            return
+        }
+        val deviceCount = _state.value.historyCount ?: parsed.samples.size
+        val merge = runCatching {
+            historyStore.merge(address, parsed.samples, deviceCount, now)
+        }.getOrElse {
+            abortHistory("History konnte lokal nicht gespeichert werden")
+            return
+        }
+
+        // Retain the last raw transfer for protocol diagnostics/migration, but the
+        // durable source of truth is the SQLite history store above.
         runCatching {
             context.openFileOutput(HISTORY_RAW_FILENAME, Context.MODE_PRIVATE).use { it.write(raw) }
-            val editor = prefs.edit().putLong(KEY_HISTORY_UPDATED, now)
-            if (address != null) editor.putString(KEY_HISTORY_ADDRESS, address)
-            editor.apply()
+            prefs.edit()
+                .putLong(KEY_HISTORY_UPDATED, now)
+                .putString(KEY_HISTORY_ADDRESS, address)
+                .apply()
         }
-        historyMode = false; historyBuffer.reset()
-        _state.value = _state.value.copy(history = parsed.samples, historyLoading = false, historyReceivedBytes = raw.size, historyRawBytes = raw.size, historyLastUpdatedMillis = now, historyFromCache = false, statusText = "History aktualisiert: ${parsed.samples.size} Punkte")
+
+        historyMode = false
+        historyBuffer.reset()
+        val status = when {
+            merge.resetDetected -> "History gespeichert · neuer Gerätespeicher erkannt · +${merge.inserted}"
+            merge.inserted > 0 -> "History gespeichert · +${merge.inserted} neue Punkte"
+            else -> "History aktuell · keine neuen Punkte"
+        }
+        _state.value = _state.value.copy(
+            history = parsed.samples,
+            storedHistory = merge.points,
+            historyLoading = false,
+            historyReceivedBytes = raw.size,
+            historyRawBytes = raw.size,
+            historyLastUpdatedMillis = now,
+            historyFromCache = false,
+            statusText = status,
+        )
     }
 
-    private fun abortHistory(message: String) { historyMode = false; historyBuffer.reset(); _state.value = _state.value.copy(historyLoading = false, statusText = message) }
+    private fun recordEmptyHistorySync(deviceCount: Int) {
+        val address = _state.value.deviceAddress ?: return
+        val now = System.currentTimeMillis()
+        val merge = runCatching {
+            historyStore.merge(address, emptyList(), deviceCount, now)
+        }.getOrNull()
+        _state.value = _state.value.copy(
+            storedHistory = merge?.points ?: _state.value.storedHistory,
+            historyLoading = false,
+            historyLastUpdatedMillis = now,
+            statusText = "Keine History-Punkte im BM2 · lokale History bleibt erhalten",
+        )
+    }
 
-    private fun loadCachedHistory() {
-        val preferredAddress = context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_PREFERRED_DEVICE_ADDRESS, null) ?: return
+    private fun abortHistory(message: String) {
+        historyMode = false
+        historyBuffer.reset()
+        _state.value = _state.value.copy(historyLoading = false, statusText = message)
+    }
+
+    private fun loadPersistentHistory(addressOverride: String? = null) {
+        val address = addressOverride
+            ?: context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_PREFERRED_DEVICE_ADDRESS, null)
+            ?: return
+        if (!_state.value.deviceAddress.equals(address, true)) return
+
+        migrateLegacyHistoryIfNeeded(address)
+        val points = runCatching { historyStore.loadPoints(address) }.getOrDefault(emptyList())
+        if (points.isEmpty()) return
+        val meta = runCatching { historyStore.latestGenerationMeta(address) }.getOrNull()
+        _state.value = _state.value.copy(
+            storedHistory = points,
+            historyLastUpdatedMillis = meta?.lastSyncAtMillis ?: _state.value.historyLastUpdatedMillis,
+            historyFromCache = true,
+            statusText = "Lokale History geladen: ${points.size} Punkte",
+        )
+    }
+
+    private fun migrateLegacyHistoryIfNeeded(address: String) {
+        if (historyStore.hasPoints(address)) return
         val cachedAddress = prefs.getString(KEY_HISTORY_ADDRESS, null) ?: return
-        if (!cachedAddress.equals(preferredAddress, ignoreCase = true)) return
-        val file = context.getFileStreamPath(HISTORY_RAW_FILENAME); if (!file.exists()) return
+        if (!cachedAddress.equals(address, ignoreCase = true)) return
+        val file = context.getFileStreamPath(HISTORY_RAW_FILENAME)
+        if (!file.exists()) return
         val raw = runCatching { file.readBytes() }.getOrNull() ?: return
         val parsed = Bm2Protocol.parseHistoryTransfer(raw) ?: return
-        _state.value = _state.value.copy(history = parsed.samples, historyRawBytes = raw.size, historyLastUpdatedMillis = prefs.getLong(KEY_HISTORY_UPDATED, file.lastModified()).takeIf { it > 0L }, historyFromCache = true, statusText = "Lokale History geladen")
+        if (parsed.samples.isEmpty()) return
+        val syncedAt = prefs.getLong(KEY_HISTORY_UPDATED, file.lastModified()).takeIf { it > 0L }
+            ?: file.lastModified().takeIf { it > 0L }
+            ?: System.currentTimeMillis()
+        runCatching {
+            historyStore.merge(
+                deviceAddress = address,
+                samplesNewestFirst = parsed.samples,
+                deviceCount = parsed.samples.size,
+                syncAtMillis = syncedAt,
+            )
+        }
     }
 
     private fun liveCachePrefix(address: String) = "last_live_${address.uppercase(java.util.Locale.ROOT)}_"
