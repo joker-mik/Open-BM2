@@ -515,34 +515,54 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun trips(): List<TripRecord> {
-        val s = state.value
-        val anchor = s.historyLastUpdatedMillis ?: return emptyList()
-        val events = s.history
-            .filter { it.eventType == 2 || it.eventType == 3 }
-            .map { it to (anchor - it.slotIndex * 120_000L) }
-            .sortedBy { it.second }
         val out = mutableListOf<TripRecord>()
-        var pendingStart: Long? = null
-        for ((sample, time) in events) {
-            if (sample.eventType == 2) {
-                pendingStart = time
-            } else if (sample.eventType == 3) {
-                val start = pendingStart
-                if (start != null && time >= start) {
-                    out += TripRecord(start, time, ((time - start) / 60_000L).toInt())
-                    pendingStart = null
+        state.value.storedHistory
+            .asSequence()
+            .filter { it.eventType == 2 || it.eventType == 3 }
+            .groupBy { it.generation }
+            .values
+            .forEach { generationEvents ->
+                var pendingStart: Long? = null
+                generationEvents.sortedBy { it.timeMillis }.forEach { point ->
+                    if (point.eventType == 2) {
+                        pendingStart = point.timeMillis
+                    } else if (point.eventType == 3) {
+                        val start = pendingStart
+                        if (start != null && point.timeMillis >= start) {
+                            out += TripRecord(
+                                startMillis = start,
+                                endMillis = point.timeMillis,
+                                durationMinutes = ((point.timeMillis - start) / 60_000L).toInt(),
+                            )
+                            pendingStart = null
+                        }
+                    }
                 }
             }
-        }
         return out.sortedByDescending { it.startMillis }
     }
 
     fun exportHistoryCsv(uri: Uri): Boolean = runCatching {
-        val samples = state.value.history
+        val samples = state.value.storedHistory
         openWriter(uri).use { writer ->
-            writer.appendLine("slot_newest_first,age_minutes,voltage_v,secondary_v,event_type,event_name,raw_hex")
+            writer.appendLine("time_ms,generation,voltage_v,secondary_raw,secondary_v,event_type,event_name,raw_hex,first_seen_ms,last_seen_ms")
             samples.forEach { sample ->
-                writer.appendLine(String.format(Locale.US, "%d,%d,%.2f,%.2f,%d,%s,%08X", sample.slotIndex, sample.slotIndex * 2, sample.voltage, sample.secondaryVoltage, sample.eventType, Bm2Protocol.eventName(sample.eventType).replace(',', ';'), sample.rawValue))
+                writer.appendLine(
+                    String.format(
+                        Locale.US,
+                        "%d,%d,%.2f,%d,%.2f,%d,%s,%08X,%d,%d",
+                        sample.timeMillis,
+                        sample.generation,
+                        sample.voltage,
+                        sample.secondaryRaw,
+                        sample.secondaryVoltage,
+                        sample.eventType,
+                        Bm2Protocol.eventName(sample.eventType).replace(',', ';'),
+                        sample.rawValue,
+                        sample.firstSeenAtMillis,
+                        sample.lastSeenAtMillis,
+                    ),
+                )
             }
         }
     }.isSuccess
