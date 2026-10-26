@@ -32,5 +32,5 @@ internal fun historySocCurveFingerprint(curve: List<Float>): String {
     val valid = requireNotNull(validatedHistorySocCurve(curve)) { "invalid SOC curve" }
     val canonical = valid.joinToString(",") { (it * 100f).roundToInt().toString() }
     val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
-    return digest.joinToString("") { "%02x".format(it) }
+    return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
