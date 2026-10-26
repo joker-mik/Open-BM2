@@ -92,6 +92,7 @@ internal fun BatteryMonitorState.withoutConnection(status: String): BatteryMonit
     historyLoading = false,
     crankLoading = false,
     chargePhase = 0,
+    chargeStage2StartedAtMillis = null,
     connectionGeneration = connectionGeneration + 1,
     statusText = status,
 )
