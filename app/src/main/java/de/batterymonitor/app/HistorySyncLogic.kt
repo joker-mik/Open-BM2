@@ -103,10 +103,11 @@ internal fun planHistoryMerge(
     }
 
     val newestKnown = existingNewestFirst.first()
-    val anchor = newestKnown.timeMillis + overlap.newIndex * HISTORY_SLOT_MILLIS
+    val overlapSlot = samplesNewestFirst[overlap.newIndex].slotIndex
+    val anchor = newestKnown.timeMillis + overlapSlot * HISTORY_SLOT_MILLIS
     val inserts = samplesNewestFirst
         .take(overlap.newIndex)
-        .mapIndexed { index, sample -> sample to (anchor - index * HISTORY_SLOT_MILLIS) }
+        .map { sample -> sample to (anchor - sample.slotIndex * HISTORY_SLOT_MILLIS) }
 
     return HistoryMergePlan(
         generation = latestGeneration.generation,
@@ -132,8 +133,8 @@ private fun newGenerationPlan(
     reason = reason,
     overlap = null,
     anchorMillis = syncAtMillis,
-    samplesToInsert = samplesNewestFirst.mapIndexed { index, sample ->
-        sample to (syncAtMillis - index * HISTORY_SLOT_MILLIS)
+    samplesToInsert = samplesNewestFirst.map { sample ->
+        sample to (syncAtMillis - sample.slotIndex * HISTORY_SLOT_MILLIS)
     },
 )
 
@@ -167,11 +168,17 @@ internal fun findHistoryOverlap(
         return null
     }
 
-    var best: HistoryOverlap? = null
-    for (newIndex in samplesNewestFirst.indices) {
-        if (samplesNewestFirst[newIndex].rawValue != existingNewestFirst.first().rawValue) continue
-        val candidate = matchAt(newIndex) ?: continue
-        if (best == null || candidate.length > best.length) best = candidate
+    val candidates = buildList {
+        for (newIndex in samplesNewestFirst.indices) {
+            if (samplesNewestFirst[newIndex].rawValue != existingNewestFirst.first().rawValue) continue
+            matchAt(newIndex)?.let(::add)
+        }
     }
-    return best
+    if (candidates.isEmpty()) return null
+    val bestLength = candidates.maxOf { it.length }
+    val best = candidates.filter { it.length == bestLength }
+    // A flat battery trace can produce the same raw four-byte sample many times.
+    // Without count-delta guidance, an ambiguous overlap is safer to treat as a
+    // new generation than to silently attach samples to the wrong timestamp.
+    return best.singleOrNull()
 }
