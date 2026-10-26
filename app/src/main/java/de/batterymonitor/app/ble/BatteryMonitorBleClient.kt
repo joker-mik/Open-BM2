@@ -124,6 +124,8 @@ class BatteryMonitorBleClient(private val context: Context) {
     private val historyBuffer = ByteArrayOutputStream()
     private var crankMode = false
     private var crankGeneration = 0
+    private var crankForHistoryEnrichment = false
+    private var historyStatusBeforeCrankEnrichment: String? = null
     private val crankBuffer = ByteArrayOutputStream()
     private var socCurvePart1: ByteArray? = null
     private var socCurvePart2: ByteArray? = null
@@ -628,6 +630,8 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     fun readCrankTest() {
         if (!canStartOperation()) return
+        crankForHistoryEnrichment = false
+        historyStatusBeforeCrankEnrichment = null
         crankMode = true; crankGeneration += 1
         val generation = crankGeneration
         crankBuffer.reset()
@@ -938,12 +942,85 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     private fun finishCrank(parsed: CrankTestInfo) {
-        crankMode = false; crankGeneration += 1; crankBuffer.reset()
+        val enrichment = crankForHistoryEnrichment
+        val previousHistoryStatus = historyStatusBeforeCrankEnrichment
+        crankMode = false
+        crankGeneration += 1
+        crankForHistoryEnrichment = false
+        historyStatusBeforeCrankEnrichment = null
+        crankBuffer.reset()
+
         val age = Bm2Protocol.estimatedCrankAgeSeconds(parsed.block, _state.value.live)
-        _state.value = _state.value.copy(crankTest = parsed, crankLoading = false, crankStageText = "Starttest gelesen", crankEstimatedAgeSeconds = age, statusText = "Starttest gelesen")
+        val address = _state.value.deviceAddress
+        val crankRaw = (parsed.crankVoltage * 100f).roundToInt()
+        val currentHistoryConfirmsStart = _state.value.history.any {
+            it.eventType == 2 && it.secondaryRaw == crankRaw
+        }
+        val enrichedHistory = address?.takeIf {
+            enrichment && currentHistoryConfirmsStart && historyStore.latestStartNeedsRating(it)
+        }?.let {
+            runCatching {
+                historyStore.attachLatestStartRating(
+                    deviceAddress = it,
+                    crankVoltage = parsed.crankVoltage,
+                    rating = parsed.status,
+                )
+            }.getOrNull()
+        }
+
+        _state.value = _state.value.copy(
+            crankTest = parsed,
+            storedHistory = enrichedHistory ?: _state.value.storedHistory,
+            crankLoading = false,
+            crankStageText = "Starttest gelesen",
+            crankEstimatedAgeSeconds = age,
+            statusText = if (enrichment) {
+                previousHistoryStatus ?: _state.value.statusText
+            } else {
+                "Starttest gelesen"
+            },
+        )
     }
 
-    private fun abortCrank(message: String) { crankMode = false; crankGeneration += 1; crankBuffer.reset(); _state.value = _state.value.copy(crankLoading = false, crankStageText = message, statusText = message) }
+    private fun abortCrank(message: String) {
+        val enrichment = crankForHistoryEnrichment
+        val previousHistoryStatus = historyStatusBeforeCrankEnrichment
+        crankMode = false
+        crankGeneration += 1
+        crankForHistoryEnrichment = false
+        historyStatusBeforeCrankEnrichment = null
+        crankBuffer.reset()
+        _state.value = _state.value.copy(
+            crankLoading = false,
+            crankStageText = if (enrichment) "Keine passende E6-Startbewertung gelesen" else message,
+            statusText = if (enrichment) previousHistoryStatus ?: _state.value.statusText else message,
+        )
+    }
+
+    private fun requestLatestStartDetailsForHistory() {
+        val address = _state.value.deviceAddress ?: return
+        if (!historyStore.latestStartNeedsRating(address) || !canStartOperation()) return
+
+        crankForHistoryEnrichment = true
+        historyStatusBeforeCrankEnrichment = _state.value.statusText
+        crankMode = true
+        crankGeneration += 1
+        val generation = crankGeneration
+        crankBuffer.reset()
+        _state.value = _state.value.copy(
+            crankLoading = true,
+            crankStageText = "Lese E6-Startbewertung für History …",
+        )
+        if (!send(Bm2Protocol.cmdCrankTest)) {
+            abortCrank("Startbewertung konnte nicht angefordert werden")
+            return
+        }
+        handler.postDelayed({
+            if (!crankMode || generation != crankGeneration) return@postDelayed
+            val parsed = parseCrankFlexible(crankBuffer.toByteArray())
+            if (parsed != null) finishCrank(parsed) else abortCrank("Keine gültige Starttest-Antwort innerhalb von 3 s")
+        }, CRANK_TIMEOUT_MS)
+    }
 
     private fun parseCrankFlexible(raw: ByteArray): CrankTestInfo? {
         Bm2Protocol.parseCrankTest(raw)?.let { return it }
@@ -1030,6 +1107,9 @@ class BatteryMonitorBleClient(private val context: Context) {
             historyFromCache = false,
             statusText = status,
         )
+        if (parsed.samples.any { it.eventType == 2 }) {
+            requestLatestStartDetailsForHistory()
+        }
     }
 
     private fun recordEmptyHistorySync(deviceCount: Int) {
@@ -1271,6 +1351,8 @@ class BatteryMonitorBleClient(private val context: Context) {
         historyBuffer.reset()
         crankMode = false
         crankGeneration += 1
+        crankForHistoryEnrichment = false
+        historyStatusBeforeCrankEnrichment = null
         crankBuffer.reset()
         batteryConfigGeneration += 1
         firmwareRequestGeneration += 1

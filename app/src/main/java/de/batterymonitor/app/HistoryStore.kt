@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import de.batterymonitor.app.protocol.HistorySample
 import java.util.Locale
+import kotlin.math.roundToInt
 
 internal data class HistoryStoreMergeResult(
     val points: List<StoredHistoryPoint>,
@@ -50,6 +51,8 @@ internal class HistoryStore(context: Context) :
                 unknown_nibble INTEGER NOT NULL,
                 secondary_raw INTEGER NOT NULL,
                 secondary_voltage REAL NOT NULL,
+                start_voltage REAL,
+                start_rating INTEGER,
                 event_type INTEGER NOT NULL,
                 raw_value INTEGER NOT NULL,
                 first_seen_at INTEGER NOT NULL,
@@ -99,6 +102,13 @@ internal class HistoryStore(context: Context) :
                 "UPDATE history_sample SET device_serial=REPLACE(REPLACE(device_address, ':', ''), '-', '') WHERE device_serial IS NULL",
             )
         }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE history_sample ADD COLUMN start_voltage REAL")
+            db.execSQL("ALTER TABLE history_sample ADD COLUMN start_rating INTEGER")
+            db.execSQL(
+                "UPDATE history_sample SET start_voltage=secondary_voltage WHERE event_type=2 AND start_voltage IS NULL",
+            )
+        }
     }
 
     @Synchronized
@@ -113,6 +123,61 @@ internal class HistoryStore(context: Context) :
     @Synchronized
     fun loadPoints(deviceAddress: String): List<StoredHistoryPoint> =
         loadPointsFromDb(readableDatabase, normalize(deviceAddress))
+
+    @Synchronized
+    fun latestStartNeedsRating(deviceAddress: String): Boolean {
+        val address = normalize(deviceAddress)
+        readableDatabase.rawQuery(
+            """
+            SELECT start_rating
+            FROM history_sample
+            WHERE device_address=? AND event_type=2
+            ORDER BY time_millis DESC
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(address),
+        ).use { cursor ->
+            return cursor.moveToFirst() && cursor.isNull(0)
+        }
+    }
+
+    @Synchronized
+    fun attachLatestStartRating(
+        deviceAddress: String,
+        crankVoltage: Float,
+        rating: Int,
+    ): List<StoredHistoryPoint>? {
+        if (!crankVoltage.isFinite() || rating !in 0..15) return null
+        val address = normalize(deviceAddress)
+        val crankRaw = (crankVoltage * 100f).roundToInt()
+        val db = writableDatabase
+        val target = db.rawQuery(
+            """
+            SELECT generation, time_millis, secondary_raw
+            FROM history_sample
+            WHERE device_address=? AND event_type=2
+            ORDER BY time_millis DESC
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(address),
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) null
+            else Triple(cursor.getInt(0), cursor.getLong(1), cursor.getInt(2))
+        } ?: return null
+
+        if (target.third != crankRaw) return null
+        val values = ContentValues().apply {
+            put("start_voltage", crankVoltage)
+            put("start_rating", rating)
+        }
+        val updated = db.update(
+            "history_sample",
+            values,
+            "device_address=? AND generation=? AND time_millis=?",
+            arrayOf(address, target.first.toString(), target.second.toString()),
+        )
+        return if (updated == 1) loadPointsFromDb(db, address) else null
+    }
 
     @Synchronized
     fun merge(
@@ -260,7 +325,8 @@ internal class HistoryStore(context: Context) :
             """
             SELECT device_address, device_serial, generation, time_millis, voltage,
                    estimated_soc, soc_curve_fingerprint, unknown_nibble, secondary_raw,
-                   secondary_voltage, event_type, raw_value, first_seen_at, last_seen_at
+                   secondary_voltage, start_voltage, start_rating, event_type, raw_value,
+                   first_seen_at, last_seen_at
             FROM history_sample
             WHERE device_address=? AND generation=?
             ORDER BY time_millis DESC
@@ -273,7 +339,8 @@ internal class HistoryStore(context: Context) :
             """
             SELECT device_address, device_serial, generation, time_millis, voltage,
                    estimated_soc, soc_curve_fingerprint, unknown_nibble, secondary_raw,
-                   secondary_voltage, event_type, raw_value, first_seen_at, last_seen_at
+                   secondary_voltage, start_voltage, start_rating, event_type, raw_value,
+                   first_seen_at, last_seen_at
             FROM history_sample
             WHERE device_address=?
             ORDER BY time_millis ASC, generation ASC
@@ -295,10 +362,12 @@ internal class HistoryStore(context: Context) :
                     unknownNibble = cursor.getInt(7),
                     secondaryRaw = cursor.getInt(8),
                     secondaryVoltage = cursor.getFloat(9),
-                    eventType = cursor.getInt(10),
-                    rawValue = cursor.getLong(11),
-                    firstSeenAtMillis = cursor.getLong(12),
-                    lastSeenAtMillis = cursor.getLong(13),
+                    startVoltage = if (cursor.isNull(10)) null else cursor.getFloat(10),
+                    startRating = if (cursor.isNull(11)) null else cursor.getInt(11),
+                    eventType = cursor.getInt(12),
+                    rawValue = cursor.getLong(13),
+                    firstSeenAtMillis = cursor.getLong(14),
+                    lastSeenAtMillis = cursor.getLong(15),
                 ),
             )
         }
@@ -326,6 +395,7 @@ internal class HistoryStore(context: Context) :
             put("unknown_nibble", sample.unknownNibble)
             put("secondary_raw", sample.secondaryRaw)
             put("secondary_voltage", sample.secondaryVoltage)
+            if (sample.eventType == 2) put("start_voltage", sample.secondaryVoltage)
             put("event_type", sample.eventType)
             put("raw_value", sample.rawValue)
             put("first_seen_at", seenAtMillis)
@@ -354,6 +424,6 @@ internal class HistoryStore(context: Context) :
 
     companion object {
         private const val DB_NAME = "bm2-history.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 }

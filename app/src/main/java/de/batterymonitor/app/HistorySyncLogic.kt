@@ -16,6 +16,8 @@ data class StoredHistoryPoint(
     val unknownNibble: Int,
     val secondaryRaw: Int,
     val secondaryVoltage: Float,
+    val startVoltage: Float?,
+    val startRating: Int?,
     val eventType: Int,
     val rawValue: Long,
     val firstSeenAtMillis: Long,

@@ -58,6 +58,8 @@ class HistoryPresentationTest {
             unknownNibble = 1,
             secondaryRaw = 0x111,
             secondaryVoltage = 2.73f,
+            startVoltage = null,
+            startRating = null,
             eventType = 1,
             rawValue = 1L,
             firstSeenAtMillis = 1_000L,
