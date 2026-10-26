@@ -104,4 +104,36 @@ class HistoryPresentationTest {
         assertEquals(3_000L, nearestHistoryPoint(points, 2_600L)?.timeMillis)
         assertTrue(nearestHistoryPoint(emptyList(), 2_600L) == null)
     }
+
+    @Test fun weakStartDaysUseStoredStartVoltage() {
+        val weak = StoredHistoryPoint(
+            deviceAddress = "AA:BB:CC:DD:EE:FF",
+            deviceSerial = "AABBCCDDEEFF",
+            generation = 1,
+            timeMillis = Instant.parse("2026-10-26T10:00:00Z").toEpochMilli(),
+            voltage = 14.2f,
+            estimatedSoc = 80f,
+            socCurveFingerprint = "curve",
+            unknownNibble = 1,
+            secondaryRaw = 927,
+            secondaryVoltage = 9.27f,
+            startVoltage = 9.27f,
+            startRating = 2,
+            eventType = 2,
+            rawValue = 1L,
+            firstSeenAtMillis = 1L,
+            lastSeenAtMillis = 1L,
+        )
+        val ok = weak.copy(
+            timeMillis = Instant.parse("2026-10-27T10:00:00Z").toEpochMilli(),
+            secondaryRaw = 980,
+            secondaryVoltage = 9.80f,
+            startVoltage = 9.80f,
+            rawValue = 2L,
+        )
+        assertEquals(
+            setOf(Instant.ofEpochMilli(weak.timeMillis).atZone(berlin).toLocalDate()),
+            historyWeakStartDays(listOf(weak, ok), berlin),
+        )
+    }
 }
