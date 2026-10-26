@@ -314,7 +314,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerPage.NONE -> when (page) {
                     0 -> VoltageScreen(state, vm, pad, german)
                     1 -> CrankScreen(state, vm, pad, german)
-                    2 -> ChargeScreen(state, vm, pad, german)
+                    2 -> ChargeTestScreen(state, vm, pad, german)
                     3 -> TripsScreen(vm, pad, german)
                     else -> HistoryChartScreen(state, vm, pad, german)
                 }
