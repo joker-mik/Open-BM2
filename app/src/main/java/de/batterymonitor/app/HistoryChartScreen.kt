@@ -110,9 +110,9 @@ internal fun HistoryChartScreen(
     val curve = state.socCurve?.voltages?.takeIf {
         state.deviceAddress.equals(address, ignoreCase = true) && it.size == 11
     }
-    val points = remember(state.history, state.historyLastUpdatedMillis, curve, state.deviceAddress, address) {
+    val points = remember(state.storedHistory, curve, state.deviceAddress, address) {
         if (address != null && state.deviceAddress.equals(address, ignoreCase = true)) {
-            historyChartPoints(state.history, state.historyLastUpdatedMillis, curve)
+            storedHistoryChartPoints(state.storedHistory, curve)
         } else {
             emptyList()
         }
@@ -437,7 +437,11 @@ private fun HistoryPlot(
                 points.forEach { point ->
                     val x = xFor(point.timeMillis)
                     val y = voltageY(point.voltage)
-                    if (previous == null || point.timeMillis - requireNotNull(previous).timeMillis > HISTORY_SLOT_MILLIS * 2) {
+                    if (
+                        previous == null ||
+                        point.generation != requireNotNull(previous).generation ||
+                        point.timeMillis - requireNotNull(previous).timeMillis > HISTORY_SLOT_MILLIS * 2
+                    ) {
                         path.moveTo(x, y)
                     } else {
                         path.lineTo(x, y)
@@ -453,7 +457,11 @@ private fun HistoryPlot(
                 points.forEach { point ->
                     val x = xFor(point.timeMillis)
                     val y = socY(point.soc)
-                    if (previous == null || point.timeMillis - requireNotNull(previous).timeMillis > HISTORY_SLOT_MILLIS * 2) {
+                    if (
+                        previous == null ||
+                        point.generation != requireNotNull(previous).generation ||
+                        point.timeMillis - requireNotNull(previous).timeMillis > HISTORY_SLOT_MILLIS * 2
+                    ) {
                         path.moveTo(x, y)
                     } else {
                         path.lineTo(x, y)
@@ -712,14 +720,13 @@ class HistoryFullscreenActivity : ComponentActivity() {
                     state.deviceAddress.equals(address, ignoreCase = true) && it.size == 11
                 }
                 val all = remember(
-                    state.history,
-                    state.historyLastUpdatedMillis,
+                    state.storedHistory,
                     curve,
                     state.deviceAddress,
                     address,
                 ) {
                     if (address != null && state.deviceAddress.equals(address, true)) {
-                        historyChartPoints(state.history, state.historyLastUpdatedMillis, curve)
+                        storedHistoryChartPoints(state.storedHistory, curve)
                     } else {
                         emptyList()
                     }
