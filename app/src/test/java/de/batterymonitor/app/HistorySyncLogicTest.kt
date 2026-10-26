@@ -111,6 +111,21 @@ class HistorySyncLogicTest {
         assertEquals(0, plan.overlap?.newIndex)
     }
 
+    @Test fun firstSamplesAfterEmptySyncReuseEmptyGeneration() {
+        val incoming = (20L..27L).mapIndexed { index, raw -> sample(index, raw) }
+        val plan = planHistoryMerge(
+            incoming,
+            emptyList(),
+            HistoryGenerationMeta(3, 0, 900_000L),
+            deviceCount = 8,
+            syncAtMillis = 2_000_000L,
+        )
+        assertFalse(plan.newGeneration)
+        assertEquals(3, plan.generation)
+        assertEquals(incoming.size, plan.samplesToInsert.size)
+        assertEquals("first_samples_after_empty_sync", plan.reason)
+    }
+
     @Test fun ringBufferAdvanceCanMatchWhenDeviceCountStaysConstant() {
         val old = (10L..19L).toList()
         val existing = old.mapIndexed { index, raw -> stored(index, raw) }
