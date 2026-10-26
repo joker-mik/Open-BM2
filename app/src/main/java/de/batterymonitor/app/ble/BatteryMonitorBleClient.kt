@@ -957,7 +957,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             it.eventType == 2 && it.secondaryRaw == crankRaw
         }
         val enrichedHistory = address?.takeIf {
-            currentHistoryConfirmsStart && historyStore.latestStartNeedsRating(it)
+            enrichment && currentHistoryConfirmsStart && historyStore.latestStartNeedsRating(it)
         }?.let {
             runCatching {
                 historyStore.attachLatestStartRating(
