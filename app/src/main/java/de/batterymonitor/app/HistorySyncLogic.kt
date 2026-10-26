@@ -177,8 +177,11 @@ internal fun findHistoryOverlap(
     }
 
     if (expectedNewSamples != null) {
-        matchAt(expectedNewSamples)?.let { return it }
-        return null
+        val expectedIndices = samplesNewestFirst.indices.filter {
+            samplesNewestFirst[it].slotIndex == expectedNewSamples
+        }
+        val matches = expectedIndices.mapNotNull(::matchAt)
+        return matches.singleOrNull()
     }
 
     val candidates = buildList {
