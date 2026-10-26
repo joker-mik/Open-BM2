@@ -7,9 +7,12 @@ private const val HISTORY_OVERLAP_CONFIRM_SAMPLES = 6
 
 data class StoredHistoryPoint(
     val deviceAddress: String,
+    val deviceSerial: String?,
     val generation: Int,
     val timeMillis: Long,
     val voltage: Float,
+    val estimatedSoc: Float?,
+    val socCurveFingerprint: String?,
     val unknownNibble: Int,
     val secondaryRaw: Int,
     val secondaryVoltage: Float,
