@@ -1,0 +1,44 @@
+package de.batterymonitor.app
+
+internal const val CHARGE_STAGE2_SECONDS = 8
+internal const val CHARGE_PRECHECK_MAX_AGE_MILLIS = 10_000L
+internal const val CHARGE_HIGH_LIMIT_V = 14.7f
+internal const val CHARGE_IDLE_LOW_LIMIT_V = 13.0f
+internal const val CHARGE_HIGH_RPM_LOW_LIMIT_V = 13.5f
+
+internal enum class ChargeVoltageRating { LOW, NORMAL, HIGH }
+
+internal data class ChargeEvaluation(
+    val idle: ChargeVoltageRating,
+    val highRpm: ChargeVoltageRating,
+    val overall: ChargeVoltageRating,
+)
+
+internal fun chargeVoltageRating(voltage: Float, highRpm: Boolean): ChargeVoltageRating {
+    val lowLimit = if (highRpm) CHARGE_HIGH_RPM_LOW_LIMIT_V else CHARGE_IDLE_LOW_LIMIT_V
+    return when {
+        voltage > CHARGE_HIGH_LIMIT_V -> ChargeVoltageRating.HIGH
+        voltage < lowLimit -> ChargeVoltageRating.LOW
+        else -> ChargeVoltageRating.NORMAL
+    }
+}
+
+internal fun evaluateChargeVoltages(idleVoltage: Float, highVoltage: Float): ChargeEvaluation {
+    val idle = chargeVoltageRating(idleVoltage, highRpm = false)
+    val high = chargeVoltageRating(highVoltage, highRpm = true)
+    val overall = when {
+        idle == ChargeVoltageRating.HIGH || high == ChargeVoltageRating.HIGH -> ChargeVoltageRating.HIGH
+        idle == ChargeVoltageRating.LOW || high == ChargeVoltageRating.LOW -> ChargeVoltageRating.LOW
+        else -> ChargeVoltageRating.NORMAL
+    }
+    return ChargeEvaluation(idle, high, overall)
+}
+
+internal fun chargePrecheckNeedsWarning(
+    liveStatus: Int?,
+    liveReceivedAtMillis: Long?,
+    nowMillis: Long,
+): Boolean {
+    if (liveStatus != 4 || liveReceivedAtMillis == null) return true
+    return nowMillis - liveReceivedAtMillis !in 0..CHARGE_PRECHECK_MAX_AGE_MILLIS
+}
