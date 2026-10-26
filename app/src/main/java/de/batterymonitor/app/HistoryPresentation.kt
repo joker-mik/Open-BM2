@@ -38,7 +38,7 @@ internal fun historyChartPoints(
             HistoryChartPoint(
                 timeMillis = anchor - it.slotIndex * HISTORY_SLOT_MILLIS,
                 voltage = it.voltage,
-                soc = it.estimatedSoc ?: historySocFromVoltage(it.voltage, socCurve),
+                soc = historySocFromVoltage(it.voltage, socCurve),
                 eventType = it.eventType,
                 generation = 0,
             )
@@ -56,7 +56,7 @@ internal fun storedHistoryChartPoints(
             HistoryChartPoint(
                 timeMillis = it.timeMillis,
                 voltage = it.voltage,
-                soc = historySocFromVoltage(it.voltage, socCurve),
+                soc = it.estimatedSoc ?: historySocFromVoltage(it.voltage, socCurve),
                 eventType = it.eventType,
                 generation = it.generation,
             )
