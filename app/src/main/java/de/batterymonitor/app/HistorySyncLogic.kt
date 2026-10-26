@@ -3,7 +3,6 @@ package de.batterymonitor.app
 import de.batterymonitor.app.protocol.HistorySample
 import kotlin.math.min
 
-internal const val HISTORY_SLOT_MILLIS = 120_000L
 private const val HISTORY_OVERLAP_CONFIRM_SAMPLES = 6
 
 data class StoredHistoryPoint(
