@@ -40,5 +40,5 @@ internal fun chargePrecheckNeedsWarning(
     nowMillis: Long,
 ): Boolean {
     if (liveStatus != 4 || liveReceivedAtMillis == null) return true
-    return nowMillis - liveReceivedAtMillis !in 0..CHARGE_PRECHECK_MAX_AGE_MILLIS
+    return nowMillis - liveReceivedAtMillis !in 0L..CHARGE_PRECHECK_MAX_AGE_MILLIS
 }
