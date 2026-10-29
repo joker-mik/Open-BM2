@@ -91,7 +91,7 @@ internal fun historySyncReason(
     val lastSuccess = lastSuccessMillis ?: 0L
     val attemptUnsuccessful = lastAttempt > 0L && lastSuccess < lastAttempt
     val retryAfter = if (attemptUnsuccessful) HISTORY_AUTO_FAILURE_RETRY_MS else HISTORY_AUTO_MIN_RETRY_MS
-    if (lastAttempt > 0L && nowMillis - lastAttempt in 0 until retryAfter) return null
+    if (lastAttempt > 0L && nowMillis - lastAttempt in 0L until retryAfter) return null
     return when (mode) {
         HistorySyncMode.NEVER -> null
         HistorySyncMode.ALWAYS -> {
@@ -99,7 +99,7 @@ internal fun historySyncReason(
             val lastHistoryActivity = maxOf(lastAttempt, lastSuccess)
             when {
                 // Do not open GATT again for the same recently synchronized data.
-                lastSuccess > 0L && nowMillis - lastSuccess in 0 until HISTORY_AUTO_RECENT_SYNC_GRACE_MS -> null
+                lastSuccess > 0L && nowMillis - lastSuccess in 0L until HISTORY_AUTO_RECENT_SYNC_GRACE_MS -> null
                 // A genuine return into range can be useful, if no recent transfer happened.
                 newArrival && (lastHistoryActivity == 0L ||
                     nowMillis - lastHistoryActivity >= HISTORY_AUTO_RECENT_SYNC_GRACE_MS) ->
