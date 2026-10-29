@@ -58,6 +58,7 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
     fun tr(de: String, en: String) = if (german) de else en
     val config by vm.historySyncConfiguration.collectAsState()
     val manualPhase by vm.historyManualSync.collectAsState()
+    val sessionActive by vm.historySyncSessionActive.collectAsState()
     val state by vm.state.collectAsState()
     val context = LocalContext.current
     val selectedAddress = vm.preferredAddress
@@ -86,7 +87,7 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
     } ?: tr("Noch kein erfolgreicher Abruf", "No completed sync yet")
     val busy = manualPhase == HistoryManualSyncPhase.CONNECTING || manualPhase == HistoryManualSyncPhase.READING
     val canStart = selectedAddress != null && state.bluetoothAvailable && state.blePermissionGranted &&
-        !busy && !state.chargeSessionActive && state.chargePhase == 0 &&
+        !busy && !sessionActive && !state.chargeSessionActive && state.chargePhase == 0 &&
         !state.historyLoading && !state.batteryConfigLoading && !state.firmwareLoading &&
         !state.crankLoading && !state.connecting
     val hasBackgroundPermission = BackgroundBleMonitor.hasBackgroundPermission(context)
@@ -246,6 +247,18 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
                         color = SyncSubtle,
                     )
                 }
+            }
+        } else if (sessionActive) {
+            item {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    tr(
+                        "Automatische History-Synchronisierung läuft …",
+                        "Automatic history synchronization is running …",
+                    ),
+                    fontSize = 12.sp,
+                    color = SyncSubtle,
+                )
             }
         } else if (manualPhase == HistoryManualSyncPhase.SUCCESS) {
             item {
