@@ -4,6 +4,8 @@ import android.content.Context
 import de.batterymonitor.app.HistoryStore
 import de.batterymonitor.app.HistorySyncMode
 import de.batterymonitor.app.HistorySyncReason
+import de.batterymonitor.app.HISTORY_AUTO_FAILURE_RETRY_MS
+import de.batterymonitor.app.HISTORY_AUTO_MIN_RETRY_MS
 import de.batterymonitor.app.historySyncReason
 import java.util.Locale
 
@@ -117,7 +119,11 @@ internal object HistorySyncPreferences {
         val p = devicePrefs(context, address)
         if (p.getLong(KEY_LEASE, 0L) > nowMillis) return false
         val lastAttempt = p.getLong(KEY_ATTEMPT, 0L)
-        if (!manual && lastAttempt > 0L && nowMillis - lastAttempt in 0L until 60_000L) return false
+        val lastSuccess = p.getLong(KEY_SUCCESS, 0L)
+        val retryAfter = if (lastSuccess < lastAttempt) {
+            HISTORY_AUTO_FAILURE_RETRY_MS
+        } else HISTORY_AUTO_MIN_RETRY_MS
+        if (!manual && lastAttempt > 0L && nowMillis - lastAttempt in 0L until retryAfter) return false
         p.edit()
             .putLong(KEY_ATTEMPT, nowMillis)
             .putLong(KEY_LEASE, nowMillis + LEASE_DURATION_MS)
