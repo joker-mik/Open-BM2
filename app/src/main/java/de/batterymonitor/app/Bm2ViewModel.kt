@@ -444,7 +444,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     // E6 enrichment can start just after the SQLite history merge.
                     delay(400L)
                     if (state.value.crankLoading) {
-                        withTimeout(7_000L) { state.first { !it.crankLoading } }
+                        kotlinx.coroutines.withTimeoutOrNull(7_000L) { state.first { !it.crankLoading } }
                     }
                 }
                 finishAutoHistorySync(completed)
