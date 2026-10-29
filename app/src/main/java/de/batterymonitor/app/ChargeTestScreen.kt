@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.sp
 import de.batterymonitor.app.ble.BatteryMonitorState
 import de.batterymonitor.app.protocol.ChargeTestInfo
 import kotlinx.coroutines.delay
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.ceil
@@ -339,7 +341,7 @@ private fun ChargeStepCard(number: Int, title: String, subtitle: String, modifie
 @Composable
 private fun ChargeStageHeader(number: Int, title: String) {
     Text(
-        "\$number · \$title",
+        "$number – $title",
         color = ChargeAccent,
         fontSize = 21.sp,
         fontWeight = FontWeight.Bold,
@@ -376,13 +378,13 @@ private fun ChargeStage2Running(startedAtMillis: Long?, german: Boolean) {
     Text(
         if (remaining > 0) {
             tr(
-                "Drehzahl bei etwa 2500 U/min stabil halten · Messung in \$remaining s",
-                "Hold about 2500 rpm steady · measurement in \$remaining s",
+                "Drehzahl bei etwa 2500 U/min stabil halten · Messung in $remaining s",
+                "Hold about 2500 rpm steady · measurement in $remaining s",
             )
         } else {
             tr(
-                "Messfenster abgeschlossen · warte auf das Ergebnis des BM2 …",
-                "Measurement window complete · waiting for the BM2 result …",
+                "Messfenster abgeschlossen · warte auf das Ergebnis …",
+                "Measurement window complete · waiting for the result …",
             )
         },
         modifier = Modifier.fillMaxWidth(),
@@ -461,9 +463,9 @@ private fun RpmGauge(targetRpm: Int, german: Boolean) {
 @Composable
 private fun ChargeResult(
     result: ChargeTestInfo,
+    testedAtMillis: Long?,
     german: Boolean,
     onRepeat: () -> Unit,
-    onHelp: () -> Unit,
 ) {
     fun tr(de: String, en: String) = if (german) de else en
     val evaluation = evaluateChargeVoltages(result.idleVoltage, result.highVoltage)
@@ -478,6 +480,21 @@ private fun ChargeResult(
         ChargeVoltageRating.HIGH -> tr("Ladespannung zu hoch", "Charging voltage too high")
     }
 
+    Text(
+        tr("Letzter Ladetest", "Last charging test"),
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        modifier = Modifier.fillMaxWidth(),
+        textAlign = TextAlign.Center,
+    )
+    testedAtMillis?.let { timestamp ->
+        val formatted = DateFormat.getDateTimeInstance(
+            DateFormat.MEDIUM,
+            DateFormat.SHORT,
+            if (german) Locale.GERMANY else Locale.US,
+        ).format(Date(timestamp))
+        Text(formatted, color = Color.LightGray, fontSize = 13.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    }
     Text(
         headline,
         color = color,
@@ -502,19 +519,14 @@ private fun ChargeResult(
     )
     Text(
         tr(
-            "Einordnung anhand der in der Original-App beobachteten UI-Bereiche. BM2-Ergebnisstatus: \${result.status}. Für eine Fahrzeugdiagnose gelten die Herstellervorgaben.",
-            "Classification based on UI ranges observed in the original app. BM2 result status: \${result.status}. Vehicle diagnosis must follow manufacturer specifications.",
-        ),
+            "Einordnung anhand der beobachteten Spannungsbereiche. Gerätestatus: ",
+            "Classification based on observed voltage ranges. Device status: ",
+        ) + result.status.toString() + ".",
         color = Color.Gray,
         fontSize = 11.sp,
     )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onHelp, modifier = Modifier.weight(1f)) {
-            Text(tr("Hilfe", "Help"))
-        }
-        Button(onClick = onRepeat, modifier = Modifier.weight(1f)) {
-            Text(tr("Erneut testen", "Test again"))
-        }
+    Button(onClick = onRepeat, modifier = Modifier.fillMaxWidth()) {
+        Text(tr("Erneut testen", "Test again"))
     }
 }
 
@@ -600,14 +612,20 @@ private fun ChargeHelpDialog(german: Boolean, onDismiss: () -> Unit) {
                 )
                 Text(
                     tr(
-                        "Keine Ladeaktivität: Prüfen Sie zunächst, ob der Motor läuft und ob das BM2 aktuelle Messwerte liefert. Danach können Verkabelung, Sicherungen, Riemen und Lichtmaschine geprüft werden.",
-                        "No charging activity: First verify that the engine is running and that the BM2 is providing current measurements. Then check wiring, fuses, belt and alternator as appropriate.",
+                        "Keine Ladeaktivität: Prüfen Sie zunächst, ob der Motor läuft und ob das Messgerät aktuelle Werte liefert. Danach können Verkabelung, Sicherungen, Riemen und Lichtmaschine geprüft werden.",
+                        "No charging activity: First verify that the engine is running and that the monitor is providing current measurements. Then check wiring, fuses, belt and alternator as appropriate.",
                     ),
                 )
                 Text(
                     tr(
                         "Stark wechselnde Ladebedingungen können die Auswertung verfälschen. Wiederholen Sie den Test bei möglichst stabiler Drehzahl und stabilen Verbrauchern.",
                         "Rapidly changing charging conditions can affect the result. Repeat the test with engine speed and electrical loads as stable as possible.",
+                    ),
+                )
+                Text(
+                    tr(
+                        "Der Test bewertet ausschließlich die gemessenen Ladespannungen. Er ersetzt keine Prüfung von Ladestrom, Wechselspannungsanteil, Verkabelung oder Herstellervorgaben.",
+                        "The test evaluates measured charging voltages only. It does not replace checks of charging current, voltage ripple, wiring or manufacturer specifications.",
                     ),
                 )
                 Text(
