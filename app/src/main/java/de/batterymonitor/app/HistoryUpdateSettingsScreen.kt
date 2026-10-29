@@ -305,8 +305,8 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
                 "These settings only control automatic history downloads through GATT. The live overview continues receiving Bluetooth broadcasts. Manual downloads and explicitly started tests are independent.",
             )
             HistoryHelp.ALWAYS -> tr("Immer", "Always") to tr(
-                "Sobald das ausgewählte Gerät in Reichweite ist, werden die gespeicherten Messpunkte automatisch abgerufen. Bei dauerhafter Reichweite frühestens nach 15 Minuten erneut. Die GATT-Verbindung wird nach jedem Abruf getrennt.",
-                "Retrieve stored measurements automatically when the selected device comes into range. While it remains nearby, retry at most once every 15 minutes. GATT disconnects after each retrieval.",
+                "Beim erneuten Erreichen des ausgewählten Geräts wird die History abgerufen. Direkt nach einem erfolgreichen Abruf ist eine kurze Schonfrist aktiv. Bleibt das Gerät dauerhaft in Reichweite, erfolgt höchstens einmal täglich ein weiterer Abruf – nicht alle 15 Minuten. Die GATT-Verbindung wird danach getrennt.",
+                "Retrieve history when the selected device returns into range. A recent successful sync prevents immediate repetition. While the device remains in range, check at most once daily rather than every 15 minutes. GATT disconnects after each retrieval.",
             )
             HistoryHelp.NEVER -> tr("Nie", "Never") to tr(
                 "Es werden keine automatischen GATT-Verbindungen für die History aufgebaut. Live-Anzeige und Benachrichtigungen bleiben aktiv. Der Button „Jetzt vollständig synchronisieren“ funktioniert weiterhin.",
