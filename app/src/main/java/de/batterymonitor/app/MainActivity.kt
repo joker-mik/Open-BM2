@@ -107,7 +107,7 @@ private val Bad = Color(0xFFFF625A)
 private val Orange = Color(0xFFFF6A00)
 private const val FIVE_MINUTES_MS = 5 * 60 * 1000L
 
-private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, LANGUAGE, EXPORT }
+private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, LANGUAGE, EXPORT, HISTORY_UPDATE }
 private enum class HistoryType { ALL, EVENTS, STARTS, STOPS }
 
 class MainActivity : ComponentActivity() {
@@ -197,6 +197,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                     context.startActivity(Intent(context, NotificationSettingsActivity::class.java)); scope.launch { drawer.close() }
                 }
                 DrawerEntry(tr("Sprache", "Language")) { drawerPage = DrawerPage.LANGUAGE; scope.launch { drawer.close() } }
+                DrawerEntry(tr("Aktualisierung History", "History updates")) { drawerPage = DrawerPage.HISTORY_UPDATE; scope.launch { drawer.close() } }
                 DrawerEntry(tr("Datenexport", "Data export")) { drawerPage = DrawerPage.EXPORT; scope.launch { drawer.close() } }
                 Spacer(Modifier.height(12.dp))
 
@@ -217,6 +218,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                     DrawerPage.BATTERY -> tr("Batterieparameter", "Battery parameters")
                                     DrawerPage.LANGUAGE -> tr("Sprache", "Language")
                                     DrawerPage.EXPORT -> tr("Datenexport", "Data export")
+                                    DrawerPage.HISTORY_UPDATE -> tr("Aktualisierung History", "History updates")
                                     DrawerPage.NONE -> displayName
                                 },
                             )
@@ -311,6 +313,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerPage.BATTERY -> BatteryParametersScreen(state, vm, pad, german) { drawerPage = DrawerPage.SETTINGS }
                 DrawerPage.LANGUAGE -> LanguageScreen(vm, pad, languageMode, german)
                 DrawerPage.EXPORT -> ExportScreen(vm, pad, german)
+                DrawerPage.HISTORY_UPDATE -> HistoryUpdateSettingsScreen(vm, pad, german)
                 DrawerPage.NONE -> when (page) {
                     0 -> VoltageScreen(state, vm, pad, german)
                     1 -> CrankScreen(state, vm, pad, german)
