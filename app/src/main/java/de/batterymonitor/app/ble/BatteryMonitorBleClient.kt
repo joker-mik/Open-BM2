@@ -23,6 +23,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import de.batterymonitor.app.HistoryStore
+import de.batterymonitor.app.background.HistorySyncPreferences
 import de.batterymonitor.app.StoredHistoryPoint
 import de.batterymonitor.app.protocol.BatteryTypeInfo
 import de.batterymonitor.app.protocol.Bm2Protocol
@@ -1230,6 +1231,10 @@ class BatteryMonitorBleClient(private val context: Context) {
             return
         }
 
+        // Only a successful SQLite commit counts as known history for the
+        // 80% buffer-safety estimate, including explicit manual synchronizations.
+        HistorySyncPreferences.recordSuccessfulRead(context, address, now)
+
         // Retain the last raw transfer for protocol diagnostics/migration, but the
         // durable source of truth is the SQLite history store above.
         runCatching {
@@ -1281,9 +1286,13 @@ class BatteryMonitorBleClient(private val context: Context) {
                 socCurve = curve,
                 socCurveReadAtMillis = current.socCurveReceivedAtMillis,
             )
-        }.getOrNull()
+        }.getOrElse {
+            abortHistory("History konnte lokal nicht gespeichert werden")
+            return
+        }
+        HistorySyncPreferences.recordSuccessfulRead(context, address, now)
         _state.value = _state.value.copy(
-            storedHistory = merge?.points ?: _state.value.storedHistory,
+            storedHistory = merge.points,
             historyLoading = false,
             historyLastUpdatedMillis = now,
             statusText = "Keine History-Punkte im BM2 · lokale History bleibt erhalten",
@@ -1294,6 +1303,21 @@ class BatteryMonitorBleClient(private val context: Context) {
         historyMode = false
         historyBuffer.reset()
         _state.value = _state.value.copy(historyLoading = false, statusText = message)
+    }
+
+    /** Reload history written by the foreground BLE sync service or another app component. */
+    fun refreshStoredHistory() {
+        if (_state.value.historyLoading || _state.value.batteryConfigLoading) return
+        val address = _state.value.deviceAddress ?: return
+        val points = runCatching { historyStore.loadPoints(address) }.getOrNull() ?: return
+        val last = runCatching { historyStore.latestGenerationMeta(address)?.lastSyncAtMillis }.getOrNull()
+        if (points != _state.value.storedHistory || (last != null && last > (_state.value.historyLastUpdatedMillis ?: 0L))) {
+            _state.value = _state.value.copy(
+                storedHistory = points,
+                historyLastUpdatedMillis = last ?: _state.value.historyLastUpdatedMillis,
+                historyFromCache = true,
+            )
+        }
     }
 
     private fun loadPersistentHistory(addressOverride: String? = null) {
