@@ -50,3 +50,13 @@ Noch auf einem echten Batteriemonitor zu testen:
 3. Ausfall von GATT oder Android-Berechtigungen: vorhandene History wird nicht verworfen.
 4. App im Hintergrund und neu gestarteter Prozess, OS-Foreground-Service-Beschraenkungen.
 5. 80-%-Fallback nach Zeitversatz/Simulation und tatsaechliche History-Speicherkapazitaet.
+
+## Kompakte Einstellungen und manueller Vollabruf (0.5.0-alpha20)
+
+Die Texte zu **Immer**, **Nie**, **Laden erkannt**, dem optionalen **80-%-Schutz** sowie zur Hintergrundberechtigung und zur Schätzung werden über **Info-Symbole (ⓘ)** geöffnet. Im Hamburger-Menü bleiben so nur die Auswahlzeilen und das Wesentliche sichtbar.
+
+Unten zeigt **Noch nicht synchronisiert** die *geschätzte* Zahl der seit der letzten erfolgreichen Synchronisation neu geschriebenen 2-Minuten-Slots. Der Wert wird ohne GATT aus der verstrichenen Zeit berechnet; er ist **kein aus dem Gerät gelesener E7-Zähler und keine exakte Angabe**. Vor der ersten Synchronisation steht „Unbekannt“. Die Anzeige wird nach höchstens 25.200 potenziell noch im Gerät vorhandenen Slots begrenzt und warnt bei möglichem Überschreiben.
+
+Der Button **Jetzt vollständig synchronisieren** steht in **allen Modi, ausdrücklich auch „Nie“** zur Verfügung. Er verwendet den bestehenden kurzzeitigen GATT-Ablauf: bei Bedarf verbinden → E8/E9 lesen → über E7 die tatsächliche verfügbare Anzahl erfragen → mit E3 **alle zu diesem Zeitpunkt im Gerät verfügbaren** Messpunkte abholen → lokal zusammenführen → GATT trennen, sofern die App es dafür selbst geöffnet hatte. Die Zahl der angeforderten Datensätze wird **nicht** auf die Offline-Schätzung beschränkt. Bei Fehlern bleiben zuvor gespeicherte History-Punkte bestehen.
+
+Der Button ist während eines eigenen laufenden Vollabrufs gesperrt und zeigt eine Verbindungs-/Ladeanzeige mit Erfolg bzw. Fehler. Ein bereits laufender Hintergrund-GATT-Abruf darf durch den manuellen Abruf nicht parallel geöffnet werden.
