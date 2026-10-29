@@ -361,7 +361,17 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val value = _historySyncConfiguration.value.copy(mode = mode)
         _historySyncConfiguration.value = value
         HistorySyncPreferences.saveConfiguration(getApplication(), value)
-        if (mode == HistorySyncMode.NEVER && autoHistoryAddress != null) finishAutoHistorySync(false)
+        if (mode == HistorySyncMode.NEVER) {
+            if (autoHistoryAddress != null) finishAutoHistorySync(false)
+            // Also cancel a background foreground-service session if the user
+            // changes the mode while it is running.
+            runCatching {
+                getApplication<Application>().startService(
+                    Intent(getApplication(), de.batterymonitor.app.background.HistoryAutoSyncService::class.java)
+                        .setAction(de.batterymonitor.app.background.HistoryAutoSyncService.ACTION_CANCEL),
+                )
+            }
+        }
     }
 
     fun setHistoryBufferSafety(enabled: Boolean) {
