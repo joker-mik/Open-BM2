@@ -91,6 +91,8 @@ internal fun BatteryMonitorState.withoutConnection(status: String): BatteryMonit
     batteryConfigFresh = false,
     historyLoading = false,
     crankLoading = false,
+    chargeSessionActive = false,
+    chargeSessionConnectedAtMillis = null,
     chargePhase = 0,
     chargeStage2StartedAtMillis = null,
     connectionGeneration = connectionGeneration + 1,
