@@ -684,7 +684,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     fun startChargeTest() {
-        if (!_state.value.chargeSessionActive || !canStartOperation()) {
+        if (!_state.value.chargeSessionActive || !canStartOperation(allowChargeSession = true)) {
             _state.value = _state.value.copy(chargeError = "Die Messung kann gerade nicht gestartet werden.")
             return
         }
@@ -817,9 +817,10 @@ class BatteryMonitorBleClient(private val context: Context) {
         _state.value = _state.value.copy(bluetoothAvailable = available, blePermissionGranted = allowed)
     }
 
-    private fun canStartOperation() = _state.value.connected && !historyMode && pendingHistoryRequest == null &&
+    private fun canStartOperation(allowChargeSession: Boolean = false) = _state.value.connected && !historyMode && pendingHistoryRequest == null &&
         pendingHistoryAfterBatteryConfig == null && !crankMode &&
-        _state.value.chargePhase == 0 && !_state.value.batteryConfigLoading && !_state.value.firmwareLoading
+        _state.value.chargePhase == 0 && !_state.value.batteryConfigLoading && !_state.value.firmwareLoading &&
+        (allowChargeSession || !_state.value.chargeSessionActive)
 
     @SuppressLint("MissingPermission")
     private fun openGatt(device: BluetoothDevice) {
