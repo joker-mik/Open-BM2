@@ -392,8 +392,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun setBatteryType(type: Int, customType: Int = 1) = client.setBatteryType(type, customType)
     fun saveSocCurve(values: List<Float>) = client.saveSocCurve(values)
     fun readCrankTest() = client.readCrankTest()
+    fun prepareChargeTest() = client.prepareChargeTest(preferredAddress, preferredBluetoothName ?: preferredDisplayName)
     fun startChargeTest() = client.startChargeTest()
     fun continueChargeTest() = client.continueChargeTest()
+    fun cancelChargeTest() = client.cancelChargeTest()
     fun resetChargeTest() = client.resetChargeTest()
 
     /** Apply the user's draft in order and report success only after device readback. */
@@ -582,6 +584,19 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }.isSuccess
+
+    fun exportChargeCsv(uri: Uri): Boolean {
+        val snapshot = state.value
+        val result = snapshot.chargeTest ?: return false
+        val measuredAt = snapshot.chargeTestRecordedAtMillis ?: return false
+        val address = preferredAddress ?: return false
+        if (!snapshot.deviceAddress.equals(address, ignoreCase = true)) return false
+        return runCatching {
+            openWriter(uri).use { writer ->
+                writer.write(chargeTestCsv(address, measuredAt, result))
+            }
+        }.isSuccess
+    }
 
     fun exportTripsCsv(uri: Uri): Boolean = runCatching {
         openWriter(uri).use { writer ->
