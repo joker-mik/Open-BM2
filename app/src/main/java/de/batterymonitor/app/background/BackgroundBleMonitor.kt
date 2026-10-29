@@ -24,7 +24,9 @@ object BackgroundBleMonitor {
     private var registeredAddresses: Set<String>? = null
     private var monitoringRequested = false
     private var bluetoothReceiverRegistered = false
-    private var uiVisible = false
+    @Volatile private var uiVisible = false
+
+    fun isUiVisible(): Boolean = uiVisible
 
     /** Compatibility entry point: all saved devices are now monitored. */
     fun startForPreferredDevice(context: Context): Boolean = startForKnownDevices(context)
