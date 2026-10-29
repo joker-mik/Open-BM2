@@ -68,7 +68,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private var settingsReadGeneration: Long? = null
     private var batterySaveJob: Job? = null
     private val _historySyncConfiguration = MutableStateFlow(HistorySyncPreferences.configuration(application))
-    val historySyncConfiguration = _historySyncConfiguration.asStateFlow()
+    internal val historySyncConfiguration = _historySyncConfiguration.asStateFlow()
     private var autoHistoryAddress: String? = null
     private var autoHistoryOwnsConnection = false
     private var autoHistoryReadStarted = false
@@ -357,7 +357,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun knownAddresses(): List<String> = _knownDevices.value.map { it.address }
 
-    fun setHistorySyncMode(mode: HistorySyncMode) {
+    internal fun setHistorySyncMode(mode: HistorySyncMode) {
         val value = _historySyncConfiguration.value.copy(mode = mode)
         _historySyncConfiguration.value = value
         HistorySyncPreferences.saveConfiguration(getApplication(), value)
