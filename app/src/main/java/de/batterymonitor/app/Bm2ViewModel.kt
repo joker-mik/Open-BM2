@@ -73,6 +73,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private var autoHistoryOwnsConnection = false
     private var autoHistoryReadStarted = false
     private var autoHistoryStartMillis = 0L
+    private var autoHistoryManual = false
+    private val _historyManualSync = MutableStateFlow(HistoryManualSyncPhase.IDLE)
+    internal val historyManualSync = _historyManualSync.asStateFlow()
+    private val _historySyncSessionActive = MutableStateFlow(false)
+    internal val historySyncSessionActive = _historySyncSessionActive.asStateFlow()
     private var autoHistoryTimer: Job? = null
     private var autoHistoryFinish: Job? = null
 
@@ -362,7 +367,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         _historySyncConfiguration.value = value
         HistorySyncPreferences.saveConfiguration(getApplication(), value)
         if (mode == HistorySyncMode.NEVER) {
-            if (autoHistoryAddress != null) finishAutoHistorySync(false)
+            if (autoHistoryAddress != null && !autoHistoryManual) finishAutoHistorySync(false)
             // Also cancel a background foreground-service session if the user
             // changes the mode while it is running.
             runCatching {
@@ -388,11 +393,37 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         HistorySyncPreferences.lastOutcome(getApplication(), it)
     }
 
+    /**
+     * Fetches the *entire* current device history, not just a displayed date
+     * range. E7 determines the currently stored count; E3 requests that count.
+     * Explicit requests work even when automatic history updates are "Never".
+     */
+    fun syncAllHistoryNow() {
+        val address = preferredAddress
+        val snapshot = state.value
+        if (address == null || !snapshot.bluetoothAvailable || !snapshot.blePermissionGranted ||
+            autoHistoryAddress != null || snapshot.connecting ||
+            snapshot.historyLoading || snapshot.batteryConfigLoading ||
+            snapshot.crankLoading || snapshot.firmwareLoading ||
+            snapshot.chargeSessionActive || snapshot.chargePhase != 0 ||
+            settingsPage != SettingsPage.NONE || _batterySaveInProgress.value ||
+            (snapshot.connected && !snapshot.deviceAddress.equals(address, true))
+        ) {
+            _historyManualSync.value = HistoryManualSyncPhase.ERROR
+            return
+        }
+        if (!HistorySyncPreferences.tryAcquire(getApplication(), address, manual = true)) {
+            // An automatic background session may already own the GATT lease.
+            _historyManualSync.value = HistoryManualSyncPhase.ERROR
+            return
+        }
+        beginHistorySession(address, snapshot, manual = true)
+    }
+
     /** The policy never creates a GATT connection merely by opening the menu. */
     private fun considerAutoHistorySync(snapshot: BatteryMonitorState, address: String, status: Int, receivedAt: Long) {
         if (!uiVisible) return
-        // Always record charging transitions, even if another explicit operation
-        // currently prevents GATT: pending states can be served on next broadcast.
+        // Keep the charging-state edge even while a manual operation is running.
         val reason = HistorySyncPreferences.onAdvertisement(
             getApplication(), address, status, receivedAt,
         ) ?: return
@@ -404,11 +435,21 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             (snapshot.connected && !snapshot.deviceAddress.equals(address, true))
         ) return
         if (!HistorySyncPreferences.tryAcquire(getApplication(), address)) return
+        beginHistorySession(address, snapshot, manual = false)
+    }
 
+    private fun beginHistorySession(address: String, snapshot: BatteryMonitorState, manual: Boolean) {
+        _historySyncSessionActive.value = true
         autoHistoryAddress = address
         autoHistoryOwnsConnection = !snapshot.connected
         autoHistoryReadStarted = false
+        autoHistoryManual = manual
         autoHistoryStartMillis = System.currentTimeMillis()
+        if (manual) {
+            _historyManualSync.value = if (snapshot.connected) {
+                HistoryManualSyncPhase.READING
+            } else HistoryManualSyncPhase.CONNECTING
+        }
         autoHistoryTimer?.cancel()
         autoHistoryTimer = viewModelScope.launch {
             delay(240_000L)
@@ -439,7 +480,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             autoHistoryReadStarted = true
-            client.readHistory()
+            if (autoHistoryManual) _historyManualSync.value = HistoryManualSyncPhase.READING
+            client.readHistory(null)
             return
         }
         if (!autoHistoryReadStarted || autoHistoryFinish != null) return
@@ -465,9 +507,16 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private fun finishAutoHistorySync(successful: Boolean) {
         val address = autoHistoryAddress ?: return
         val owned = autoHistoryOwnsConnection
+        val wasManual = autoHistoryManual
+        if (wasManual) {
+            _historyManualSync.value =
+                if (successful) HistoryManualSyncPhase.SUCCESS else HistoryManualSyncPhase.ERROR
+        }
         autoHistoryAddress = null
+        _historySyncSessionActive.value = false
         autoHistoryOwnsConnection = false
         autoHistoryReadStarted = false
+        autoHistoryManual = false
         autoHistoryTimer?.cancel()
         autoHistoryTimer = null
         autoHistoryFinish?.cancel()
@@ -818,6 +867,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun savePreferredDevice(address: String, bluetoothName: String) {
         val oldAddress = preferredAddress
+        if (!oldAddress.equals(address, ignoreCase = true)) {
+            if (autoHistoryManual && autoHistoryAddress != null) finishAutoHistorySync(false)
+            _historyManualSync.value = HistoryManualSyncPhase.IDLE
+        }
         val saved = _knownDevices.value.firstOrNull { it.address.equals(address, true) }
         val editor = prefs.edit()
             .putString(KEY_DEVICE_ADDRESS, address)

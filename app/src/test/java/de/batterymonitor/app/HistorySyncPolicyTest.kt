@@ -83,4 +83,15 @@ class HistorySyncPolicyTest {
         assertEquals(0L, estimatedUnknownHistorySamples(now, now + 1000L))
         assertEquals(30L, estimatedUnknownHistorySamples(now, now - 60L * 60_000L))
     }
+    @Test fun pendingHistoryEstimateIsNotPretendedToBeAnExactDeviceReading() {
+        assertNull(estimatedPendingHistory(now, null))
+        val oneDay = estimatedPendingHistory(now, now - 24L * 60L * 60_000L)
+        assertEquals(720L, oneDay?.stillOnDeviceAtMost)
+        assertFalse(oneDay?.mayHaveOverwrittenOldData ?: true)
+        val farFutureNow = now + 50L * 24L * 60L * 60_000L
+        val veryOld = estimatedPendingHistory(farFutureNow, farFutureNow - 45L * 24L * 60L * 60_000L)
+        assertEquals(25_200L, veryOld?.stillOnDeviceAtMost)
+        assertTrue(veryOld?.mayHaveOverwrittenOldData == true)
+    }
+
 }

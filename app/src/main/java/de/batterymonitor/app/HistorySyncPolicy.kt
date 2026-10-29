@@ -22,6 +22,15 @@ internal enum class HistorySyncReason {
     BUFFER_SAFETY,
 }
 
+/** State of an explicitly requested complete history download. */
+internal enum class HistoryManualSyncPhase {
+    IDLE,
+    CONNECTING,
+    READING,
+    SUCCESS,
+    ERROR,
+}
+
 // The handbook specifies *up to* 35 days at 2-minute intervals; exact firmware
 // wrap and reserved slots have not been verified. This is an estimate, not a promise.
 internal const val HISTORY_ESTIMATED_CAPACITY_SAMPLES = 35 * 24 * 30 // 25,200
@@ -35,6 +44,26 @@ internal fun estimatedUnknownHistorySamples(nowMillis: Long, lastSuccessMillis: 
     val last = lastSuccessMillis?.takeIf { it > 0L } ?: return null
     if (nowMillis <= last) return 0L
     return (nowMillis - last) / HISTORY_ESTIMATED_SAMPLE_INTERVAL_MS
+}
+
+/**
+ * The count is a time-based approximation, not a remotely read E7 count.
+ * Only up to one device buffer can still be present after a long offline gap.
+ */
+internal data class HistoryPendingEstimate(
+    val stillOnDeviceAtMost: Long,
+    val mayHaveOverwrittenOldData: Boolean,
+)
+
+internal fun estimatedPendingHistory(
+    nowMillis: Long,
+    lastSuccessMillis: Long?,
+): HistoryPendingEstimate? {
+    val elapsedSlots = estimatedUnknownHistorySamples(nowMillis, lastSuccessMillis) ?: return null
+    return HistoryPendingEstimate(
+        stillOnDeviceAtMost = elapsedSlots.coerceAtMost(HISTORY_ESTIMATED_CAPACITY_SAMPLES.toLong()),
+        mayHaveOverwrittenOldData = elapsedSlots > HISTORY_ESTIMATED_CAPACITY_SAMPLES,
+    )
 }
 
 internal fun historyBufferSafetyReached(nowMillis: Long, lastSuccessMillis: Long?): Boolean =
