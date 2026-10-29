@@ -135,7 +135,10 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
         }
 
         item {
-            val last = vm.lastHistorySyncMillis()
+            val last = listOfNotNull(
+                vm.lastHistorySyncMillis(),
+                state.historyLastUpdatedMillis.takeIf { state.deviceAddress.equals(vm.preferredAddress, true) },
+            ).maxOrNull()
             val formatted = last?.let {
                 DateFormat.getDateTimeInstance(
                     DateFormat.MEDIUM, DateFormat.SHORT,
