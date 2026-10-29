@@ -56,13 +56,17 @@ class BackgroundScanReceiver : BroadcastReceiver() {
             // Keep every known device's data, but notifications remain scoped to
             // the selected monitor. A delayed batch must not raise a fresh alarm.
             if (!address.equals(preferred, ignoreCase = true) || now - observedAt > MAX_ALERT_DELAY_MS) continue
-            val prefs = devicePreferences(context, address)
-            val previousStatus = prefs.getInt("previous_status", -1)
-            val editor = prefs.edit().putInt("previous_status", adv.status)
-            if (adv.status == 4 && previousStatus != 4 && observedAt - prefs.getLong("last_sync_request", 0L) >= 30L * 60L * 1000L) {
-                editor.putBoolean("sync_pending", true).putLong("last_sync_request", observedAt)
+            // The existing passive broadcast/alert path remains active in every
+            // mode. Auto GATT is exclusively for the selected device and only
+            // from fresh, ordered observations; foreground UI owns its own path.
+            if (!BackgroundBleMonitor.isUiVisible()) {
+                val reason = HistorySyncPreferences.onAdvertisement(
+                    context, address, adv.status, observedAt, now,
+                )
+                if (reason != null && HistorySyncPreferences.tryAcquire(context, address, now)) {
+                    HistoryAutoSyncService.start(context, address)
+                }
             }
-            editor.apply()
             BackgroundAlertEvaluator.evaluate(context, adv.voltage, adv.soc, adv.status, adv.savedCrankVoltage, adv.crankStatus, observedAt)
         }
     }
