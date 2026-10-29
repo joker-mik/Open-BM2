@@ -377,7 +377,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private fun refreshSettingsIfNeeded(snapshot: BatteryMonitorState) {
         if (!uiVisible || settingsPage == SettingsPage.NONE || !snapshot.connected || !snapshot.deviceAddress.equals(preferredAddress, ignoreCase = true)) return
         if (settingsReadGeneration == snapshot.connectionGeneration || _batterySaveInProgress.value) return
-        if (snapshot.historyLoading || snapshot.crankLoading || snapshot.chargePhase != 0 || snapshot.firmwareLoading || snapshot.batteryConfigLoading) return
+        if (snapshot.historyLoading || snapshot.crankLoading || snapshot.chargeSessionActive || snapshot.chargePhase != 0 || snapshot.firmwareLoading || snapshot.batteryConfigLoading) return
         val accepted = when (settingsPage) {
             SettingsPage.DEVICE_INFO -> client.readFirmwareIfNeeded()
             SettingsPage.BATTERY -> client.readBatteryConfigIfNeeded()
@@ -410,7 +410,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             _batterySaveError.value = text("Die Batterieparameter sind ungültig.", "The battery parameters are invalid.")
             return
         }
-        if (address == null || !before.connected || !before.deviceAddress.equals(address, true) || !before.batteryConfigFresh || before.batteryConfigLoading || before.firmwareLoading || before.historyLoading || before.crankLoading || before.chargePhase != 0) {
+        if (address == null || !before.connected || !before.deviceAddress.equals(address, true) || !before.batteryConfigFresh || before.batteryConfigLoading || before.firmwareLoading || before.historyLoading || before.crankLoading || before.chargeSessionActive || before.chargePhase != 0) {
             _batterySaveError.value = text("Die aktuellen Batterieparameter müssen zuerst vollständig geladen sein.", "The current battery parameters must finish loading first.")
             return
         }
