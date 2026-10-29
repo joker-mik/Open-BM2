@@ -78,9 +78,9 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
     ).maxOrNull()
     val locale = if (german) Locale.GERMANY else Locale.US
     val formatCount = NumberFormat.getIntegerInstance(locale)
-    val estimate = if (selectedAddress == null) null else estimatedUnknownHistorySamples(nowMillis, last)
-    val possibleOverflow = estimate != null && estimate >= HISTORY_ESTIMATED_CAPACITY_SAMPLES
-    val visibleEstimate = estimate?.coerceAtMost(HISTORY_ESTIMATED_CAPACITY_SAMPLES.toLong())
+    val estimate = if (selectedAddress == null) null else estimatedPendingHistory(nowMillis, last)
+    val possibleOverflow = estimate?.mayHaveOverwrittenOldData == true
+    val visibleEstimate = estimate?.stillOnDeviceAtMost
     val lastFormatted = last?.let {
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale).format(Date(it))
     } ?: tr("Noch kein erfolgreicher Abruf", "No completed sync yet")
