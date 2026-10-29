@@ -1,5 +1,6 @@
 package de.batterymonitor.app
 
+import de.batterymonitor.app.protocol.ChargeTestInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -33,4 +34,25 @@ class ChargeTestPresentationTest {
         assertTrue(chargePrecheckNeedsWarning(4, 80_000L, 100_000L))
         assertTrue(chargePrecheckNeedsWarning(null, null, 100_000L))
     }
+    @Test fun csvExportsOneCompletedTestWithEvaluation() {
+        val csv = chargeTestCsv(
+            address = "AA:BB:CC:DD:EE:FF",
+            measuredAtMillis = 1_700_000_000_000L,
+            result = ChargeTestInfo(
+                status = 3,
+                idleVoltage = 13.2f,
+                highVoltage = 14.4f,
+                rawHex = "FE012345",
+            ),
+        )
+        assertEquals(2, csv.trim().lines().size)
+        assertTrue(csv.startsWith("measured_at_ms,device_address,idle_voltage_v,high_rpm_voltage_v,status"))
+        assertTrue(csv.contains("1700000000000,AA:BB:CC:DD:EE:FF,13.20,14.40,3,NORMAL,NORMAL,NORMAL,FE012345"))
+    }
+
+    @Test fun csvRetainsStageSpecificLowRating() {
+        val csv = chargeTestCsv("11:22:33:44:55:66", 10L, ChargeTestInfo(1, 13.1f, 13.3f, "FE"))
+        assertTrue(csv.contains(",13.10,13.30,1,NORMAL,LOW,LOW,FE"))
+    }
+
 }

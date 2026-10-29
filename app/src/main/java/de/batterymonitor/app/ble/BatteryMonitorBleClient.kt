@@ -94,6 +94,10 @@ data class BatteryMonitorState(
     val crankStageText: String = "Bereit",
     val crankEstimatedAgeSeconds: Float? = null,
     val chargeTest: ChargeTestInfo? = null,
+    val chargeTestRecordedAtMillis: Long? = null,
+    val chargeSessionActive: Boolean = false,
+    val chargeSessionConnectedAtMillis: Long? = null,
+    val chargeError: String? = null,
     // 0=bereit/Ergebnis, 1=E1 wartet auf ACK, 2=E1 fertig/wartet auf Benutzer, 3=E2 Messung
     val chargePhase: Int = 0,
     val chargeStage2StartedAtMillis: Long? = null,
@@ -139,6 +143,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var deviceInfoReadPending = false
     private var awaitingInfoHistoryCount = false
     private var chargeGeneration = 0L
+    private var chargeSessionOwnsGatt = false
 
     init {
         val userPrefs = context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
@@ -441,7 +446,6 @@ class BatteryMonitorBleClient(private val context: Context) {
             historyRawBytes = if (historyBelongsToDevice) old.historyRawBytes else 0,
             historyLastUpdatedMillis = if (historyBelongsToDevice) old.historyLastUpdatedMillis else null,
             historyFromCache = historyBelongsToDevice && old.historyFromCache,
-            chargeTest = null,
             chargePhase = 0,
             chargeStage2StartedAtMillis = null,
             statusText = if (adv != null) "Broadcast empfangen" else "Gerät ausgewählt · warte auf Broadcast",
@@ -648,42 +652,81 @@ class BatteryMonitorBleClient(private val context: Context) {
         }, CRANK_TIMEOUT_MS)
     }
 
+    /**
+     * A charge test owns a short-lived GATT connection only if it opened one.
+     * Existing manual connections remain untouched when the test finishes.
+     */
+    fun prepareChargeTest(address: String?, name: String?) {
+        if (address.isNullOrBlank()) {
+            _state.value = _state.value.copy(chargeError = "Bitte zuerst ein Gerät auswählen.")
+            return
+        }
+        val current = _state.value
+        if (current.chargeSessionActive || current.chargePhase != 0) return
+        if ((current.connected || current.connecting) && !current.deviceAddress.equals(address, true)) {
+            _state.value = current.copy(chargeError = "Es besteht bereits eine Verbindung zu einem anderen Gerät.")
+            return
+        }
+        val alreadyConnected = current.connected || current.connecting
+        if (!alreadyConnected) connectAddress(address, name ?: "Battery Monitor")
+        val next = _state.value
+        if (!next.connected && !next.connecting) {
+            _state.value = next.copy(chargeError = "Die Verbindung konnte nicht gestartet werden.")
+            return
+        }
+        chargeSessionOwnsGatt = !alreadyConnected
+        _state.value = next.copy(
+            chargeSessionActive = true,
+            chargeSessionConnectedAtMillis = if (next.connected) System.currentTimeMillis() else null,
+            chargeError = null,
+            chargeStatusText = "Ladetest wird vorbereitet …",
+        )
+    }
+
     fun startChargeTest() {
-        if (!canStartOperation()) return
+        if (!_state.value.chargeSessionActive || !canStartOperation(allowChargeSession = true)) {
+            _state.value = _state.value.copy(chargeError = "Die Messung kann gerade nicht gestartet werden.")
+            return
+        }
         val operation = ++chargeGeneration
         _state.value = _state.value.copy(
-            chargeTest = null,
             chargePhase = 1,
             chargeStage2StartedAtMillis = null,
-            chargeStatusText = "Leerlaufwert wird im BM2 gespeichert …",
+            chargeError = null,
+            chargeStatusText = "Leerlaufwert wird gespeichert …",
             statusText = "Ladetest: Leerlauf",
         )
         if (!send(Bm2Protocol.cmdChargeStage1)) {
             _state.value = _state.value.copy(
                 chargePhase = 0,
+                chargeError = "Leerlaufmessung konnte nicht gestartet werden.",
                 chargeStatusText = "Leerlaufmessung konnte nicht gestartet werden",
                 statusText = "Ladetest konnte nicht gestartet werden",
             )
+            endChargeSession()
             return
         }
         handler.postDelayed({
             if (operation == chargeGeneration && _state.value.chargePhase == 1) {
                 _state.value = _state.value.copy(
                     chargePhase = 0,
+                    chargeError = "Keine Bestätigung der Leerlaufmessung erhalten.",
                     chargeStatusText = "Keine Bestätigung der Leerlaufmessung",
                     statusText = "Ladetest: keine E1-Antwort",
                 )
+                endChargeSession()
             }
         }, CHARGE_STAGE1_TIMEOUT_MS)
     }
 
     fun continueChargeTest() {
-        if (!_state.value.connected || _state.value.chargePhase != 2) return
+        if (!_state.value.connected || !_state.value.chargeSessionActive || _state.value.chargePhase != 2) return
         val operation = chargeGeneration
         val startedAt = System.currentTimeMillis()
         _state.value = _state.value.copy(
             chargePhase = 3,
             chargeStage2StartedAtMillis = startedAt,
+            chargeError = null,
             chargeStatusText = "Messfenster läuft … Drehzahl bei etwa 2500 U/min stabil halten",
             statusText = "Ladetest: hohe Drehzahl",
         )
@@ -691,6 +734,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             _state.value = _state.value.copy(
                 chargePhase = 2,
                 chargeStage2StartedAtMillis = null,
+                chargeError = "Messung bei erhöhter Drehzahl konnte nicht gestartet werden.",
                 chargeStatusText = "Messung bei hoher Drehzahl konnte nicht gestartet werden",
             )
             return
@@ -700,6 +744,7 @@ class BatteryMonitorBleClient(private val context: Context) {
                 _state.value = _state.value.copy(
                     chargePhase = 2,
                     chargeStage2StartedAtMillis = null,
+                    chargeError = "Keine Antwort zur zweiten Messung. Sie können Schritt 2 erneut starten oder den Test abbrechen.",
                     chargeStatusText = "Keine E2-Antwort · Schritt 2 kann erneut gestartet werden",
                     statusText = "Ladetest: keine E2-Antwort",
                 )
@@ -707,19 +752,38 @@ class BatteryMonitorBleClient(private val context: Context) {
         }, CHARGE_STAGE2_TIMEOUT_MS)
     }
 
-    fun resetChargeTest() {
+    fun cancelChargeTest() {
         chargeGeneration += 1
         _state.value = _state.value.copy(
-            chargeTest = null,
             chargePhase = 0,
             chargeStage2StartedAtMillis = null,
+            chargeError = null,
             chargeStatusText = "Bereit",
         )
+        endChargeSession()
+    }
+
+    fun resetChargeTest() = cancelChargeTest()
+
+    private fun endChargeSession() {
+        val owned = chargeSessionOwnsGatt
+        chargeSessionOwnsGatt = false
+        _state.value = _state.value.copy(
+            chargeSessionActive = false,
+            chargeSessionConnectedAtMillis = null,
+        )
+        if (owned) disconnect()
     }
 
     fun disconnect() {
+        val interrupted = _state.value.chargeSessionActive
         closeGatt()
-        _state.value = _state.value.withoutConnection("Getrennt")
+        chargeSessionOwnsGatt = false
+        _state.value = _state.value.withoutConnection("Getrennt").copy(
+            chargeSessionActive = false,
+            chargeSessionConnectedAtMillis = null,
+            chargeError = if (interrupted) "Die Verbindung wurde während des Ladetests getrennt." else _state.value.chargeError,
+        )
     }
 
     fun close() { stopScan(); closeGatt() }
@@ -753,9 +817,10 @@ class BatteryMonitorBleClient(private val context: Context) {
         _state.value = _state.value.copy(bluetoothAvailable = available, blePermissionGranted = allowed)
     }
 
-    private fun canStartOperation() = _state.value.connected && !historyMode && pendingHistoryRequest == null &&
+    private fun canStartOperation(allowChargeSession: Boolean = false) = _state.value.connected && !historyMode && pendingHistoryRequest == null &&
         pendingHistoryAfterBatteryConfig == null && !crankMode &&
-        _state.value.chargePhase == 0 && !_state.value.batteryConfigLoading && !_state.value.firmwareLoading
+        _state.value.chargePhase == 0 && !_state.value.batteryConfigLoading && !_state.value.firmwareLoading &&
+        (allowChargeSession || !_state.value.chargeSessionActive)
 
     @SuppressLint("MissingPermission")
     private fun openGatt(device: BluetoothDevice) {
@@ -767,8 +832,11 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
         handler.postDelayed({
             if (_state.value.connectionGeneration == generation && _state.value.connecting) {
+                val interrupted = _state.value.chargeSessionActive
                 closeGatt()
-                _state.value = _state.value.withoutConnection("BM2 antwortet nicht auf den Verbindungsversuch")
+                _state.value = _state.value.withoutConnection("Gerät antwortet nicht auf den Verbindungsversuch").copy(
+                    chargeError = if (interrupted) "Das Gerät hat nicht auf den Verbindungsversuch geantwortet." else _state.value.chargeError,
+                )
             }
         }, CONNECTION_TIMEOUT_MS)
     }
@@ -819,7 +887,7 @@ class BatteryMonitorBleClient(private val context: Context) {
                 }
 
                 val service: BluetoothGattService = g.getService(SERVICE_UUID) ?: run {
-                    failConnection("Kein BM2 FFF0-Service gefunden")
+                    failConnection("Erforderlicher FFF0-Service nicht gefunden")
                     return@dispatchGatt
                 }
                 writeCharacteristic = service.getCharacteristic(WRITE_UUID)
@@ -842,7 +910,8 @@ class BatteryMonitorBleClient(private val context: Context) {
                         connected = true,
                         connecting = false,
                         lastSeenAtMillis = System.currentTimeMillis(),
-                        statusText = if (_state.value.history.isEmpty()) "BM2 verbunden" else "BM2 verbunden · lokale History verfügbar",
+                        statusText = if (_state.value.history.isEmpty()) "Gerät verbunden" else "Gerät verbunden · lokale History verfügbar",
+                        chargeSessionConnectedAtMillis = if (_state.value.chargeSessionActive) System.currentTimeMillis() else null,
                     )
                     // Read operations are requested by the screen that needs them.
                 } else failConnection("Notifications konnten nicht aktiviert werden: $status")
@@ -867,8 +936,14 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     private fun failConnection(message: String) {
+        val interrupted = _state.value.chargeSessionActive
         closeGatt()
-        _state.value = _state.value.withoutConnection(message)
+        chargeSessionOwnsGatt = false
+        _state.value = _state.value.withoutConnection(message).copy(
+            chargeSessionActive = false,
+            chargeSessionConnectedAtMillis = null,
+            chargeError = if (interrupted) message else _state.value.chargeError,
+        )
     }
 
     private fun handleNotification(encrypted: ByteArray, receivedAtMillis: Long) {
@@ -903,13 +978,17 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
         if (_state.value.chargePhase == 3) {
             Bm2Protocol.parseChargeTest(plain)?.let {
+                persistChargeTest(it, receivedAtMillis)
                 _state.value = _state.value.copy(
                     chargeTest = it,
+                    chargeTestRecordedAtMillis = receivedAtMillis,
                     chargePhase = 0,
                     chargeStage2StartedAtMillis = null,
-                    chargeStatusText = "BM2-Ladetest abgeschlossen",
+                    chargeError = null,
+                    chargeStatusText = "Ladetest abgeschlossen",
                     statusText = "Ladetest abgeschlossen",
                 )
+                endChargeSession()
                 return
             }
         }
@@ -1297,6 +1376,24 @@ class BatteryMonitorBleClient(private val context: Context) {
         loadCachedLive(address)
         val prefix = deviceCachePrefix(address)
         var current = _state.value
+        val chargeAt = prefs.getLong(prefix + "charge_at", 0L)
+        if (chargeAt > (current.chargeTestRecordedAtMillis ?: 0L) &&
+            prefs.contains(prefix + "charge_idle_v") && prefs.contains(prefix + "charge_high_v")
+        ) {
+            val idle = prefs.getFloat(prefix + "charge_idle_v", 0f)
+            val high = prefs.getFloat(prefix + "charge_high_v", 0f)
+            if (idle.isFinite() && high.isFinite() && idle in 0f..20f && high in 0f..20f) {
+                current = current.copy(
+                    chargeTest = ChargeTestInfo(
+                        status = prefs.getInt(prefix + "charge_status", 0),
+                        idleVoltage = idle,
+                        highVoltage = high,
+                        rawHex = prefs.getString(prefix + "charge_raw", "").orEmpty(),
+                    ),
+                    chargeTestRecordedAtMillis = chargeAt,
+                )
+            }
+        }
         val firmwareAt = prefs.getLong(prefix + "firmware_at", 0L)
         if (firmwareAt > (current.firmwareReceivedAtMillis ?: 0L) && prefs.contains(prefix + "firmware")) {
             current = current.copy(
@@ -1331,6 +1428,17 @@ class BatteryMonitorBleClient(private val context: Context) {
             }
         }
         _state.value = current
+    }
+
+    private fun persistChargeTest(value: ChargeTestInfo, receivedAtMillis: Long) {
+        val prefix = deviceCachePrefix(_state.value.deviceAddress ?: return)
+        prefs.edit()
+            .putInt(prefix + "charge_status", value.status)
+            .putFloat(prefix + "charge_idle_v", value.idleVoltage)
+            .putFloat(prefix + "charge_high_v", value.highVoltage)
+            .putString(prefix + "charge_raw", value.rawHex)
+            .putLong(prefix + "charge_at", receivedAtMillis)
+            .apply()
     }
 
     private fun persistLive(value: LiveData, receivedAtMillis: Long) {
@@ -1381,7 +1489,7 @@ class BatteryMonitorBleClient(private val context: Context) {
                 @Suppress("DEPRECATION") g.writeDescriptor(d)
             }
         }.getOrDefault(false)
-        if (!started) failConnection("BM2-Benachrichtigungen konnten nicht aktiviert werden")
+        if (!started) failConnection("Benachrichtigungen konnten nicht aktiviert werden")
     }
 
     @SuppressLint("MissingPermission")
@@ -1413,6 +1521,14 @@ class BatteryMonitorBleClient(private val context: Context) {
         writeCharacteristic = null
         notifyCharacteristic = null
         resetModes()
+        if (_state.value.chargeSessionActive) {
+            chargeSessionOwnsGatt = false
+            _state.value = _state.value.copy(
+                chargeSessionActive = false,
+                chargeSessionConnectedAtMillis = null,
+                chargeError = "Der Ladetest wurde durch eine Verbindungsunterbrechung beendet.",
+            )
+        }
         if (previous != null || _state.value.connected || _state.value.connecting) _state.value = _state.value.withoutConnection(_state.value.statusText)
     }
     private fun resetModes() {

@@ -377,7 +377,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private fun refreshSettingsIfNeeded(snapshot: BatteryMonitorState) {
         if (!uiVisible || settingsPage == SettingsPage.NONE || !snapshot.connected || !snapshot.deviceAddress.equals(preferredAddress, ignoreCase = true)) return
         if (settingsReadGeneration == snapshot.connectionGeneration || _batterySaveInProgress.value) return
-        if (snapshot.historyLoading || snapshot.crankLoading || snapshot.chargePhase != 0 || snapshot.firmwareLoading || snapshot.batteryConfigLoading) return
+        if (snapshot.historyLoading || snapshot.crankLoading || snapshot.chargeSessionActive || snapshot.chargePhase != 0 || snapshot.firmwareLoading || snapshot.batteryConfigLoading) return
         val accepted = when (settingsPage) {
             SettingsPage.DEVICE_INFO -> client.readFirmwareIfNeeded()
             SettingsPage.BATTERY -> client.readBatteryConfigIfNeeded()
@@ -392,8 +392,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun setBatteryType(type: Int, customType: Int = 1) = client.setBatteryType(type, customType)
     fun saveSocCurve(values: List<Float>) = client.saveSocCurve(values)
     fun readCrankTest() = client.readCrankTest()
+    fun prepareChargeTest() = client.prepareChargeTest(preferredAddress, preferredBluetoothName ?: preferredDisplayName)
     fun startChargeTest() = client.startChargeTest()
     fun continueChargeTest() = client.continueChargeTest()
+    fun cancelChargeTest() = client.cancelChargeTest()
     fun resetChargeTest() = client.resetChargeTest()
 
     /** Apply the user's draft in order and report success only after device readback. */
@@ -408,7 +410,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             _batterySaveError.value = text("Die Batterieparameter sind ungültig.", "The battery parameters are invalid.")
             return
         }
-        if (address == null || !before.connected || !before.deviceAddress.equals(address, true) || !before.batteryConfigFresh || before.batteryConfigLoading || before.firmwareLoading || before.historyLoading || before.crankLoading || before.chargePhase != 0) {
+        if (address == null || !before.connected || !before.deviceAddress.equals(address, true) || !before.batteryConfigFresh || before.batteryConfigLoading || before.firmwareLoading || before.historyLoading || before.crankLoading || before.chargeSessionActive || before.chargePhase != 0) {
             _batterySaveError.value = text("Die aktuellen Batterieparameter müssen zuerst vollständig geladen sein.", "The current battery parameters must finish loading first.")
             return
         }
@@ -582,6 +584,19 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }.isSuccess
+
+    fun exportChargeCsv(uri: Uri): Boolean {
+        val snapshot = state.value
+        val result = snapshot.chargeTest ?: return false
+        val measuredAt = snapshot.chargeTestRecordedAtMillis ?: return false
+        val address = preferredAddress ?: return false
+        if (!snapshot.deviceAddress.equals(address, ignoreCase = true)) return false
+        return runCatching {
+            openWriter(uri).use { writer ->
+                writer.write(chargeTestCsv(address, measuredAt, result))
+            }
+        }.isSuccess
+    }
 
     fun exportTripsCsv(uri: Uri): Boolean = runCatching {
         openWriter(uri).use { writer ->

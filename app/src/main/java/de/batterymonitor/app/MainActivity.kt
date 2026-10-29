@@ -405,7 +405,12 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
     val trips = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) Toast.makeText(context, if (vm.exportTripsCsv(uri)) tr("Fahrten exportiert", "Trips exported") else tr("Export fehlgeschlagen", "Export failed"), Toast.LENGTH_SHORT).show()
     }
+    val charge = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) Toast.makeText(context, if (vm.exportChargeCsv(uri)) tr("Ladetest exportiert", "Charging test exported") else tr("Export fehlgeschlagen", "Export failed"), Toast.LENGTH_SHORT).show()
+    }
     val crankHistory by vm.crankHistory.collectAsState()
+    val chargeState by vm.state.collectAsState()
+    val hasChargeResult = chargeState.chargeTest != null && chargeState.chargeTestRecordedAtMillis != null
     LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -414,6 +419,14 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
                     Button(onClick = { history.launch("batterymonitor-history.csv") }, modifier = Modifier.fillMaxWidth()) { Text(tr("History exportieren", "Export history")) }
                     Button(onClick = { starts.launch("batterymonitor-startvorgaenge.csv") }, modifier = Modifier.fillMaxWidth()) { Text(tr("Startvorgänge exportieren", "Export crank tests")) }
                     Button(onClick = { trips.launch("batterymonitor-fahrten.csv") }, modifier = Modifier.fillMaxWidth()) { Text(tr("Fahrten exportieren", "Export trips")) }
+                    Button(
+                        onClick = { charge.launch("batterymonitor-ladetest.csv") },
+                        enabled = hasChargeResult,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(tr("Letzten Ladetest exportieren", "Export last charging test")) }
+                    if (!hasChargeResult) {
+                        Text(tr("Noch kein abgeschlossener Ladetest vorhanden.", "No completed charging test available yet."), color = Color.LightGray, fontSize = 12.sp)
+                    }
                 }
             }
         }
@@ -424,6 +437,7 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
                     Text("History: ${vm.state.value.history.size}")
                     Text("${tr("Startvorgänge", "Crank tests")}: ${crankHistory.size} / 5")
                     Text("${tr("Fahrten", "Trips")}: ${vm.trips().size}")
+                    Text(tr("Letzter Ladetest: ", "Last charging test: ") + (if (hasChargeResult) tr("gespeichert", "saved") else tr("nicht vorhanden", "not available")))
                     Text("${tr("Dateispeicher", "File storage")}: ${formatBytes(vm.localStorageBytes())}")
                     Text(tr("Fahrten werden derzeit aus den 2-Minuten-Start/Stop-Ereignissen der History abgeleitet.", "Trips are currently derived from the 2-minute start/stop history events."), color = Color.LightGray, fontSize = 12.sp)
                     OutlinedButton(onClick = vm::clearCrankHistory, modifier = Modifier.fillMaxWidth()) { Text(tr("Gespeicherte Startkurven löschen", "Delete saved crank curves")) }

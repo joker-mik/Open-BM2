@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.sp
 import de.batterymonitor.app.ble.BatteryMonitorState
 import de.batterymonitor.app.protocol.ChargeTestInfo
 import kotlinx.coroutines.delay
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.ceil
@@ -66,9 +68,18 @@ internal fun ChargeTestScreen(
     german: Boolean,
 ) {
     fun tr(de: String, en: String) = if (german) de else en
-    var introAccepted by rememberSaveable(vm.preferredAddress) { mutableStateOf(false) }
+    var showPreparation by rememberSaveable(vm.preferredAddress) { mutableStateOf(false) }
     var showPrecheckWarning by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
+
+    // A completed or failed session returns to the last successful result.
+    LaunchedEffect(state.chargeSessionActive, state.chargePhase, state.chargeTestRecordedAtMillis, state.chargeError) {
+        if (!state.chargeSessionActive && state.chargePhase == 0 &&
+            (state.chargeTestRecordedAtMillis != null || state.chargeError != null)
+        ) {
+            showPreparation = false
+        }
+    }
 
     Column(
         Modifier
@@ -94,43 +105,30 @@ internal fun ChargeTestScreen(
             }
         }
 
-        if (!state.connected) {
+        if (!showPreparation && !state.chargeSessionActive && state.chargePhase == 0 && state.chargeError != null) {
             ChargeInfoCard(
-                title = tr("Verbindung erforderlich", "Connection required"),
-                text = tr(
-                    "Für den zweistufigen Ladetest wird eine aktive Verbindung zum BM2 benötigt.",
-                    "The two-stage charging test requires an active connection to the BM2.",
-                ),
+                title = tr("Test nicht abgeschlossen", "Test not completed"),
+                text = state.chargeError,
             )
-            Button(onClick = vm::connectPreferred, modifier = Modifier.fillMaxWidth()) {
-                Text(tr("Verbinden", "Connect"))
-            }
-            return@Column
         }
 
         when {
-            state.chargeTest != null && state.chargePhase == 0 -> {
-                ChargeResult(
-                    result = requireNotNull(state.chargeTest),
-                    german = german,
-                    onRepeat = {
-                        vm.resetChargeTest()
-                        introAccepted = false
-                    },
-                    onHelp = { showHelp = true },
-                )
-            }
-
             state.chargePhase == 1 -> {
                 ChargeStageHeader(1, tr("Leerlaufmessung", "Idle measurement"))
                 ChargeInfoCard(
                     title = tr("Messung läuft", "Measurement in progress"),
                     text = tr(
-                        "Bitte den Motor im Leerlauf laufen lassen und die Drehzahl nicht verändern. Das BM2 speichert jetzt den Leerlaufwert.",
-                        "Keep the engine idling and do not change engine speed. The BM2 is storing the idle value now.",
+                        "• Motor im Leerlauf laufen lassen.\n• Drehzahl möglichst konstant halten.\n• Der Leerlaufwert wird gerade gespeichert.",
+                        "• Keep the engine idling.\n• Keep engine speed as steady as possible.\n• The idle reading is being stored.",
                     ),
                 )
                 LinearProgressIndicator(Modifier.fillMaxWidth())
+                OutlinedButton(onClick = {
+                    vm.cancelChargeTest()
+                    showPreparation = false
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("Abbrechen", "Cancel"))
+                }
             }
 
             state.chargePhase == 2 -> {
@@ -138,23 +136,20 @@ internal fun ChargeTestScreen(
                 ChargeInfoCard(
                     title = tr("Drehzahl erhöhen", "Increase engine speed"),
                     text = tr(
-                        "Erhöhen Sie die Motordrehzahl auf etwa 2500 U/min und halten Sie sie stabil. Nach dem Start von Schritt 2 läuft das BM2-Messfenster etwa 8 Sekunden.",
-                        "Increase engine speed to about 2500 rpm and keep it steady. After starting step 2, the BM2 measurement window runs for about 8 seconds.",
+                        "• Motordrehzahl auf etwa 2500 U/min erhöhen.\n• Drehzahl stabil halten.\n• Mit „Schritt 2 starten“ beginnt das etwa 8 Sekunden lange Messfenster.",
+                        "• Increase engine speed to about 2500 rpm.\n• Keep the speed steady.\n• Select “Start step 2” for the approximately 8-second measurement window.",
                     ),
                 )
                 RpmGauge(targetRpm = 2500, german = german)
+                state.chargeError?.let { Text(it, color = ChargeWarn, fontSize = 13.sp) }
                 Button(onClick = vm::continueChargeTest, modifier = Modifier.fillMaxWidth()) {
                     Text(tr("Schritt 2 starten", "Start step 2"))
                 }
-                if (state.chargeStatusText.contains("Keine E2-Antwort")) {
-                    Text(
-                        tr(
-                            "Das Modul hat nicht geantwortet. Schritt 2 kann erneut gestartet werden.",
-                            "The module did not respond. You can start step 2 again.",
-                        ),
-                        color = ChargeWarn,
-                        fontSize = 13.sp,
-                    )
+                OutlinedButton(onClick = {
+                    vm.cancelChargeTest()
+                    showPreparation = false
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("Abbrechen", "Cancel"))
                 }
             }
 
@@ -163,48 +158,87 @@ internal fun ChargeTestScreen(
                     startedAtMillis = state.chargeStage2StartedAtMillis,
                     german = german,
                 )
+                OutlinedButton(onClick = {
+                    vm.cancelChargeTest()
+                    showPreparation = false
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("Abbrechen", "Cancel"))
+                }
             }
 
-            !introAccepted -> {
+            state.chargeSessionActive -> {
+                if (!state.connected) {
+                    ChargeInfoCard(
+                        title = tr("Verbindung wird aufgebaut", "Connecting to device"),
+                        text = tr(
+                            "Die Verbindung für den Ladetest wird automatisch hergestellt. Bitte kurz warten.",
+                            "The connection for the charging test is established automatically. Please wait.",
+                        ),
+                    )
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    ChargeStageHeader(1, tr("Leerlaufmessung", "Idle measurement"))
+                    ChargeInfoCard(
+                        title = tr("Motor im Leerlauf", "Engine idling"),
+                        text = tr(
+                            "• Motor starten und im Leerlauf laufen lassen.\n• Größere Verbraucher wie Klimaanlage, Sitzheizung und Heckscheibenheizung möglichst ausschalten.\n• Danach die Leerlaufmessung starten.",
+                            "• Start the engine and let it idle.\n• Switch off major electrical loads such as air conditioning, seat heating and rear-window heating where possible.\n• Then start the idle measurement.",
+                        ),
+                    )
+                    state.chargeError?.let { Text(it, color = ChargeWarn, fontSize = 13.sp) }
+                    Button(
+                        onClick = {
+                            val freshLiveAt = state.liveReceivedAtMillis?.takeIf {
+                                it >= (state.chargeSessionConnectedAtMillis ?: Long.MAX_VALUE)
+                            }
+                            val warn = chargePrecheckNeedsWarning(
+                                liveStatus = state.live?.status,
+                                liveReceivedAtMillis = freshLiveAt,
+                                nowMillis = System.currentTimeMillis(),
+                            )
+                            if (warn) showPrecheckWarning = true else vm.startChargeTest()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(tr("Leerlaufmessung starten", "Start idle measurement"))
+                    }
+                }
+                OutlinedButton(onClick = {
+                    vm.cancelChargeTest()
+                    showPreparation = false
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("Abbrechen", "Cancel"))
+                }
+            }
+
+            showPreparation -> {
                 ChargeIntro(
                     german = german,
-                    onStart = {
-                        vm.resetChargeTest()
-                        introAccepted = true
-                    },
+                    onCancel = { showPreparation = false },
+                    onStart = vm::prepareChargeTest,
+                )
+            }
+
+            state.chargeTest != null -> {
+                ChargeResult(
+                    result = requireNotNull(state.chargeTest),
+                    testedAtMillis = state.chargeTestRecordedAtMillis,
+                    german = german,
+                    onRepeat = { showPreparation = true },
                 )
             }
 
             else -> {
-                ChargeStageHeader(1, tr("Leerlaufmessung", "Idle measurement"))
                 ChargeInfoCard(
-                    title = tr("Motor im Leerlauf", "Engine idling"),
+                    title = tr("Noch kein Ladetest vorhanden", "No charging test yet"),
                     text = tr(
-                        "Starten Sie den Motor. Lassen Sie ihn im Leerlauf laufen und schalten Sie größere Verbraucher wie Klimaanlage, Sitzheizung und Heckscheibenheizung möglichst aus.",
-                        "Start the engine. Let it idle and, where possible, switch off large electrical loads such as air conditioning, seat heating and rear-window heating.",
+                        "Nach dem ersten vollständigen Ladetest werden die Ergebnisse hier gespeichert und auch nach einem Neustart angezeigt.",
+                        "After the first completed charging test, the results are saved here and remain available after restarting the app.",
                     ),
                 )
-                Button(
-                    onClick = {
-                        val warn = chargePrecheckNeedsWarning(
-                            liveStatus = state.live?.status,
-                            liveReceivedAtMillis = state.liveReceivedAtMillis,
-                            nowMillis = System.currentTimeMillis(),
-                        )
-                        if (warn) showPrecheckWarning = true else vm.startChargeTest()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(tr("Leerlaufmessung starten", "Start idle measurement"))
+                Button(onClick = { showPreparation = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tr("Test vorbereiten", "Prepare test"))
                 }
-                Text(
-                    tr(
-                        "Die Original-App nutzt den frischen BM2-Ladestatus als Vorprüfung. Die Messung kann nach einer Warnung trotzdem fortgesetzt werden.",
-                        "The original app uses the current BM2 charging status as a pre-check. The measurement can still be continued after a warning.",
-                    ),
-                    color = Color.Gray,
-                    fontSize = 11.sp,
-                )
             }
         }
     }
@@ -212,12 +246,12 @@ internal fun ChargeTestScreen(
     if (showPrecheckWarning) {
         AlertDialog(
             onDismissRequest = { showPrecheckWarning = false },
-            title = { Text(tr("Kein stabiler Ladezustand erkannt", "No stable charging state detected")) },
+            title = { Text(tr("Keine stabile Ladeaktivität erkannt", "No stable charging activity detected")) },
             text = {
                 Text(
                     tr(
-                        "Die Messergebnisse sind zuverlässiger, wenn das BM2 bereits einen Ladezustand meldet. Aktuell liegt keine frische Ladebestätigung vor. Möchten Sie den Test trotzdem fortsetzen?",
-                        "The measurements are more reliable when the BM2 already reports a charging state. No recent charging confirmation is currently available. Do you want to continue anyway?",
+                        "Die Messergebnisse sind zuverlässiger, wenn das Gerät bereits einen Ladevorgang meldet. Eine aktuelle Ladebestätigung liegt nicht vor. Möchten Sie den Test trotzdem fortsetzen?",
+                        "The measurements are more reliable when the device already reports charging activity. No recent charging confirmation is available. Do you want to continue anyway?",
                     ),
                 )
             },
@@ -243,13 +277,13 @@ internal fun ChargeTestScreen(
 }
 
 @Composable
-private fun ChargeIntro(german: Boolean, onStart: () -> Unit) {
+private fun ChargeIntro(german: Boolean, onCancel: () -> Unit, onStart: () -> Unit) {
     fun tr(de: String, en: String) = if (german) de else en
     ChargeInfoCard(
-        title = tr("Zweistufiger Test", "Two-stage test"),
+        title = tr("So läuft der Ladetest ab", "How the charging test works"),
         text = tr(
-            "Der Ladetest besteht aus zwei Messungen. Zuerst wird die Ladespannung im Leerlauf erfasst. Danach erhöhen Sie die Drehzahl auf etwa 2500 U/min; das BM2 misst den zweiten Wert in einem etwa 8 Sekunden langen Messfenster.",
-            "The charging test uses two measurements. First, charging voltage is recorded at idle. Then increase engine speed to about 2500 rpm; the BM2 records the second value during an approximately 8-second measurement window.",
+            "Der Ladetest besteht aus zwei Messungen: Zuerst wird die Ladespannung im Leerlauf erfasst. Anschließend erhöhen Sie die Drehzahl auf etwa 2500 U/min. Die zweite Messung dauert ungefähr 8 Sekunden.",
+            "The charging test has two stages: first, charging voltage is measured at idle. Then increase engine speed to about 2500 rpm. The second measurement takes approximately 8 seconds.",
         ),
     )
     Row(
@@ -269,16 +303,16 @@ private fun ChargeIntro(german: Boolean, onStart: () -> Unit) {
             modifier = Modifier.weight(1f),
         )
     }
-    Text(
-        tr(
-            "Der Test bewertet nur die gemessenen Ladespannungen. Er ersetzt keine Prüfung von Ladestrom, Ripple, Verkabelung oder Herstellervorgaben.",
-            "The test evaluates the measured charging voltages only. It does not replace checks of charging current, ripple, wiring or manufacturer specifications.",
-        ),
-        color = Color.Gray,
-        fontSize = 12.sp,
-    )
-    Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
-        Text(tr("Test vorbereiten", "Prepare test"))
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+            Text(tr("Abbrechen", "Cancel"))
+        }
+        Button(onClick = onStart, modifier = Modifier.weight(1f)) {
+            Text(tr("Test starten", "Start test"))
+        }
     }
 }
 
@@ -307,7 +341,7 @@ private fun ChargeStepCard(number: Int, title: String, subtitle: String, modifie
 @Composable
 private fun ChargeStageHeader(number: Int, title: String) {
     Text(
-        "\$number · \$title",
+        "$number – $title",
         color = ChargeAccent,
         fontSize = 21.sp,
         fontWeight = FontWeight.Bold,
@@ -344,13 +378,13 @@ private fun ChargeStage2Running(startedAtMillis: Long?, german: Boolean) {
     Text(
         if (remaining > 0) {
             tr(
-                "Drehzahl bei etwa 2500 U/min stabil halten · Messung in \$remaining s",
-                "Hold about 2500 rpm steady · measurement in \$remaining s",
+                "Drehzahl bei etwa 2500 U/min stabil halten · Messung in $remaining s",
+                "Hold about 2500 rpm steady · measurement in $remaining s",
             )
         } else {
             tr(
-                "Messfenster abgeschlossen · warte auf das Ergebnis des BM2 …",
-                "Measurement window complete · waiting for the BM2 result …",
+                "Messfenster abgeschlossen · warte auf das Ergebnis …",
+                "Measurement window complete · waiting for the result …",
             )
         },
         modifier = Modifier.fillMaxWidth(),
@@ -429,9 +463,9 @@ private fun RpmGauge(targetRpm: Int, german: Boolean) {
 @Composable
 private fun ChargeResult(
     result: ChargeTestInfo,
+    testedAtMillis: Long?,
     german: Boolean,
     onRepeat: () -> Unit,
-    onHelp: () -> Unit,
 ) {
     fun tr(de: String, en: String) = if (german) de else en
     val evaluation = evaluateChargeVoltages(result.idleVoltage, result.highVoltage)
@@ -446,6 +480,21 @@ private fun ChargeResult(
         ChargeVoltageRating.HIGH -> tr("Ladespannung zu hoch", "Charging voltage too high")
     }
 
+    Text(
+        tr("Letzter Ladetest", "Last charging test"),
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        modifier = Modifier.fillMaxWidth(),
+        textAlign = TextAlign.Center,
+    )
+    testedAtMillis?.let { timestamp ->
+        val formatted = DateFormat.getDateTimeInstance(
+            DateFormat.MEDIUM,
+            DateFormat.SHORT,
+            if (german) Locale.GERMANY else Locale.US,
+        ).format(Date(timestamp))
+        Text(formatted, color = Color.LightGray, fontSize = 13.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    }
     Text(
         headline,
         color = color,
@@ -470,19 +519,14 @@ private fun ChargeResult(
     )
     Text(
         tr(
-            "Einordnung anhand der in der Original-App beobachteten UI-Bereiche. BM2-Ergebnisstatus: \${result.status}. Für eine Fahrzeugdiagnose gelten die Herstellervorgaben.",
-            "Classification based on UI ranges observed in the original app. BM2 result status: \${result.status}. Vehicle diagnosis must follow manufacturer specifications.",
-        ),
+            "Einordnung anhand der beobachteten Spannungsbereiche. Gerätestatus: ",
+            "Classification based on observed voltage ranges. Device status: ",
+        ) + result.status.toString() + ".",
         color = Color.Gray,
         fontSize = 11.sp,
     )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onHelp, modifier = Modifier.weight(1f)) {
-            Text(tr("Hilfe", "Help"))
-        }
-        Button(onClick = onRepeat, modifier = Modifier.weight(1f)) {
-            Text(tr("Erneut testen", "Test again"))
-        }
+    Button(onClick = onRepeat, modifier = Modifier.fillMaxWidth()) {
+        Text(tr("Erneut testen", "Test again"))
     }
 }
 
@@ -568,14 +612,20 @@ private fun ChargeHelpDialog(german: Boolean, onDismiss: () -> Unit) {
                 )
                 Text(
                     tr(
-                        "Keine Ladeaktivität: Prüfen Sie zunächst, ob der Motor läuft und ob das BM2 aktuelle Messwerte liefert. Danach können Verkabelung, Sicherungen, Riemen und Lichtmaschine geprüft werden.",
-                        "No charging activity: First verify that the engine is running and that the BM2 is providing current measurements. Then check wiring, fuses, belt and alternator as appropriate.",
+                        "Keine Ladeaktivität: Prüfen Sie zunächst, ob der Motor läuft und ob das Messgerät aktuelle Werte liefert. Danach können Verkabelung, Sicherungen, Riemen und Lichtmaschine geprüft werden.",
+                        "No charging activity: First verify that the engine is running and that the monitor is providing current measurements. Then check wiring, fuses, belt and alternator as appropriate.",
                     ),
                 )
                 Text(
                     tr(
                         "Stark wechselnde Ladebedingungen können die Auswertung verfälschen. Wiederholen Sie den Test bei möglichst stabiler Drehzahl und stabilen Verbrauchern.",
                         "Rapidly changing charging conditions can affect the result. Repeat the test with engine speed and electrical loads as stable as possible.",
+                    ),
+                )
+                Text(
+                    tr(
+                        "Der Test bewertet ausschließlich die gemessenen Ladespannungen. Er ersetzt keine Prüfung von Ladestrom, Wechselspannungsanteil, Verkabelung oder Herstellervorgaben.",
+                        "The test evaluates measured charging voltages only. It does not replace checks of charging current, voltage ripple, wiring or manufacturer specifications.",
                     ),
                 )
                 Text(
