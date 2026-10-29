@@ -1,5 +1,8 @@
 package de.batterymonitor.app
 
+import de.batterymonitor.app.protocol.ChargeTestInfo
+import java.util.Locale
+
 internal const val CHARGE_STAGE2_SECONDS = 8
 internal const val CHARGE_PRECHECK_MAX_AGE_MILLIS = 10_000L
 internal const val CHARGE_HIGH_LIMIT_V = 14.7f
@@ -41,4 +44,27 @@ internal fun chargePrecheckNeedsWarning(
 ): Boolean {
     if (liveStatus != 4 || liveReceivedAtMillis == null) return true
     return nowMillis - liveReceivedAtMillis !in 0L..CHARGE_PRECHECK_MAX_AGE_MILLIS
+}
+
+/** One row for the most recent completed test of the selected device. */
+internal fun chargeTestCsv(address: String, measuredAtMillis: Long, result: ChargeTestInfo): String {
+    val evaluation = evaluateChargeVoltages(result.idleVoltage, result.highVoltage)
+    return buildString {
+        appendLine("measured_at_ms,device_address,idle_voltage_v,high_rpm_voltage_v,status,idle_rating,high_rpm_rating,overall_rating,raw_hex")
+        appendLine(
+            String.format(
+                Locale.US,
+                "%d,%s,%.2f,%.2f,%d,%s,%s,%s,%s",
+                measuredAtMillis,
+                address,
+                result.idleVoltage,
+                result.highVoltage,
+                result.status,
+                evaluation.idle.name,
+                evaluation.highRpm.name,
+                evaluation.overall.name,
+                result.rawHex,
+            ),
+        )
+    }
 }
