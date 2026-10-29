@@ -886,7 +886,7 @@ class BatteryMonitorBleClient(private val context: Context) {
                 }
 
                 val service: BluetoothGattService = g.getService(SERVICE_UUID) ?: run {
-                    failConnection("Kein BM2 FFF0-Service gefunden")
+                    failConnection("Erforderlicher FFF0-Service nicht gefunden")
                     return@dispatchGatt
                 }
                 writeCharacteristic = service.getCharacteristic(WRITE_UUID)
@@ -1488,7 +1488,7 @@ class BatteryMonitorBleClient(private val context: Context) {
                 @Suppress("DEPRECATION") g.writeDescriptor(d)
             }
         }.getOrDefault(false)
-        if (!started) failConnection("BM2-Benachrichtigungen konnten nicht aktiviert werden")
+        if (!started) failConnection("Benachrichtigungen konnten nicht aktiviert werden")
     }
 
     @SuppressLint("MissingPermission")
