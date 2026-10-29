@@ -76,6 +76,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private var autoHistoryManual = false
     private val _historyManualSync = MutableStateFlow(HistoryManualSyncPhase.IDLE)
     internal val historyManualSync = _historyManualSync.asStateFlow()
+    private val _historySyncSessionActive = MutableStateFlow(false)
+    internal val historySyncSessionActive = _historySyncSessionActive.asStateFlow()
     private var autoHistoryTimer: Job? = null
     private var autoHistoryFinish: Job? = null
 
@@ -437,6 +439,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun beginHistorySession(address: String, snapshot: BatteryMonitorState, manual: Boolean) {
+        _historySyncSessionActive.value = true
         autoHistoryAddress = address
         autoHistoryOwnsConnection = !snapshot.connected
         autoHistoryReadStarted = false
@@ -510,6 +513,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 if (successful) HistoryManualSyncPhase.SUCCESS else HistoryManualSyncPhase.ERROR
         }
         autoHistoryAddress = null
+        _historySyncSessionActive.value = false
         autoHistoryOwnsConnection = false
         autoHistoryReadStarted = false
         autoHistoryManual = false
