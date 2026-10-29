@@ -74,6 +74,7 @@ class BackgroundScanReceiver : BroadcastReceiver() {
     companion object {
         const val PREFS = "batterymonitor_background"
         const val KEY_SNAPSHOT_REVISION = "snapshot_revision"
+        const val KEY_HISTORY_SYNC_REVISION = "history_sync_revision"
         // Notification freshness policy, not an assumed BM2 advertising interval.
         private const val MAX_ALERT_DELAY_MS = 30_000L
 
