@@ -49,7 +49,10 @@ class HistoryAutoSyncService : Service() {
         }
         val selected = getSharedPreferences("batterymonitor_user", MODE_PRIVATE)
             .getString("preferred_device_address", null)
-        if (!address.equals(selected, true) || !HistorySyncPreferences.isActive(this, address)) {
+        if (!address.equals(selected, true) ||
+            HistorySyncPreferences.configuration(this).mode == de.batterymonitor.app.HistorySyncMode.NEVER ||
+            !HistorySyncPreferences.isActive(this, address)
+        ) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -142,7 +145,11 @@ class HistoryAutoSyncService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Battery Monitor")
-            .setContentText("History wird über Bluetooth aktualisiert")
+            .setContentText(
+                if (java.util.Locale.getDefault().language.equals("de", true)) {
+                    "History wird über Bluetooth aktualisiert"
+                } else "Updating history via Bluetooth",
+            )
             .setOngoing(true)
             .setContentIntent(open)
             .build()
