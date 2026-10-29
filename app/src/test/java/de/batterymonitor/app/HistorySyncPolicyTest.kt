@@ -25,18 +25,49 @@ class HistorySyncPolicyTest {
         }
     }
 
-    @Test fun alwaysStartsOnArrivalButRateLimitsContinuousPresence() {
+    @Test fun alwaysReadsOnArrivalButNotEveryFifteenMinutes() {
         assertEquals(
             HistorySyncReason.REACHABLE,
-            historySyncReason(HistorySyncMode.ALWAYS, now, null, null, now - 10_000,
+            historySyncReason(HistorySyncMode.ALWAYS, now, null, null, now - 25L * 60L * 60_000L,
                 charging = false, pendingChargeStart = false, pendingChargeEnd = false, safetyEnabled = false),
         )
-        assertNull(historySyncReason(HistorySyncMode.ALWAYS, now, now - 10_000, now - 5 * 60_000L, null,
+        assertNull(historySyncReason(HistorySyncMode.ALWAYS, now, null, null, now - 10_000L,
+            charging = false, pendingChargeStart = false, pendingChargeEnd = false, safetyEnabled = false))
+        assertNull(historySyncReason(HistorySyncMode.ALWAYS, now, now - 10_000L, now - 16L * 60_000L, null,
             charging = false, pendingChargeStart = false, pendingChargeEnd = false, safetyEnabled = false))
         assertEquals(
             HistorySyncReason.REACHABLE,
-            historySyncReason(HistorySyncMode.ALWAYS, now, now - 10_000, now - 16 * 60_000L, null,
+            historySyncReason(HistorySyncMode.ALWAYS, now, now - 10_000L, now - 25L * 60L * 60_000L, null,
                 charging = false, pendingChargeStart = false, pendingChargeEnd = false, safetyEnabled = false),
+        )
+        assertEquals(
+            HistorySyncReason.REACHABLE,
+            historySyncReason(HistorySyncMode.ALWAYS, now, null, now - 16L * 60_000L, null,
+                charging = false, pendingChargeStart = false, pendingChargeEnd = false, safetyEnabled = false),
+        )
+    }
+
+    @Test fun failedAutomaticGattDoesNotRetryEveryMinute() {
+        assertNull(historySyncReason(
+            HistorySyncMode.CHARGING, now, now - 1_000L, now - 5L * 60_000L, null,
+            charging = false, pendingChargeStart = false, pendingChargeEnd = true, safetyEnabled = false,
+        ))
+        assertEquals(
+            HistorySyncReason.CHARGING_ENDED,
+            historySyncReason(
+                HistorySyncMode.CHARGING, now, now - 1_000L, now - 16L * 60_000L, null,
+                charging = false, pendingChargeStart = false, pendingChargeEnd = true, safetyEnabled = false,
+            ),
+        )
+        // A *successful* start-of-charging sync does not block the requested
+        // end-of-charging sync after the normal short safety interval.
+        assertEquals(
+            HistorySyncReason.CHARGING_ENDED,
+            historySyncReason(
+                HistorySyncMode.CHARGING, now, now - 1_000L,
+                now - 90_000L, now - 80_000L,
+                charging = false, pendingChargeStart = false, pendingChargeEnd = true, safetyEnabled = false,
+            ),
         )
     }
 
