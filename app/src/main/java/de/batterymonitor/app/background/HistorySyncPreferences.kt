@@ -105,12 +105,19 @@ internal object HistorySyncPreferences {
 
     /** Bounded process-independent lease prevents overlapping UI / service sessions. */
     @Synchronized
-    fun tryAcquire(context: Context, address: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
-        if (configuration(context).mode == HistorySyncMode.NEVER) return false
+    fun tryAcquire(
+        context: Context,
+        address: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        manual: Boolean = false,
+    ): Boolean {
+        // A user-triggered full download is allowed even in "Never" mode and
+        // does not have to wait for the automatic retry cooldown.
+        if (!manual && configuration(context).mode == HistorySyncMode.NEVER) return false
         val p = devicePrefs(context, address)
         if (p.getLong(KEY_LEASE, 0L) > nowMillis) return false
         val lastAttempt = p.getLong(KEY_ATTEMPT, 0L)
-        if (lastAttempt > 0L && nowMillis - lastAttempt in 0L until 60_000L) return false
+        if (!manual && lastAttempt > 0L && nowMillis - lastAttempt in 0L until 60_000L) return false
         p.edit()
             .putLong(KEY_ATTEMPT, nowMillis)
             .putLong(KEY_LEASE, nowMillis + LEASE_DURATION_MS)
