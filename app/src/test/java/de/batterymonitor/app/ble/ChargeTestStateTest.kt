@@ -25,6 +25,7 @@ class ChargeTestStateTest {
         )
         val after = before.withoutConnection("Getrennt")
         assertFalse(after.connected)
+        assertFalse(after.chargeSessionActive)
         assertEquals(0, after.chargePhase)
         assertEquals(lastResult, after.chargeTest)
         assertEquals(1_700_000_000_000L, after.chargeTestRecordedAtMillis)
