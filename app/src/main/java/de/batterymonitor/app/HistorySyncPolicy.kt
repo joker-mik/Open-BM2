@@ -22,6 +22,15 @@ internal enum class HistorySyncReason {
     BUFFER_SAFETY,
 }
 
+/** State of an explicitly requested complete history download. */
+internal enum class HistoryManualSyncPhase {
+    IDLE,
+    CONNECTING,
+    READING,
+    SUCCESS,
+    ERROR,
+}
+
 // The handbook specifies *up to* 35 days at 2-minute intervals; exact firmware
 // wrap and reserved slots have not been verified. This is an estimate, not a promise.
 internal const val HISTORY_ESTIMATED_CAPACITY_SAMPLES = 35 * 24 * 30 // 25,200
