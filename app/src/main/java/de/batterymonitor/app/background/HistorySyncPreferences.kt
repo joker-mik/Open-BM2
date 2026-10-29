@@ -136,6 +136,11 @@ internal object HistorySyncPreferences {
             .putBoolean(KEY_PENDING_END, false)
             .putString(KEY_LAST_OUTCOME, "success")
             .apply()
+        val shared = context.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)
+        shared.edit().putLong(
+            BackgroundScanReceiver.KEY_HISTORY_SYNC_REVISION,
+            maxOf(atMillis, shared.getLong(BackgroundScanReceiver.KEY_HISTORY_SYNC_REVISION, 0L) + 1),
+        ).apply()
     }
 
     @Synchronized
