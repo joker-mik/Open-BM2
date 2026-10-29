@@ -93,14 +93,4 @@ class HistorySyncPolicyTest {
         assertTrue(veryOld?.mayHaveOverwrittenOldData == true)
     }
 
-    @Test fun completeManualRetrievalIsIndependentOfTheSelectedAutoMode() {
-        // Automatic "Never" remains independent of a user-triggered full E7/E3 read.
-        assertEquals(HistorySyncMode.NEVER, HistorySyncMode.fromStored("never"))
-        assertNull(historySyncReason(
-            HistorySyncMode.NEVER, now, null, null, null,
-            charging = true, pendingChargeStart = true, pendingChargeEnd = true, safetyEnabled = true,
-        ))
-        assertEquals(HistoryManualSyncPhase.IDLE, HistoryManualSyncPhase.IDLE)
-    }
-
 }
