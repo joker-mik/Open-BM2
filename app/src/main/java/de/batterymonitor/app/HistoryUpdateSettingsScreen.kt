@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -208,12 +207,18 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
         }
 
         item {
-            Button(
-                onClick = vm::syncAllHistoryNow,
-                enabled = canStart,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(tr("Jetzt vollständig synchronisieren", "Sync all history now"))
+                Button(
+                    onClick = vm::syncAllHistoryNow,
+                    enabled = canStart,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(tr("Jetzt vollständig synchronisieren", "Sync all history now"))
+                }
+                HistoryInfoButton(german) { activeHelp = HistoryHelp.MANUAL }
             }
         }
         if (busy) {
