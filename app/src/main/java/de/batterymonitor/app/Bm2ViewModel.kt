@@ -863,6 +863,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun savePreferredDevice(address: String, bluetoothName: String) {
         val oldAddress = preferredAddress
+        if (!oldAddress.equals(address, ignoreCase = true)) {
+            if (autoHistoryManual && autoHistoryAddress != null) finishAutoHistorySync(false)
+            _historyManualSync.value = HistoryManualSyncPhase.IDLE
+        }
         val saved = _knownDevices.value.firstOrNull { it.address.equals(address, true) }
         val editor = prefs.edit()
             .putString(KEY_DEVICE_ADDRESS, address)
