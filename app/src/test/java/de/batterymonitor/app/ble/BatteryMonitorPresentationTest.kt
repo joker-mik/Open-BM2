@@ -142,12 +142,25 @@ class BatteryMonitorPresentationTest {
     }
 
     @Test
+    fun onlyCustomBatteriesCompareTheCustomMode() {
+        val readback = BatteryTypeInfo(2, 2, 2, 2, "readback")
+        assertTrue(readback.matchesSelection(2, 1))
+        assertFalse(readback.matchesSelection(1, 1))
+        val custom = readback.copy(typeNormalized = 3)
+        assertFalse(custom.matchesSelection(3, 1))
+        assertTrue(custom.matchesSelection(3, 2))
+    }
+
+    @Test
     fun greenDotTurnsOffWhenBluetoothDisabledDespiteRecentTimestamp() {
         val broadcast = BatteryMonitorState().forDevice(address)
             .withAdvertisement(address, advertisement(), 1000L)
-            .copy(bluetoothAvailable = true)
+            .copy(bluetoothAvailable = true, blePermissionGranted = true)
         assertTrue(broadcast.hasRecentAdvertisement(address, 1500L))
         assertFalse(broadcast.copy(bluetoothAvailable = false).hasRecentAdvertisement(address, 1500L))
+        assertTrue(broadcast.hasRecentAdvertisement(address, 6000L))
+        assertFalse(broadcast.hasRecentAdvertisement(address, 6001L))
+        assertFalse(broadcast.copy(blePermissionGranted = false).hasRecentAdvertisement(address, 1500L))
         assertFalse(broadcast.hasRecentAdvertisement(otherAddress, 1500L))
         assertFalse(broadcast.hasRecentAdvertisement(address, 100_000L))
         assertFalse(broadcast.hasRecentAdvertisement(address, 500L))

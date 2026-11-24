@@ -28,11 +28,13 @@ fun BatteryMonitorState.latestMeasurement(address: String? = deviceAddress ?: ad
     } else latestAdvertisement
 }
 
+internal const val BROADCAST_INDICATOR_MS = 5_000L
+
 /** The green indicator means a *recent broadcast*, never just an old GATT timestamp.
  * Bluetooth must still be enabled, otherwise a cached advertising timestamp is misleading.
  */
-fun BatteryMonitorState.hasRecentAdvertisement(address: String?, nowMillis: Long, maxAgeMillis: Long = 90_000L): Boolean {
-    if (!bluetoothAvailable || address == null || !advertisementAddress.equals(address, ignoreCase = true)) return false
+fun BatteryMonitorState.hasRecentAdvertisement(address: String?, nowMillis: Long, maxAgeMillis: Long = BROADCAST_INDICATOR_MS): Boolean {
+    if (!bluetoothAvailable || !blePermissionGranted || address == null || !advertisementAddress.equals(address, ignoreCase = true)) return false
     val receivedAt = advertisementReceivedAtMillis ?: return false
     return nowMillis - receivedAt in 0L..maxAgeMillis
 }

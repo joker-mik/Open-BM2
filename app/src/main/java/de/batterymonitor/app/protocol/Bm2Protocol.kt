@@ -45,7 +45,10 @@ data class BatteryTypeInfo(
     val typeNormalized: Int,
     val customTypeNormalized: Int,
     val rawHex: String,
-)
+) {
+    fun matchesSelection(type: Int, customMode: Int): Boolean =
+        typeNormalized == type && (type != 3 || customTypeNormalized == customMode)
+}
 
 data class SocCurveInfo(
     val voltages: List<Float>,

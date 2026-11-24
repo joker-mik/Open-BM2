@@ -55,6 +55,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -86,6 +88,7 @@ import de.batterymonitor.app.ble.MeasurementSource
 import de.batterymonitor.app.ble.ScanDevice
 import de.batterymonitor.app.ble.latestBatteryType
 import de.batterymonitor.app.ble.latestMeasurement
+import de.batterymonitor.app.ble.BROADCAST_INDICATOR_MS
 import de.batterymonitor.app.ble.hasRecentAdvertisement
 import de.batterymonitor.app.ble.hasActiveGattConnection
 import de.batterymonitor.app.protocol.Bm2Protocol
@@ -242,7 +245,16 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                     actions = {
                         if (drawerPage == DrawerPage.NONE) {
                             val selected = vm.preferredAddress
-                            val broadcast = state.hasRecentAdvertisement(selected, System.currentTimeMillis())
+                            val receivedAt = state.advertisementReceivedAtMillis
+                            val receiving = state.hasRecentAdvertisement(selected, System.currentTimeMillis())
+                            val expiredAt by produceState<Long?>(null, selected, receivedAt) {
+                                if (receivedAt != null) {
+                                    delay((receivedAt + BROADCAST_INDICATOR_MS + 1L - System.currentTimeMillis())
+                                        .coerceIn(0L, BROADCAST_INDICATOR_MS + 1L))
+                                    value = receivedAt
+                                }
+                            }
+                            val broadcast = receiving && expiredAt != receivedAt
                             val gatt = state.hasActiveGattConnection(selected)
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp),

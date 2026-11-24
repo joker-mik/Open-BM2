@@ -609,11 +609,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         batterySaveJob = viewModelScope.launch {
             try {
                 val previousType = before.batteryType
-                if (previousType == null || previousType.typeNormalized != type || previousType.customTypeNormalized != custom) {
+                if (previousType?.matchesSelection(type, custom) != true) {
                     client.setBatteryType(type, custom)
                     val confirmed = awaitBatteryReadback(address, generation)
                     val confirmedType = confirmed.batteryType
-                    check(confirmedType != null && confirmedType.typeNormalized == type && confirmedType.customTypeNormalized == custom) {
+                    check(confirmedType?.matchesSelection(type, custom) == true) {
                         text("Das Modul hat den Batterietyp nicht bestätigt.", "The module did not confirm the battery type.")
                     }
                 }

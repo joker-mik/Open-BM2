@@ -139,6 +139,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var socCurvePart2: ByteArray? = null
     private var batteryConfigGeneration = 0L
     private var firmwareRequestGeneration = 0L
+    private var retriedBatteryTypeRead = false
     private var expectedBatteryType: Pair<Int, Int>? = null
     private var expectedSocCurve: List<Float>? = null
     private var awaitingBatteryReadback = false
@@ -550,6 +551,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     private fun beginBatteryConfig(status: String) {
+        retriedBatteryTypeRead = false
         socCurvePart1 = null
         socCurvePart2 = null
         expectedBatteryType = null
@@ -1023,7 +1025,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         Bm2Protocol.parseBatteryType(plain)?.let { typeInfo ->
             if (!awaitingBatteryReadback || !_state.value.batteryConfigLoading) return
             awaitingBatteryReadback = false
-            if (typeInfo.typeNormalized !in 1..3 || typeInfo.customTypeNormalized !in 1..2) {
+            if (typeInfo.typeNormalized !in 1..3 || (typeInfo.typeNormalized == 3 && typeInfo.customTypeNormalized !in 1..2)) {
                 failBatteryConfig("BM2 lieferte einen unbekannten Batterietyp")
                 return
             }
@@ -1034,7 +1036,20 @@ class BatteryMonitorBleClient(private val context: Context) {
             )
             persistBatteryType(typeInfo, receivedAtMillis)
             val expected = expectedBatteryType
-            if (expected != null && (typeInfo.typeNormalized != expected.first || typeInfo.customTypeNormalized != expected.second)) {
+            if (expected != null && !typeInfo.matchesSelection(expected.first, expected.second)) {
+                if (!retriedBatteryTypeRead) {
+                    retriedBatteryTypeRead = true
+                    val operation = batteryConfigGeneration
+                    val connection = _state.value.connectionGeneration
+                    handler.postDelayed({
+                        if (operation == batteryConfigGeneration && connection == _state.value.connectionGeneration &&
+                            _state.value.connected && _state.value.batteryConfigLoading) {
+                            awaitingBatteryReadback = true
+                            if (!send(Bm2Protocol.cmdBatteryType)) failBatteryConfig("Batterietyp konnte nicht zurückgelesen werden")
+                        }
+                    }, 1_000L)
+                    return
+                }
                 failBatteryConfig("Der zurückgelesene Batterietyp entspricht nicht der Änderung")
                 return
             }
