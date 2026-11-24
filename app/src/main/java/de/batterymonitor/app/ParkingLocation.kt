@@ -43,9 +43,16 @@ internal object ParkingLocation {
         if (observe(context, address, status, at)) capture(context, address, at) {}
     }
 
+    fun onDisconnect(context: Context, address: String, at: Long) {
+        val device = prefs(context, address)
+        if (at <= device.getLong("stop", 0L)) return
+        device.edit().putLong("stop", at).apply()
+        capture(context, address, at) {}
+    }
+
     fun coordinates(context: Context, address: String?): String? {
         val device = address?.let { prefs(context, it) } ?: return null
-        if (device.getLong("fix", -1) != device.getLong("stop", 0)) return null
+        // Keep the last successful fix available while a new one is pending or unavailable.
         return device.getString("coordinates", null)
     }
 

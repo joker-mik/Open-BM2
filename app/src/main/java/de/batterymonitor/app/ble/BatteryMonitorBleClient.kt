@@ -850,7 +850,17 @@ class BatteryMonitorBleClient(private val context: Context) {
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            val observedAt = System.currentTimeMillis()
             dispatchGatt(g) {
+                // closeGatt clears the active transport before deliberate disconnects.
+                if (newState == BluetoothProfile.STATE_DISCONNECTED && _state.value.connected &&
+                    hasBlePermissions() && runCatching { adapter?.isEnabled == true }.getOrDefault(false)
+                ) {
+                    val address = g.device.address
+                    val selected = context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
+                        .getString(KEY_PREFERRED_DEVICE_ADDRESS, null)
+                    if (address.equals(selected, true)) ParkingLocation.onDisconnect(context, address, observedAt)
+                }
                 when {
                     status != BluetoothGatt.GATT_SUCCESS -> failConnection("Verbindungsfehler ($status)")
                     newState == BluetoothProfile.STATE_CONNECTED -> {
