@@ -73,11 +73,22 @@ class DeviceMenuPresentationTest {
         assertNull(state.copy(blePermissionGranted = false).menuMeasurement(address, 2_001L))
     }
 
-    @Test fun nearbyBroadcastWithoutAConnectionShowsNoMeasurement() {
+    @Test fun freshBroadcastShowsValuesWithoutGattAndExpires() {
         val nearby = BatteryMonitorState(bluetoothAvailable = true, blePermissionGranted = true,
             advertisement = advertisement(), advertisementAddress = address, advertisementReceivedAtMillis = 1_000L)
         assertTrue(nearby.menuDevicePresent(address, 1_100L))
-        assertNull(nearby.menuMeasurement(address, 1_100L))
+        val shown = nearby.menuMeasurement(address, 1_100L)!!
+        assertEquals(12.3f, shown.voltage, 0.001f)
+        assertEquals(80, shown.soc)
+        assertEquals(MeasurementSource.ADVERTISEMENT, shown.source)
+        assertNull(nearby.menuMeasurement(address, 31_001L))
+        assertNull(nearby.menuMeasurement(other, 1_100L))
+        assertNull(nearby.copy(bluetoothAvailable = false).menuMeasurement(address, 1_100L))
+        val both = nearby.copy(connected = true, deviceAddress = address, liveGeneration = 0L,
+            live = LiveData(14.2f, 4, 100, 100, 0), liveReceivedAtMillis = 900L)
+        assertEquals(MeasurementSource.ADVERTISEMENT, both.menuMeasurement(address, 1_100L)?.source)
+        assertEquals(MeasurementSource.LIVE, both.copy(liveReceivedAtMillis = 1_050L)
+            .menuMeasurement(address, 1_100L)?.source)
     }
 
     @Test fun unknownBatteryTypeIsNotInventedAsLeadAcid() {

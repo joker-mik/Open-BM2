@@ -102,9 +102,10 @@ private fun DeviceMenuScreen(
     var permissionPending by remember { mutableStateOf(false) }
     var permissionDenied by remember { mutableStateOf(false) }
     // Timer makes reachability expire even when no more BLE packets arrive.
-    val now by produceState(System.currentTimeMillis()) {
+    val tick by produceState(System.currentTimeMillis()) {
         while (true) { value = System.currentTimeMillis(); delay(1_000L) }
     }
+    val now = remember(tick, state) { System.currentTimeMillis() }
     val results = state.devices.filter { wasDiscovered(it.address, state.discoveredDeviceAddresses) }
         .sortedWith(compareBy<ScanDevice> { it.name.lowercase(Locale.ROOT) }.thenBy { it.address })
     val measurement = preferred?.let { state.menuMeasurement(it, now) }
@@ -183,7 +184,7 @@ private fun DeviceMenuScreen(
                 address = device.address,
                 batteryType = device.advertisement?.batteryType?.takeIf { it in 1..3 } ?: type.takeIf { selected },
                 sample = sample,
-                present = state.menuDevicePresent(device.address, now),
+                present = stableMenuPresence(state, device.address, now),
                 radioEnabled = state.bluetoothAvailable && state.blePermissionGranted,
                 connected = state.connected && state.deviceAddress.equals(device.address, true),
                 selected = selected,
@@ -196,14 +197,15 @@ private fun DeviceMenuScreen(
             MenuMessage(tr("Noch kein Gerät gespeichert.", "No saved device."))
         } else {
             item(key = "saved-$preferred") {
+                val present = stableMenuPresence(state, preferred, now)
                 Card(colors = CardDefaults.cardColors(containerColor = MenuPanel), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         Text(displayName, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        PresenceLabel(state.menuDevicePresent(preferred, now), state.bluetoothAvailable && state.blePermissionGranted,
+                        PresenceLabel(present, state.bluetoothAvailable && state.blePermissionGranted,
                             state.connected && state.deviceAddress.equals(preferred, true), german)
                         Text(deviceBatteryTypeName(type, german), color = Color.LightGray, fontSize = 16.sp)
                         MeasurementRow(measurement, german)
-                        state.menuLastSeen(preferred)?.takeIf { !state.menuDevicePresent(preferred, now) }?.let {
+                        state.menuLastSeen(preferred)?.takeIf { !present }?.let {
                             Text("${tr("Zuletzt gesehen", "Last seen")}: ${menuDate(it)}", color = Color.Gray, fontSize = 12.sp)
                         }
                         OutlinedButton(onClick = {
@@ -227,7 +229,7 @@ private fun DeviceMenuScreen(
                     title = device.title, address = device.address,
                     batteryType = candidate?.advertisement?.batteryType,
                     sample = state.menuMeasurement(device.address, now),
-                    present = state.menuDevicePresent(device.address, now),
+                    present = stableMenuPresence(state, device.address, now),
                     radioEnabled = state.bluetoothAvailable && state.blePermissionGranted,
                     connected = state.connected && state.deviceAddress.equals(device.address, true),
                     selected = false, german = german,
@@ -247,6 +249,20 @@ private fun MenuMessage(text: String) {
     Card(colors = CardDefaults.cardColors(containerColor = MenuPanel), modifier = Modifier.fillMaxWidth()) {
         Text(text, modifier = Modifier.padding(18.dp), color = Color.LightGray, fontSize = 14.sp)
     }
+}
+
+@Composable
+private fun stableMenuPresence(state: BatteryMonitorState, address: String, now: Long): Boolean {
+    val enabled = state.bluetoothAvailable && state.blePermissionGranted
+    val observed = state.menuDevicePresent(address, now)
+    var shown by remember(address, enabled) { mutableStateOf(observed) }
+    LaunchedEffect(address, enabled, observed) {
+        if (observed != shown) {
+            delay(5_000L)
+            shown = observed
+        }
+    }
+    return shown
 }
 
 @Composable

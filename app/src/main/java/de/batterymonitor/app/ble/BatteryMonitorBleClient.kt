@@ -355,10 +355,6 @@ class BatteryMonitorBleClient(private val context: Context) {
                     )
                 }
             }, DISCOVERY_SCAN_TIMEOUT_MS)
-        } else {
-            handler.postDelayed({
-                if (discoveryScanGeneration == scanGeneration && _state.value.scanning) stopScan()
-            }, DISCOVERY_SCAN_TIMEOUT_MS)
         }
     }
 

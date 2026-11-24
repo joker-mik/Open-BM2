@@ -38,9 +38,19 @@ internal fun BatteryMonitorState.menuDevicePresent(address: String, nowMillis: L
 }
 
 internal fun BatteryMonitorState.menuMeasurement(address: String, nowMillis: Long): DisplayMeasurement? {
-    if (!blePermissionGranted || !hasActiveGattConnection(address) || liveGeneration != connectionGeneration) return null
-    val value = live ?: return null
-    val received = liveReceivedAtMillis ?: return null
-    if (received <= 0L || nowMillis - received !in 0L..DEVICE_PRESENCE_FRESHNESS_MS) return null
-    return DisplayMeasurement(value.voltage, value.soc, value.status, received, MeasurementSource.LIVE)
+    if (!bluetoothAvailable || !blePermissionGranted) return null
+    fun fresh(at: Long) = at > 0L && nowMillis - at in 0L..DEVICE_PRESENCE_FRESHNESS_MS
+    val candidate = devices.firstOrNull { it.address.equals(address, true) }
+    fun broadcast(value: de.batterymonitor.app.protocol.ReAdvertisement?, at: Long?): DisplayMeasurement? {
+        if (value == null || at == null || !fresh(at)) return null
+        return DisplayMeasurement(value.voltage, value.soc, value.status, at, MeasurementSource.ADVERTISEMENT)
+    }
+    val active = liveReceivedAtMillis?.takeIf {
+        hasActiveGattConnection(address) && liveGeneration == connectionGeneration && fresh(it)
+    }?.let { at -> live?.let { DisplayMeasurement(it.voltage, it.soc, it.status, at, MeasurementSource.LIVE) } }
+    return listOfNotNull(
+        active,
+        broadcast(advertisement.takeIf { advertisementAddress.equals(address, true) }, advertisementReceivedAtMillis),
+        broadcast(candidate?.advertisement, candidate?.advertisementReceivedAtMillis),
+    ).maxByOrNull { it.receivedAtMillis }
 }

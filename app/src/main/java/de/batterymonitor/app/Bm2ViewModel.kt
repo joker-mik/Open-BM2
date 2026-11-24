@@ -142,9 +142,15 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             var lastLiveAt = client.state.value.liveReceivedAtMillis
             var lastAdvertisementAt = client.state.value.advertisementReceivedAtMillis
             var transportActive = false
+            var discoveryBefore = false
             var connectedBefore = false
             client.state.collect { s ->
                 val activeNow = s.connected || s.connecting
+                if (discoveryBefore && !s.scanning && !activeNow && uiVisible &&
+                    s.bluetoothAvailable && s.blePermissionGranted && settingsPage == SettingsPage.NONE) {
+                    preferredAddress?.let { client.startScan(it, knownAddresses = knownAddresses()) }
+                }
+                discoveryBefore = s.discoveryScanning
                 if (!activeNow && transportActive) {
                     // A ptype-only connection may have been running when the
                     // settings page opened. Start its one real read connection
