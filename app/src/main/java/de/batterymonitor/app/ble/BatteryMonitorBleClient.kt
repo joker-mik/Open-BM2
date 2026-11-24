@@ -65,6 +65,7 @@ data class BatteryMonitorState(
     val advertisementReceivedAtMillis: Long? = null,
     val live: LiveData? = null,
     val liveReceivedAtMillis: Long? = null,
+    val liveGeneration: Long? = null,
     val firmware: FirmwareInfo? = null,
     val firmwareReceivedAtMillis: Long? = null,
     val firmwareLoading: Boolean = false,
@@ -952,7 +953,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         _state.value = _state.value.copy(lastSeenAtMillis = maxOf(_state.value.lastSeenAtMillis ?: 0L, receivedAtMillis))
         Bm2Protocol.parseLive(plain)?.takeIf { it.soc in 0..100 && it.voltage.isFinite() }?.let {
             if (receivedAtMillis > (_state.value.liveReceivedAtMillis ?: 0L)) {
-                _state.value = _state.value.copy(live = it, liveReceivedAtMillis = receivedAtMillis, statusText = if (_state.value.chargePhase != 0 || historyMode || crankMode) _state.value.statusText else "Livedaten empfangen")
+                _state.value = _state.value.copy(live = it, liveReceivedAtMillis = receivedAtMillis, liveGeneration = _state.value.connectionGeneration, statusText = if (_state.value.chargePhase != 0 || historyMode || crankMode) _state.value.statusText else "Livedaten empfangen")
                 persistLive(it, receivedAtMillis)
             }
             return
@@ -1495,6 +1496,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         if (!value.voltage.isFinite() || value.soc !in 0..100) return
         _state.value = _state.value.copy(
             live = value,
+            liveGeneration = null,
             liveReceivedAtMillis = receivedAt,
             lastSeenAtMillis = maxOf(_state.value.lastSeenAtMillis ?: 0L, receivedAt),
         )
