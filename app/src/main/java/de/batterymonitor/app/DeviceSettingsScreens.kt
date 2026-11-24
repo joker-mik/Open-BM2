@@ -202,9 +202,10 @@ private fun DeviceMenuScreen(
                     Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         Text(displayName, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         PresenceLabel(present, state.bluetoothAvailable && state.blePermissionGranted,
-                            state.connected && state.deviceAddress.equals(preferred, true), german)
+                            state.connected && state.deviceAddress.equals(preferred, true), german,
+                            connecting = state.connecting && state.deviceAddress.equals(preferred, true))
                         Text(deviceBatteryTypeName(type, german), color = Color.LightGray, fontSize = 16.sp)
-                        MeasurementRow(measurement.takeIf { present }, german)
+                        MeasurementRow(measurement, german)
                         state.menuLastSeen(preferred)?.takeIf { !present }?.let {
                             Text("${tr("Zuletzt gesehen", "Last seen")}: ${menuDate(it)}", color = Color.Gray, fontSize = 12.sp)
                         }
@@ -264,9 +265,10 @@ private fun stableMenuPresence(state: BatteryMonitorState, address: String, now:
 }
 
 @Composable
-private fun PresenceLabel(present: Boolean, radioEnabled: Boolean, connected: Boolean, german: Boolean) {
+private fun PresenceLabel(present: Boolean, radioEnabled: Boolean, connected: Boolean, german: Boolean, connecting: Boolean = false) {
     val label = when {
         !radioEnabled -> if (german) "Nicht erreichbar · Bluetooth aus / Zugriff fehlt" else "Unavailable · Bluetooth off / permission missing"
+        connecting -> if (german) "Verbindung wird aufgebaut …" else "Connecting …"
         connected && present -> if (german) "Erreichbar · GATT verbunden" else "Available · GATT connected"
         present -> if (german) "In der Nähe · kürzlich empfangen" else "Nearby · recently received"
         else -> if (german) "Zurzeit nicht erreichbar" else "Currently unavailable"
@@ -298,7 +300,7 @@ private fun DeviceSummaryCard(
             PresenceLabel(present, radioEnabled, connected, german)
             Text(address, color = Color.Gray, fontSize = 12.sp)
             Text(deviceBatteryTypeName(batteryType, german), color = Color.LightGray, fontSize = 14.sp)
-            MeasurementRow(sample.takeIf { present }, german)
+            MeasurementRow(sample, german)
             if (select != null) OutlinedButton(onClick = select, modifier = Modifier.fillMaxWidth()) {
                 Text(if (german) "Auswählen" else "Select")
             }
@@ -321,7 +323,7 @@ private fun DeviceDetailsContent(
     val batteryType = state.latestBatteryType(address) ?: vm.preferredBatteryType
     val saving by vm.batterySaveInProgress.collectAsState()
     var confirmDelete by rememberSaveable(address) { mutableStateOf(false) }
-    var requestedRefresh by rememberSaveable(address) { mutableStateOf(false) }
+    var refreshStartedAt by rememberSaveable(address) { mutableStateOf<Long?>(null) }
     val reading = sameDevice && (state.connecting || state.firmwareLoading)
 
     Card(colors = CardDefaults.cardColors(containerColor = MenuPanel), modifier = Modifier.fillMaxWidth()) {
@@ -345,14 +347,16 @@ private fun DeviceDetailsContent(
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(if (state.connecting) tr("Verbindung wird aufgebaut …", "Connecting …")
                     else tr("Geräteinformationen werden gelesen …", "Reading device information …"), color = Color.LightGray, fontSize = 12.sp)
-            } else if (requestedRefresh && sameDevice && !state.connected) {
+            }
+            if (refreshStartedAt?.let { it > (state.firmwareReceivedAtMillis ?: 0L) } == true &&
+                sameDevice && !state.connected && !reading && state.firmwareError == null) {
                 Text(tr("Keine Verbindung.", "No connection."), color = MenuWarn, fontSize = 12.sp)
             }
             state.firmwareError?.takeIf { sameDevice }?.let {
                 Text(if (german) it else "Device information could not be refreshed.", color = MenuWarn, fontSize = 12.sp)
             }
             OutlinedButton(
-                onClick = { requestedRefresh = true; vm.onDeviceInfoOpened() },
+                onClick = { refreshStartedAt = System.currentTimeMillis(); vm.onDeviceInfoOpened() },
                 enabled = !reading && !saving && !state.discoveryScanning && state.bluetoothAvailable && state.blePermissionGranted,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(tr("Geräteinformationen aktualisieren", "Refresh device information")) }

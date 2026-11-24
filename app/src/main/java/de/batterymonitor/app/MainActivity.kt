@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -243,7 +245,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                         }
                     },
                     actions = {
-                        if (drawerPage == DrawerPage.NONE) {
+                        if (drawerPage in listOf(DrawerPage.NONE, DrawerPage.SETTINGS, DrawerPage.DEVICE_INFO)) {
                             val selected = vm.preferredAddress
                             val receivedAt = state.advertisementReceivedAtMillis
                             val receiving = state.hasRecentAdvertisement(selected, System.currentTimeMillis())
@@ -262,7 +264,9 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text("●", color = if (broadcast) Good else Color.DarkGray, fontSize = 23.sp)
-                                Text("●", color = if (gatt) Accent else Color.DarkGray, fontSize = 23.sp)
+                                if (state.connecting && state.deviceAddress.equals(selected, true)) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Accent)
+                                } else Text("●", color = if (gatt) Accent else Color.DarkGray, fontSize = 23.sp)
                             }
                         }
                     },
@@ -516,21 +520,26 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
 
 @Composable
 private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String) {
-    Box(Modifier.fillMaxWidth().height(246.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(228.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        val diameter = minOf(270.dp, (maxWidth - 48.dp).coerceAtLeast(1.dp))
+        // The 270-degree arc ends above the bottom of its bounding circle.
+        val arcHeight = diameter * 0.8535534f + 18.dp * 0.1464466f
+        Canvas(Modifier.width(diameter).height(arcHeight)) {
             val stroke = 18.dp.toPx()
             val inset = stroke / 2f
-            val arcSize = Size(size.width - stroke, size.height - stroke)
+            val arcSize = Size(size.width - stroke, size.width - stroke)
             val topLeft = Offset(inset, inset)
             drawArc(Panel2, 135f, 270f, false, topLeft, arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round))
             if (soc != null) drawArc(Good, 135f, 270f * soc.coerceIn(0, 100) / 100f, false, topLeft, arcSize,
                 style = Stroke(width = stroke, cap = StrokeCap.Round))
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(voltage?.let { "%.2f V".format(Locale.US, it) } ?: "--.-- V", fontSize = 33.sp, fontWeight = FontWeight.Bold)
-            Text(soc?.let { "$it % · SOC" } ?: "-- % · SOC", fontSize = 24.sp,
-                color = Good, fontWeight = FontWeight.Bold)
-            Text(batteryType, fontSize = 13.sp, color = Color.LightGray)
+        Box(Modifier.height(arcHeight).padding(top = diameter - arcHeight), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(voltage?.let { "%.2f V".format(Locale.US, it) } ?: "--.-- V", fontSize = 33.sp, fontWeight = FontWeight.Bold)
+                Text(soc?.let { "$it % · SOC" } ?: "-- % · SOC", fontSize = 24.sp,
+                    color = Good, fontWeight = FontWeight.Bold)
+                Text(batteryType, fontSize = 13.sp, color = Color.LightGray)
+            }
         }
     }
 }

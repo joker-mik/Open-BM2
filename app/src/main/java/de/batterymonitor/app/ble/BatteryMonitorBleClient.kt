@@ -392,7 +392,9 @@ class BatteryMonitorBleClient(private val context: Context) {
         refreshBluetoothAvailability()
         if (!_state.value.blePermissionGranted || !_state.value.bluetoothAvailable) return
         if ((_state.value.connected || _state.value.connecting) && _state.value.deviceAddress.equals(device.address, true)) return
-        stopScan(); closeGatt()
+        // Keep the selected device's filtered scan alive during the GATT handover.
+        if (!scanTargetAddress.equals(device.address, ignoreCase = true)) stopScan()
+        closeGatt()
         identifyPtypeOnly = false
         val historyBelongsToDevice = prefs.getString(KEY_HISTORY_ADDRESS, null)?.equals(device.address, ignoreCase = true) == true
         val old = _state.value.forDevice(device.address, device.name)
@@ -485,9 +487,9 @@ class BatteryMonitorBleClient(private val context: Context) {
         }, SETTINGS_TIMEOUT_MS)
     }
 
-    fun readFirmwareIfNeeded(): Boolean {
+    fun readFirmwareIfNeeded(force: Boolean = false): Boolean {
         val current = _state.value
-        if ((current.firmwareFresh && current.firmware != null && current.historyCount != null) || current.firmwareLoading) return true
+        if ((!force && current.firmwareFresh && current.firmware != null && current.historyCount != null) || current.firmwareLoading) return true
         if (!canStartOperation()) return false
         readFirmware()
         // An accepted attempt can fail synchronously while sending. Its error

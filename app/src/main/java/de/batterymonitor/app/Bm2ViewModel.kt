@@ -170,6 +170,12 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 connectedBefore = s.connected
                 advanceAutoHistorySync(s)
                 refreshSettingsIfNeeded(s)
+                if (settingsPage == SettingsPage.DEVICE_INFO && settingsConnectionOwned &&
+                    settingsReadGeneration == s.connectionGeneration && s.connected &&
+                    !state.value.firmwareLoading && (s.firmwareFresh || s.firmwareError != null)) {
+                    settingsConnectionOwned = false
+                    disconnect()
+                }
 
                 cachePreferredMetadata(s)
                 val sample = s.latestMeasurement(preferredAddress)
@@ -540,7 +546,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         settingsPage = page
         settingsConnectionAttempted = false
         settingsReadGeneration = null
-        settingsConnectionOwned = !state.value.connected && !state.value.connecting
+        settingsConnectionOwned = settingsConnectionOwned || (!state.value.connected && !state.value.connecting)
         if (page == SettingsPage.BATTERY) _batterySaveError.value = null
         startSettingsConnectionIfNeeded()
         refreshSettingsIfNeeded(state.value)
@@ -569,7 +575,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         if (settingsReadGeneration == snapshot.connectionGeneration || _batterySaveInProgress.value) return
         if (snapshot.historyLoading || snapshot.crankLoading || snapshot.chargeSessionActive || snapshot.chargePhase != 0 || snapshot.firmwareLoading || snapshot.batteryConfigLoading) return
         val accepted = when (settingsPage) {
-            SettingsPage.DEVICE_INFO -> client.readFirmwareIfNeeded()
+            SettingsPage.DEVICE_INFO -> client.readFirmwareIfNeeded(force = true)
             SettingsPage.BATTERY -> client.readBatteryConfigIfNeeded()
             SettingsPage.NONE -> false
         }
