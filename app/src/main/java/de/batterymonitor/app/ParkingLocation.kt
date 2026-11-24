@@ -1,6 +1,7 @@
 package de.batterymonitor.app
 
 import android.annotation.SuppressLint
+import android.content.SharedPreferences
 import android.content.Context
 import android.location.Location
 import android.location.LocationListener
@@ -9,6 +10,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
 import java.util.Locale
 
 private const val FRESH_MS = 30_000L
@@ -48,6 +51,17 @@ internal object ParkingLocation {
         if (at <= device.getLong("stop", 0L)) return
         device.edit().putLong("stop", at).apply()
         capture(context, address, at) {}
+    }
+
+    fun savedAt(context: Context, address: String) = callbackFlow<Long?> {
+        val device = prefs(context, address)
+        fun publish() { trySend(device.getLong("fix", 0L).takeIf { it > 0L }) }
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "fix" || key == null) publish()
+        }
+        device.registerOnSharedPreferenceChangeListener(listener)
+        publish()
+        awaitClose { device.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     fun coordinates(context: Context, address: String?): String? {
