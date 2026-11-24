@@ -75,6 +75,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -520,6 +523,13 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
 
 @Composable
 private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String) {
+    val fraction = soc?.coerceIn(0, 100)?.div(100f)
+    val yellow = Color(0xFFFFCA28)
+    val socColor = when {
+        fraction == null -> Color.LightGray
+        fraction <= 0.5f -> lerp(Bad, yellow, fraction * 2f)
+        else -> lerp(yellow, Good, (fraction - 0.5f) * 2f)
+    }
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         val diameter = minOf(270.dp, (maxWidth - 48.dp).coerceAtLeast(1.dp))
         // The 270-degree arc ends above the bottom of its bounding circle.
@@ -530,14 +540,24 @@ private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String) {
             val arcSize = Size(size.width - stroke, size.width - stroke)
             val topLeft = Offset(inset, inset)
             drawArc(Panel2, 135f, 270f, false, topLeft, arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round))
-            if (soc != null) drawArc(Good, 135f, 270f * soc.coerceIn(0, 100) / 100f, false, topLeft, arcSize,
-                style = Stroke(width = stroke, cap = StrokeCap.Round))
+            if (fraction != null && fraction > 0f) {
+                val pivot = Offset(size.width / 2f, size.width / 2f)
+                // The visible 270° span occupies three quarters of the sweep gradient.
+                val gradient = Brush.sweepGradient(
+                    0f to Bad, 0.375f to yellow, 0.75f to Good, 0.875f to Good, 0.98f to Bad, 1f to Bad,
+                    center = pivot,
+                )
+                rotate(135f, pivot) {
+                    drawArc(gradient, 0f, 270f * fraction, false, topLeft, arcSize,
+                        style = Stroke(width = stroke, cap = StrokeCap.Round))
+                }
+            }
         }
         Box(Modifier.height(arcHeight).padding(top = diameter - arcHeight), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(voltage?.let { "%.2f V".format(Locale.US, it) } ?: "--.-- V", fontSize = 33.sp, fontWeight = FontWeight.Bold)
                 Text(soc?.let { "$it % · SOC" } ?: "-- % · SOC", fontSize = 24.sp,
-                    color = Good, fontWeight = FontWeight.Bold)
+                    color = socColor, fontWeight = FontWeight.Bold)
                 Text(batteryType, fontSize = 13.sp, color = Color.LightGray)
             }
         }
