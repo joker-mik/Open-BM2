@@ -483,11 +483,10 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Text("${tr("Letzte Messung", "Last measurement")}: ${updatedAt?.let(::formatDate) ?: "–"}", color = Color.LightGray, fontSize = 12.sp)
-        BatteryGauge(
-            voltage = voltage,
-            soc = soc,
-            batteryType = batteryType?.let { batteryTypeName(it, german) } ?: tr("Blei-Säure", "Lead-acid"),
-        )
+        Box(Modifier.fillMaxWidth()) {
+            BatteryGauge(voltage, soc, batteryType?.let { batteryTypeName(it, german) } ?: tr("Blei-Säure", "Lead-acid"))
+            ParkingButton(preferred, german, Modifier.align(Alignment.TopEnd))
+        }
         Text(
             overviewStatusName(status, german),
             modifier = Modifier.fillMaxWidth().padding(top = 2.dp),

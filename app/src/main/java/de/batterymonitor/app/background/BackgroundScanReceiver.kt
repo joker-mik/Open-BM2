@@ -1,5 +1,6 @@
 package de.batterymonitor.app.background
 
+import de.batterymonitor.app.ParkingLocation
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanResult
 import android.content.BroadcastReceiver
@@ -44,6 +45,7 @@ class BackgroundScanReceiver : BroadcastReceiver() {
         val now = System.currentTimeMillis()
         val elapsedNanos = SystemClock.elapsedRealtimeNanos()
 
+        var parkedAt: Long? = null
         for (result in results.sortedBy { it.timestampNanos }) {
             // Permission may have been revoked after the OS queued this intent.
             val address = runCatching { result.device.address.uppercase(Locale.ROOT) }.getOrNull() ?: continue
@@ -56,6 +58,7 @@ class BackgroundScanReceiver : BroadcastReceiver() {
             // Keep every known device's data, but notifications remain scoped to
             // the selected monitor. A delayed batch must not raise a fresh alarm.
             if (!address.equals(preferred, ignoreCase = true) || now - observedAt > MAX_ALERT_DELAY_MS) continue
+            if (ParkingLocation.observe(context, address, adv.status, observedAt)) parkedAt = observedAt
             // The existing passive broadcast/alert path remains active in every
             // mode. Auto GATT is exclusively for the selected device and only
             // from fresh, ordered observations; foreground UI owns its own path.
@@ -68,6 +71,10 @@ class BackgroundScanReceiver : BroadcastReceiver() {
                 }
             }
             BackgroundAlertEvaluator.evaluate(context, adv.voltage, adv.soc, adv.status, adv.savedCrankVoltage, adv.crankStatus, observedAt)
+        }
+        if (preferred != null) parkedAt?.let { time ->
+            val pending = goAsync()
+            ParkingLocation.capture(context, preferred, time) { pending.finish() }
         }
     }
 

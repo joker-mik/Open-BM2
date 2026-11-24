@@ -1,6 +1,7 @@
 package de.batterymonitor.app.ble
 
 import android.Manifest
+import de.batterymonitor.app.ParkingLocation
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -215,6 +216,9 @@ class BatteryMonitorBleClient(private val context: Context) {
         // the name (or an undecodable packet). This prevents the card from
         // flickering between "battery type known" and "unknown".
         val receivedAt = scanObservationTimeMillis(result.timestampNanos, SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
+        if (acceptedAdv != null && device.address.equals(selectedAddress, true)) {
+            ParkingLocation.onSample(context, device.address, acceptedAdv.status, receivedAt)
+        }
         val addressKey = device.address.uppercase(java.util.Locale.ROOT)
         val lastAdvertisementAt = old.deviceAdvertisementReceivedAtMillis[addressKey] ?: 0L
         val stableAdv = if (adv != null && receivedAt > lastAdvertisementAt) adv else existing?.advertisement ?: adv
@@ -954,6 +958,12 @@ class BatteryMonitorBleClient(private val context: Context) {
         Bm2Protocol.parseLive(plain)?.takeIf { it.soc in 0..100 && it.voltage.isFinite() }?.let {
             if (receivedAtMillis > (_state.value.liveReceivedAtMillis ?: 0L)) {
                 _state.value = _state.value.copy(live = it, liveReceivedAtMillis = receivedAtMillis, liveGeneration = _state.value.connectionGeneration, statusText = if (_state.value.chargePhase != 0 || historyMode || crankMode) _state.value.statusText else "Livedaten empfangen")
+                _state.value.deviceAddress?.let { address ->
+                    if (address.equals(context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
+                            .getString(KEY_PREFERRED_DEVICE_ADDRESS, null), true)) {
+                        ParkingLocation.onSample(context, address, it.status, receivedAtMillis)
+                    }
+                }
                 persistLive(it, receivedAtMillis)
             }
             return
