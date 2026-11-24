@@ -56,6 +56,7 @@ data class BatteryMonitorState(
     val devices: List<ScanDevice> = emptyList(),
     val scanResultCount: Int = 0,
     val scanBm2Count: Int = 0,
+    val disconnectedAtByAddress: Map<String, Long> = emptyMap(),
     val deviceLastSeenAtMillis: Map<String, Long> = emptyMap(),
     val deviceAdvertisementReceivedAtMillis: Map<String, Long> = emptyMap(),
     val lastSeenAtMillis: Long? = null,

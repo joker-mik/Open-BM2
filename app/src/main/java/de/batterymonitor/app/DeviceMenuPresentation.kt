@@ -6,7 +6,7 @@ import de.batterymonitor.app.ble.MeasurementSource
 import de.batterymonitor.app.ble.hasActiveGattConnection
 import java.util.Locale
 
-internal const val DEVICE_PRESENCE_FRESHNESS_MS = 30_000L
+import de.batterymonitor.app.ble.BROADCAST_INDICATOR_MS
 
 /** OEM-style identifier derived from the MAC, not a separately read serial register. */
 internal fun deviceSerialNumber(address: String?): String? {
@@ -27,19 +27,23 @@ internal fun wasDiscovered(address: String, addresses: Set<String>): Boolean =
 internal fun BatteryMonitorState.menuLastSeen(address: String): Long? = listOfNotNull(
     deviceLastSeenAtMillis.entries.firstOrNull { it.key.equals(address, true) }?.value,
     lastSeenAtMillis.takeIf { deviceAddress.equals(address, true) },
+    liveReceivedAtMillis.takeIf { connected && liveGeneration == connectionGeneration && deviceAddress.equals(address, true) },
     advertisementReceivedAtMillis.takeIf { advertisementAddress.equals(address, true) },
 ).filter { it > 0L }.maxOrNull()
 
 internal fun BatteryMonitorState.menuDevicePresent(address: String, nowMillis: Long): Boolean {
     if (!bluetoothAvailable || !blePermissionGranted) return false
-    if (connected && deviceAddress.equals(address, ignoreCase = true)) return true
     val seen = menuLastSeen(address) ?: return false
-    return nowMillis - seen in 0L..DEVICE_PRESENCE_FRESHNESS_MS
+    return freshMenuPacket(address, seen, nowMillis)
 }
+
+private fun BatteryMonitorState.freshMenuPacket(address: String, at: Long, nowMillis: Long): Boolean =
+    at > (disconnectedAtByAddress[address.uppercase(Locale.ROOT)] ?: 0L) &&
+        nowMillis - at in 0L..BROADCAST_INDICATOR_MS
 
 internal fun BatteryMonitorState.menuMeasurement(address: String, nowMillis: Long): DisplayMeasurement? {
     if (!bluetoothAvailable || !blePermissionGranted) return null
-    fun fresh(at: Long) = at > 0L && nowMillis - at in 0L..DEVICE_PRESENCE_FRESHNESS_MS
+    fun fresh(at: Long) = freshMenuPacket(address, at, nowMillis)
     val candidate = devices.firstOrNull { it.address.equals(address, true) }
     fun broadcast(value: de.batterymonitor.app.protocol.ReAdvertisement?, at: Long?): DisplayMeasurement? {
         if (value == null || at == null || !fresh(at)) return null

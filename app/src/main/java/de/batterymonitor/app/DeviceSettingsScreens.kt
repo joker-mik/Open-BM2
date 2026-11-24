@@ -204,7 +204,7 @@ private fun DeviceMenuScreen(
                         PresenceLabel(present, state.bluetoothAvailable && state.blePermissionGranted,
                             state.connected && state.deviceAddress.equals(preferred, true), german)
                         Text(deviceBatteryTypeName(type, german), color = Color.LightGray, fontSize = 16.sp)
-                        MeasurementRow(measurement, german)
+                        MeasurementRow(measurement.takeIf { present }, german)
                         state.menuLastSeen(preferred)?.takeIf { !present }?.let {
                             Text("${tr("Zuletzt gesehen", "Last seen")}: ${menuDate(it)}", color = Color.Gray, fontSize = 12.sp)
                         }
@@ -257,19 +257,17 @@ private fun stableMenuPresence(state: BatteryMonitorState, address: String, now:
     val observed = state.menuDevicePresent(address, now)
     var shown by remember(address, enabled) { mutableStateOf(observed) }
     LaunchedEffect(address, enabled, observed) {
-        if (observed != shown) {
-            delay(5_000L)
-            shown = observed
-        }
+        if (observed && !shown) delay(5_000L)
+        shown = observed
     }
-    return shown
+    return observed && shown
 }
 
 @Composable
 private fun PresenceLabel(present: Boolean, radioEnabled: Boolean, connected: Boolean, german: Boolean) {
     val label = when {
         !radioEnabled -> if (german) "Nicht erreichbar · Bluetooth aus / Zugriff fehlt" else "Unavailable · Bluetooth off / permission missing"
-        connected -> if (german) "Erreichbar · GATT verbunden" else "Available · GATT connected"
+        connected && present -> if (german) "Erreichbar · GATT verbunden" else "Available · GATT connected"
         present -> if (german) "In der Nähe · kürzlich empfangen" else "Nearby · recently received"
         else -> if (german) "Zurzeit nicht erreichbar" else "Currently unavailable"
     }
@@ -300,7 +298,7 @@ private fun DeviceSummaryCard(
             PresenceLabel(present, radioEnabled, connected, german)
             Text(address, color = Color.Gray, fontSize = 12.sp)
             Text(deviceBatteryTypeName(batteryType, german), color = Color.LightGray, fontSize = 14.sp)
-            MeasurementRow(sample, german)
+            MeasurementRow(sample.takeIf { present }, german)
             if (select != null) OutlinedButton(onClick = select, modifier = Modifier.fillMaxWidth()) {
                 Text(if (german) "Auswählen" else "Select")
             }

@@ -2,6 +2,7 @@ package de.batterymonitor.app
 
 import de.batterymonitor.app.ble.BatteryMonitorState
 import de.batterymonitor.app.ble.MeasurementSource
+import de.batterymonitor.app.ble.withoutConnection
 import de.batterymonitor.app.ble.forDevice
 import de.batterymonitor.app.protocol.LiveData
 import de.batterymonitor.app.protocol.ReAdvertisement
@@ -41,8 +42,8 @@ class DeviceMenuPresentationTest {
     @Test fun presenceExpiresWithoutAnotherPacket() {
         val state = BatteryMonitorState(bluetoothAvailable = true, blePermissionGranted = true,
             deviceLastSeenAtMillis = mapOf(address to 1_000L))
-        assertTrue(state.menuDevicePresent(address, 30_000L))
-        assertFalse(state.menuDevicePresent(address, 31_001L))
+        assertTrue(state.menuDevicePresent(address, 6_000L))
+        assertFalse(state.menuDevicePresent(address, 6_001L))
         assertFalse(state.menuDevicePresent(address, 999L))
         assertFalse(state.menuDevicePresent(other, 2_000L))
     }
@@ -50,7 +51,8 @@ class DeviceMenuPresentationTest {
     @Test fun bluetoothOffOrMissingPermissionAlwaysMeansUnavailable() {
         val state = BatteryMonitorState(deviceAddress = address, connected = true,
             bluetoothAvailable = true, blePermissionGranted = true, lastSeenAtMillis = 1_000L)
-        assertTrue(state.menuDevicePresent(address, 60_000L))
+        assertTrue(state.menuDevicePresent(address, 2_000L))
+        assertFalse(state.menuDevicePresent(address, 6_001L))
         assertFalse(state.copy(bluetoothAvailable = false).menuDevicePresent(address, 2_000L))
         assertFalse(state.copy(blePermissionGranted = false).menuDevicePresent(address, 2_000L))
         assertFalse(state.menuDevicePresent(other, 2_000L))
@@ -81,7 +83,7 @@ class DeviceMenuPresentationTest {
         assertEquals(12.3f, shown.voltage, 0.001f)
         assertEquals(80, shown.soc)
         assertEquals(MeasurementSource.ADVERTISEMENT, shown.source)
-        assertNull(nearby.menuMeasurement(address, 31_001L))
+        assertNull(nearby.menuMeasurement(address, 6_001L))
         assertNull(nearby.menuMeasurement(other, 1_100L))
         assertNull(nearby.copy(bluetoothAvailable = false).menuMeasurement(address, 1_100L))
         val both = nearby.copy(connected = true, deviceAddress = address, liveGeneration = 0L,
@@ -89,6 +91,18 @@ class DeviceMenuPresentationTest {
         assertEquals(MeasurementSource.ADVERTISEMENT, both.menuMeasurement(address, 1_100L)?.source)
         assertEquals(MeasurementSource.LIVE, both.copy(liveReceivedAtMillis = 1_050L)
             .menuMeasurement(address, 1_100L)?.source)
+    }
+
+    @Test fun disconnectInvalidatesEarlierBroadcastAndNewPacketRestoresBothFields() {
+        val state = BatteryMonitorState(connected = true, deviceAddress = address,
+            bluetoothAvailable = true, blePermissionGranted = true, advertisement = advertisement(),
+            advertisementAddress = address, advertisementReceivedAtMillis = 1000L)
+        val lost = state.withoutConnection("Getrennt", 1500L)
+        assertFalse(lost.menuDevicePresent(address, 1600L))
+        assertNull(lost.menuMeasurement(address, 1600L))
+        val fresh = lost.copy(advertisementReceivedAtMillis = 1700L)
+        assertTrue(fresh.menuDevicePresent(address, 1700L))
+        assertNotNull(fresh.menuMeasurement(address, 1700L))
     }
 
     @Test fun unknownBatteryTypeIsNotInventedAsLeadAcid() {

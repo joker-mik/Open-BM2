@@ -63,6 +63,7 @@ internal fun BatteryMonitorState.forDevice(address: String, name: String? = devi
         deviceName = name,
         devices = devices,
         discoveredDeviceAddresses = discoveredDeviceAddresses,
+        disconnectedAtByAddress = disconnectedAtByAddress,
         deviceLastSeenAtMillis = deviceLastSeenAtMillis,
         deviceAdvertisementReceivedAtMillis = deviceAdvertisementReceivedAtMillis,
         lastSeenAtMillis = deviceLastSeenAtMillis[address.uppercase(java.util.Locale.ROOT)],
@@ -84,7 +85,9 @@ internal fun BatteryMonitorState.withAdvertisement(address: String, value: ReAdv
     )
 }
 
-internal fun BatteryMonitorState.withoutConnection(status: String): BatteryMonitorState = copy(
+internal fun BatteryMonitorState.withoutConnection(status: String, at: Long = System.currentTimeMillis()): BatteryMonitorState = copy(
+    disconnectedAtByAddress = if (connected && deviceAddress != null)
+        disconnectedAtByAddress + (deviceAddress.uppercase(java.util.Locale.ROOT) to at) else disconnectedAtByAddress,
     connected = false,
     connecting = false,
     firmwareLoading = false,
