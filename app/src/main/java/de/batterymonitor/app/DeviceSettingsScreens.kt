@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -52,6 +53,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import de.batterymonitor.app.background.BackgroundBleMonitor
 import de.batterymonitor.app.ble.BatteryMonitorState
 import de.batterymonitor.app.ble.DisplayMeasurement
+import de.batterymonitor.app.ble.MeasurementSource
 import de.batterymonitor.app.ble.ScanDevice
 import de.batterymonitor.app.ble.latestBatteryType
 import kotlinx.coroutines.delay
@@ -94,7 +96,6 @@ private fun DeviceMenuScreen(
     val preferred = vm.preferredAddress
     val known by vm.knownDevices.collectAsState()
     val displayName by vm.displayName.collectAsState()
-    val retained by vm.retainedMeasurement.collectAsState()
     val saving by vm.batterySaveInProgress.collectAsState()
     val context = LocalContext.current
     var details by rememberSaveable(preferred) { mutableStateOf(false) }
@@ -106,7 +107,7 @@ private fun DeviceMenuScreen(
     }
     val results = state.devices.filter { wasDiscovered(it.address, state.discoveredDeviceAddresses) }
         .sortedWith(compareBy<ScanDevice> { it.name.lowercase(Locale.ROOT) }.thenBy { it.address })
-    val measurement = preferred?.let { state.menuMeasurement(it, preferred, retained) }
+    val measurement = preferred?.let { state.menuMeasurement(it, now) }
     val type = state.latestBatteryType(preferred) ?: vm.preferredBatteryType
     val otherSaved = known.filterNot { it.address.equals(preferred, true) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -156,14 +157,12 @@ private fun DeviceMenuScreen(
             }
             if (state.discoveryScanning) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
-                Text(tr("Suche nach Geräten in der Nähe …", "Searching for nearby devices …"),
-                    modifier = Modifier.padding(top = 6.dp), color = Color.LightGray, fontSize = 12.sp)
             }
         }
         if (permissionDenied || !state.blePermissionGranted || !state.bluetoothAvailable) item(key = "radio-help") {
             Text(when {
-                permissionDenied || !state.blePermissionGranted -> tr("Für die Suche werden Bluetooth- und Standortberechtigungen benötigt.", "Bluetooth and location permissions are required for discovery.")
-                else -> tr("Bluetooth ist ausgeschaltet. Gespeicherte Daten bleiben sichtbar.", "Bluetooth is off. Saved data remains visible.")
+                permissionDenied || !state.blePermissionGranted -> tr("Suchberechtigung fehlt.", "Discovery permission missing.")
+                else -> tr("Bluetooth ist ausgeschaltet.", "Bluetooth is off.")
             }, color = MenuWarn, fontSize = 13.sp)
             TextButton(onClick = {
                 val intent = if (!state.bluetoothAvailable && state.blePermissionGranted) Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
@@ -172,14 +171,13 @@ private fun DeviceMenuScreen(
             }) { Text(tr("Android-Einstellungen öffnen", "Open Android settings")) }
         }
         item(key = "found-title") { MenuHeading(tr("Gefundene Geräte", "Found devices")) }
-        if (results.isEmpty()) item(key = "found-empty") {
-            MenuMessage(if (state.discoveryScanning) tr("Noch kein Gerät gefunden.", "No devices found yet.")
-                else tr("Mit „Suchen“ nach Geräten in der Nähe suchen.", "Tap Search to discover nearby devices."))
+        if (results.isEmpty() && state.discoveryScanning) item(key = "found-empty") {
+            MenuMessage(tr("Noch kein Gerät gefunden.", "No devices found yet."))
         }
         items(results, key = { "found-${it.address.uppercase(Locale.ROOT)}" }) { device ->
             val selected = device.address.equals(preferred, true)
             val title = known.firstOrNull { it.address.equals(device.address, true) }?.title ?: device.name
-            val sample = state.menuMeasurement(device.address, preferred, retained)
+            val sample = state.menuMeasurement(device.address, now)
             DeviceSummaryCard(
                 title = title,
                 address = device.address,
@@ -195,7 +193,7 @@ private fun DeviceMenuScreen(
         }
         item(key = "saved-title") { MenuHeading(tr("Gespeichertes Gerät", "Saved device")) }
         if (preferred == null) item(key = "saved-empty") {
-            MenuMessage(tr("Noch kein Gerät gespeichert. Wähle oben ein gefundenes Gerät aus.", "No saved device. Select a discovered device above."))
+            MenuMessage(tr("Noch kein Gerät gespeichert.", "No saved device."))
         } else {
             item(key = "saved-$preferred") {
                 Card(colors = CardDefaults.cardColors(containerColor = MenuPanel), modifier = Modifier.fillMaxWidth()) {
@@ -228,7 +226,7 @@ private fun DeviceMenuScreen(
                 DeviceSummaryCard(
                     title = device.title, address = device.address,
                     batteryType = candidate?.advertisement?.batteryType,
-                    sample = state.menuMeasurement(device.address, preferred, retained),
+                    sample = state.menuMeasurement(device.address, now),
                     present = state.menuDevicePresent(device.address, now),
                     radioEnabled = state.bluetoothAvailable && state.blePermissionGranted,
                     connected = state.connected && state.deviceAddress.equals(device.address, true),
@@ -269,8 +267,6 @@ private fun MeasurementRow(sample: DisplayMeasurement?, german: Boolean) {
         Text(sample?.let { "%.2f V".format(locale, it.voltage) } ?: "– V", color = MenuAccent, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
         Text(sample?.let { "SOC ${it.soc} %" } ?: "SOC – %", color = MenuAccent, fontSize = 20.sp)
     }
-    Text(if (sample != null) "${if (german) "Messwert vom" else "Measured at"} ${menuDate(sample.receivedAtMillis)}"
-        else if (german) "Noch kein Messwert empfangen" else "No measurement received yet", color = Color.Gray, fontSize = 12.sp)
 }
 
 @Composable
@@ -322,13 +318,12 @@ private fun DeviceDetailsContent(
             HorizontalDivider(color = Color.DarkGray)
             Text(tr("Name ändern", "Change name"), fontWeight = FontWeight.SemiBold)
             DeviceNameEditor(vm, german)
-            Text(tr("Der Anzeigename wird lokal gespeichert; dafür ist keine Verbindung nötig.", "The display name is saved locally; no connection is needed."), color = Color.Gray, fontSize = 12.sp)
             HorizontalDivider(color = Color.DarkGray)
             DetailValue(tr("Batterietyp", "Battery type"), deviceBatteryTypeName(batteryType, german))
             OutlinedButton(onClick = openBattery, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
                 Text(tr("Batterietyp ändern", "Change battery type"))
             }
-            Text(tr("Zum Ändern wird eine GATT-Verbindung benötigt.", "Changing the battery type requires a GATT connection."), color = Color.Gray, fontSize = 12.sp)
+            Text(tr("Zum Ändern wird eine Verbindung benötigt.", "Changing the battery type requires a connection."), color = Color.Gray, fontSize = 12.sp)
             HorizontalDivider(color = Color.DarkGray)
             DetailValue("ptype", ptype ?: tr("Noch nicht ermittelt", "Not detected yet"))
             DetailValue("Firmware", firmware?.let { "V$it" } ?: tr("Noch nicht gelesen", "Not read yet"))
@@ -337,7 +332,7 @@ private fun DeviceDetailsContent(
                 Text(if (state.connecting) tr("Verbindung wird aufgebaut …", "Connecting …")
                     else tr("Geräteinformationen werden gelesen …", "Reading device information …"), color = Color.LightGray, fontSize = 12.sp)
             } else if (requestedRefresh && sameDevice && !state.connected) {
-                Text(tr("Keine Verbindung. Die zuletzt bekannten Angaben bleiben sichtbar.", "No connection. The last known values remain visible."), color = MenuWarn, fontSize = 12.sp)
+                Text(tr("Keine Verbindung.", "No connection."), color = MenuWarn, fontSize = 12.sp)
             }
             state.firmwareError?.takeIf { sameDevice }?.let {
                 Text(if (german) it else "Device information could not be refreshed.", color = MenuWarn, fontSize = 12.sp)
@@ -347,7 +342,6 @@ private fun DeviceDetailsContent(
                 enabled = !reading && !saving && !state.discoveryScanning && state.bluetoothAvailable && state.blePermissionGranted,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(tr("Geräteinformationen aktualisieren", "Refresh device information")) }
-            Text(tr("Gespeicherte Angaben sind auch ohne Verbindung sichtbar.", "Saved information is available offline."), color = Color.Gray, fontSize = 12.sp)
             TextButton(onClick = { confirmDelete = true }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
                 Text(tr("Gerät löschen", "Remove device"), color = MenuBad)
             }
@@ -416,15 +410,9 @@ private fun BackgroundPermissionHint(hasDevice: Boolean, german: Boolean) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(if (german) "Gespeicherte Geräte werden unabhängig von der manuellen Suche im Hintergrund überwacht. Messwerte behalten ihren Empfangszeitpunkt."
-            else "Saved devices are monitored separately from manual discovery. Measurements retain their receipt time.", color = Color.Gray, fontSize = 12.sp)
-        if (!allowed) {
-            Text(if (german) "Für die Hintergrundsuche ist Standortzugriff „Immer zulassen“ erforderlich."
-                else "Background monitoring requires location access set to Allow all the time.", color = MenuWarn, fontSize = 12.sp)
-            TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }) {
-                Text(if (german) "App-Einstellungen" else "App settings")
-            }
+    if (!allowed) {
+        TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }) {
+            Text(if (german) "Hintergrundzugriff erlauben" else "Allow background access")
         }
     }
 }
@@ -453,3 +441,13 @@ internal fun DeviceInfoScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad:
 
 private fun menuDate(time: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(time))
+
+@Preview(name = "Messwerte", showBackground = true, backgroundColor = 0xFF15191F)
+@Composable
+private fun DeviceMeasurementsPreview() {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MeasurementRow(DisplayMeasurement(11.80f, 20, 0, 0L, MeasurementSource.LIVE), german = true)
+        MeasurementRow(DisplayMeasurement(14.90f, 100, 0, 0L, MeasurementSource.LIVE), german = true)
+        MeasurementRow(null, german = true)
+    }
+}

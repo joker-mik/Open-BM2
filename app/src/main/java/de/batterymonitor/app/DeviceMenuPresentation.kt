@@ -3,7 +3,7 @@ package de.batterymonitor.app
 import de.batterymonitor.app.ble.BatteryMonitorState
 import de.batterymonitor.app.ble.DisplayMeasurement
 import de.batterymonitor.app.ble.MeasurementSource
-import de.batterymonitor.app.ble.latestMeasurement
+import de.batterymonitor.app.ble.hasActiveGattConnection
 import java.util.Locale
 
 internal const val DEVICE_PRESENCE_FRESHNESS_MS = 30_000L
@@ -37,22 +37,10 @@ internal fun BatteryMonitorState.menuDevicePresent(address: String, nowMillis: L
     return nowMillis - seen in 0L..DEVICE_PRESENCE_FRESHNESS_MS
 }
 
-/** All values and their timestamp stay together. Retained data belongs only to the selected MAC. */
-internal fun BatteryMonitorState.menuMeasurement(
-    address: String,
-    selectedAddress: String?,
-    retained: DisplayMeasurement?,
-): DisplayMeasurement? {
-    val candidate = devices.firstOrNull { it.address.equals(address, true) }
-    val advertisementSample = candidate?.advertisement?.let { adv ->
-        candidate.advertisementReceivedAtMillis?.takeIf { it > 0L }?.let { timestamp ->
-            DisplayMeasurement(adv.voltage, adv.soc, adv.status, timestamp, MeasurementSource.ADVERTISEMENT)
-        }
-    }
-    return listOfNotNull(
-        latestMeasurement(address),
-        advertisementSample,
-        retained.takeIf { address.equals(selectedAddress, true) },
-    ).filter { it.receivedAtMillis > 0L && it.voltage.isFinite() && it.soc in 0..100 }
-        .maxByOrNull { it.receivedAtMillis }
+internal fun BatteryMonitorState.menuMeasurement(address: String, nowMillis: Long): DisplayMeasurement? {
+    if (!blePermissionGranted || !hasActiveGattConnection(address) || liveGeneration != connectionGeneration) return null
+    val value = live ?: return null
+    val received = liveReceivedAtMillis ?: return null
+    if (received <= 0L || nowMillis - received !in 0L..DEVICE_PRESENCE_FRESHNESS_MS) return null
+    return DisplayMeasurement(value.voltage, value.soc, value.status, received, MeasurementSource.LIVE)
 }
