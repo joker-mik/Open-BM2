@@ -97,25 +97,22 @@ internal fun ChargeTestScreen(
         }
     }
 
+    val showingResult = !showPreparation && !state.chargeSessionActive && state.chargePhase == 0 && state.chargeTest != null
     Column(
-        Modifier
-            .fillMaxSize()
-            .padding(pad)
-            .background(ChargeBg)
+        Modifier.fillMaxSize().padding(pad).background(ChargeBg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                tr("Ladetest", "Charging test"),
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f),
-            )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End) {
+            if (showingResult) {
+                state.chargeTestRecordedAtMillis?.let { timestamp ->
+                    val formatted = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT,
+                        if (german) Locale.GERMANY else Locale.US).format(Date(timestamp))
+                    Text(formatted, Modifier.weight(1f), color = Color.LightGray, fontSize = 14.sp)
+                }
+            }
             TestHelpButton(tr("Hilfe zum Ladetest", "Charging test help")) { showHelp = true }
         }
 
@@ -236,7 +233,6 @@ internal fun ChargeTestScreen(
             state.chargeTest != null -> {
                 ChargeResult(
                     result = requireNotNull(state.chargeTest),
-                    testedAtMillis = state.chargeTestRecordedAtMillis,
                     german = german,
                     onRepeat = { showPreparation = true },
                 )
@@ -477,7 +473,6 @@ private fun RpmGauge(targetRpm: Int, german: Boolean) {
 @Composable
 private fun ChargeResult(
     result: ChargeTestInfo,
-    testedAtMillis: Long?,
     german: Boolean,
     onRepeat: () -> Unit,
 ) {
@@ -489,26 +484,11 @@ private fun ChargeResult(
         ChargeVoltageRating.HIGH -> ChargeBad
     }
     val headline = when (evaluation.overall) {
-        ChargeVoltageRating.NORMAL -> tr("Ladespannungen im erwarteten Bereich", "Charging voltages within the expected range")
+        ChargeVoltageRating.NORMAL -> tr("Ladespannung in Ordnung", "Charging voltage OK")
         ChargeVoltageRating.LOW -> tr("Ladespannung zu niedrig", "Charging voltage too low")
         ChargeVoltageRating.HIGH -> tr("Ladespannung zu hoch", "Charging voltage too high")
     }
 
-    Text(
-        tr("Letzter Ladetest", "Last charging test"),
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        modifier = Modifier.fillMaxWidth(),
-        textAlign = TextAlign.Center,
-    )
-    testedAtMillis?.let { timestamp ->
-        val formatted = DateFormat.getDateTimeInstance(
-            DateFormat.MEDIUM,
-            DateFormat.SHORT,
-            if (german) Locale.GERMANY else Locale.US,
-        ).format(Date(timestamp))
-        Text(formatted, color = Color.LightGray, fontSize = 13.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-    }
     Text(
         headline,
         color = color,
@@ -518,26 +498,18 @@ private fun ChargeResult(
         modifier = Modifier.fillMaxWidth(),
     )
     ChargeResultCard(
-        title = tr("Ladespannung im Leerlauf", "Charging voltage at idle"),
+        title = tr("Leerlauf", "Idle"),
         voltage = result.idleVoltage,
         rating = evaluation.idle,
         lowLimit = CHARGE_IDLE_LOW_LIMIT_V,
         german = german,
     )
     ChargeResultCard(
-        title = tr("Ladespannung bei erhöhter Drehzahl", "Charging voltage at higher engine speed"),
+        title = tr("Erhöhte Drehzahl", "Higher engine speed"),
         voltage = result.highVoltage,
         rating = evaluation.highRpm,
         lowLimit = CHARGE_HIGH_RPM_LOW_LIMIT_V,
         german = german,
-    )
-    Text(
-        tr(
-            "Einordnung anhand der beobachteten Spannungsbereiche. Gerätestatus: ",
-            "Classification based on observed voltage ranges. Device status: ",
-        ) + result.status.toString() + ".",
-        color = Color.Gray,
-        fontSize = 11.sp,
     )
     Button(onClick = onRepeat, modifier = Modifier.fillMaxWidth()) {
         Text(tr("Erneut testen", "Test again"))
@@ -554,7 +526,7 @@ private fun ChargeResultCard(
 ) {
     fun tr(de: String, en: String) = if (german) de else en
     val ratingText = when (rating) {
-        ChargeVoltageRating.NORMAL -> tr("im erwarteten Bereich", "within expected range")
+        ChargeVoltageRating.NORMAL -> tr("In Ordnung", "OK")
         ChargeVoltageRating.LOW -> tr("zu niedrig", "too low")
         ChargeVoltageRating.HIGH -> tr("zu hoch", "too high")
     }
@@ -564,33 +536,42 @@ private fun ChargeResultCard(
         ChargeVoltageRating.HIGH -> ChargeBad
     }
     Card(colors = CardDefaults.cardColors(containerColor = ChargePanel), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text("%.2f V".format(Locale.US, voltage), color = color, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val locale = if (german) Locale.GERMANY else Locale.US
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text("%.2f V".format(locale, voltage), color = color, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            }
             ChargeVoltageBar(voltage, lowLimit)
-            Text(ratingText, color = color, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(tr("Normalbereich", "Normal range") + " %.1f–%.1f V".format(locale, lowLimit, CHARGE_HIGH_LIMIT_V),
+                    modifier = Modifier.weight(1f), color = Color.LightGray, fontSize = 12.sp)
+                Text(ratingText, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
 
 @Composable
 private fun ChargeVoltageBar(voltage: Float, lowLimit: Float) {
-    Canvas(Modifier.fillMaxWidth().height(34.dp)) {
-        val min = 11f
-        val max = 16f
-        val y = size.height / 2f
-        drawLine(ChargePanel2, Offset(0f, y), Offset(size.width, y), 18.dp.toPx(), cap = StrokeCap.Round)
-
-        fun xFor(value: Float): Float = ((value - min) / (max - min)).coerceIn(0f, 1f) * size.width
-        drawLine(
-            ChargeGood,
-            Offset(xFor(lowLimit), y),
-            Offset(xFor(CHARGE_HIGH_LIMIT_V), y),
-            14.dp.toPx(),
-            cap = StrokeCap.Round,
-        )
-        val x = xFor(voltage)
-        drawLine(Color.White, Offset(x, 3.dp.toPx()), Offset(x, size.height - 3.dp.toPx()), 3.dp.toPx())
+    Canvas(Modifier.fillMaxWidth().height(30.dp)) {
+        val inset = 6.dp.toPx()
+        val width = size.width - 2 * inset
+        if (width <= 0f) return@Canvas
+        fun x(value: Float) = inset + ((value - 11f) / 5f).coerceIn(0f, 1f) * width
+        val y = size.height * 0.65f
+        val stroke = 10.dp.toPx()
+        drawLine(ChargeWarn, Offset(inset, y), Offset(x(lowLimit), y), stroke, cap = StrokeCap.Round)
+        drawLine(ChargeBad, Offset(x(CHARGE_HIGH_LIMIT_V), y), Offset(size.width - inset, y), stroke, cap = StrokeCap.Round)
+        drawLine(ChargeGood, Offset(x(lowLimit), y), Offset(x(CHARGE_HIGH_LIMIT_V), y), stroke)
+        for (limit in listOf(lowLimit, CHARGE_HIGH_LIMIT_V)) {
+            drawLine(Color.White, Offset(x(limit), y - 7.dp.toPx()), Offset(x(limit), y + 7.dp.toPx()), 1.dp.toPx())
+        }
+        val marker = x(voltage)
+        drawLine(ChargeAccent, Offset(marker, 2.dp.toPx()), Offset(marker, y), 2.dp.toPx())
+        drawCircle(ChargeAccent, 4.dp.toPx(), Offset(marker, y))
     }
 }
 
