@@ -57,8 +57,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
@@ -254,7 +252,6 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                         }
                     },
                     actions = {
-                        if (drawerPage == DrawerPage.NONE && page == 1) CrankHelpButton(german)
                         if (drawerPage in listOf(DrawerPage.NONE, DrawerPage.SETTINGS, DrawerPage.DEVICE_INFO)) {
                             val selected = vm.preferredAddress
                             val receivedAt = state.advertisementReceivedAtMillis
@@ -637,13 +634,11 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
 }
 
 @Composable
-private fun CrankHelpButton(german: Boolean) {
+private fun CrankHelpButton(german: Boolean, modifier: Modifier = Modifier) {
     fun tr(de: String, en: String) = if (german) de else en
     var open by rememberSaveable { mutableStateOf(false) }
     val title = tr("Starttest verstehen", "Understanding the cranking test")
-    TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = title }) {
-        Text("?", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-    }
+    TestHelpButton(title, modifier) { open = true }
     if (open) AlertDialog(
         onDismissRequest = { open = false },
         title = { Text(title) },
@@ -674,6 +669,7 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (state.crankLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (stored.isEmpty()) {
+            CrankHelpButton(german, Modifier.align(Alignment.End))
             Text(if (german) "Noch keine Startkurven gespeichert. Beim Öffnen wird der letzte Start vom BM2 gelesen." else "No starts saved yet. The last start is read when opening this tab.", color = Color.LightGray)
         } else {
             HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { index ->
@@ -681,11 +677,14 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(formatDate(item.fetchedAtMillis), color = Color.LightGray, fontSize = 15.sp)
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(if (german) "Startspannung" else "Cranking voltage", color = Color.LightGray)
-                            Text("%.2f V".format(Locale.US, item.crankVoltage), fontSize = 38.sp, fontWeight = FontWeight.Bold)
-                            Text(crankRatingName(item.status, german), color = if (item.status == 1) Good else Warn, fontWeight = FontWeight.Bold)
-                            CrankVoltageRange(item.crankVoltage, german)
+                        Box(Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(if (german) "Startspannung" else "Cranking voltage", color = Color.LightGray)
+                                Text("%.2f V".format(Locale.US, item.crankVoltage), fontSize = 38.sp, fontWeight = FontWeight.Bold)
+                                Text(crankRatingName(item.status, german), color = if (item.status == 1) Good else Warn, fontWeight = FontWeight.Bold)
+                                CrankVoltageRange(item.crankVoltage, german)
+                            }
+                            CrankHelpButton(german, Modifier.align(Alignment.TopEnd).padding(6.dp))
                         }
                     }
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.weight(1f).fillMaxWidth()) {

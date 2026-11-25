@@ -1,6 +1,13 @@
 package de.batterymonitor.app
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -61,6 +68,15 @@ private val ChargeBad = Color(0xFFFF625A)
 private val ChargeAccent = Color(0xFF4AA8FF)
 
 @Composable
+internal fun TestHelpButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = modifier.semantics { contentDescription = label }) {
+        Box(Modifier.size(32.dp).border(1.5.dp, ChargeWarn, CircleShape), contentAlignment = Alignment.Center) {
+            Text("?", fontSize = 24.sp, color = ChargeWarn)
+        }
+    }
+}
+
+@Composable
 internal fun ChargeTestScreen(
     state: BatteryMonitorState,
     vm: Bm2ViewModel,
@@ -100,9 +116,7 @@ internal fun ChargeTestScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = { showHelp = true }) {
-                Text("?", fontSize = 24.sp, color = ChargeWarn)
-            }
+            TestHelpButton(tr("Hilfe zum Ladetest", "Charging test help")) { showHelp = true }
         }
 
         if (!showPreparation && !state.chargeSessionActive && state.chargePhase == 0 && state.chargeError != null) {
