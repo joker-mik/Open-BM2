@@ -3,7 +3,6 @@ package de.batterymonitor.app
 import android.Manifest
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
-import android.content.Intent
 import android.graphics.Paint as AndroidPaint
 import android.os.Build
 import android.os.Bundle
@@ -121,7 +120,7 @@ private val Bad = Color(0xFFFF625A)
 private val Orange = Color(0xFFFF6A00)
 private const val FIVE_MINUTES_MS = 5 * 60 * 1000L
 
-private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, LANGUAGE, EXPORT, HISTORY_UPDATE }
+private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, NOTIFICATIONS, LANGUAGE, EXPORT, HISTORY_UPDATE }
 private enum class HistoryType { ALL, EVENTS, STARTS, STOPS }
 
 class MainActivity : ComponentActivity() {
@@ -170,7 +169,6 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
     var drawerPage by rememberSaveable { mutableStateOf(DrawerPage.NONE) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     var pendingFullScan by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result.values.all { it }) {
@@ -191,10 +189,14 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
         permissionLauncher.launch(p)
     }
 
+    fun closeDrawerPage() {
+        if (drawerPage != DrawerPage.NOTIFICATIONS) page = 0
+        drawerPage = DrawerPage.NONE
+    }
+
     BackHandler(enabled = drawerPage != DrawerPage.NONE) {
         if (drawerPage != DrawerPage.BATTERY || !batterySaving) {
-            drawerPage = DrawerPage.NONE
-            page = 0
+            closeDrawerPage()
         }
     }
 
@@ -208,7 +210,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerEntry(tr("Übersicht", "Overview")) { drawerPage = DrawerPage.NONE; page = 0; scope.launch { drawer.close() } }
                 DrawerEntry(tr("Geräteeinstellung", "Device settings")) { drawerPage = DrawerPage.SETTINGS; scope.launch { drawer.close() } }
                 DrawerEntry(tr("Meldungen", "Notifications")) {
-                    context.startActivity(Intent(context, NotificationSettingsActivity::class.java)); scope.launch { drawer.close() }
+                    drawerPage = DrawerPage.NOTIFICATIONS; scope.launch { drawer.close() }
                 }
                 DrawerEntry(tr("Sprache", "Language")) { drawerPage = DrawerPage.LANGUAGE; scope.launch { drawer.close() } }
                 DrawerEntry(tr("Aktualisierung History", "History updates")) { drawerPage = DrawerPage.HISTORY_UPDATE; scope.launch { drawer.close() } }
@@ -230,6 +232,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                     DrawerPage.DEVICES -> tr("Bluetooth-Gerät", "Bluetooth device")
                                     DrawerPage.DEVICE_INFO -> tr("Geräteinformationen", "Device information")
                                     DrawerPage.BATTERY -> tr("Batterieparameter", "Battery parameters")
+                                    DrawerPage.NOTIFICATIONS -> tr("Meldungen", "Notifications")
                                     DrawerPage.LANGUAGE -> tr("Sprache", "Language")
                                     DrawerPage.EXPORT -> tr("Datenexport", "Data export")
                                     DrawerPage.HISTORY_UPDATE -> tr("Aktualisierung History", "History updates")
@@ -247,8 +250,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                 fontSize = 27.sp,
                                 color = if (drawerPage == DrawerPage.BATTERY && batterySaving) Color.Gray else Color.White,
                                 modifier = Modifier.padding(16.dp).clickable(enabled = drawerPage != DrawerPage.BATTERY || !batterySaving) {
-                                    drawerPage = DrawerPage.NONE
-                                    page = 0
+                                    closeDrawerPage()
                                 },
                             )
                         }
@@ -337,6 +339,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerPage.DEVICE_INFO -> DeviceInfoScreen(state, vm, pad, german) { drawerPage = DrawerPage.NONE; page = 0 }
                 DrawerPage.BATTERY -> BatteryParametersScreen(state, vm, pad, german) { drawerPage = DrawerPage.SETTINGS }
                 DrawerPage.LANGUAGE -> LanguageScreen(vm, pad, languageMode, german)
+                DrawerPage.NOTIFICATIONS -> NotificationSettingsScreen(pad, german)
                 DrawerPage.EXPORT -> ExportScreen(vm, pad, german)
                 DrawerPage.HISTORY_UPDATE -> HistoryUpdateSettingsScreen(vm, pad, german)
                 DrawerPage.NONE -> when (page) {
