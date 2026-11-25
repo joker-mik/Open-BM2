@@ -1,6 +1,8 @@
 package de.batterymonitor.app
 
 import android.Manifest
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import android.content.Intent
 import android.graphics.Paint as AndroidPaint
 import android.os.Build
@@ -145,7 +147,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        bm2ViewModel.onUiStopped()
+        if (!isChangingConfigurations) bm2ViewModel.onUiStopped()
         super.onStop()
     }
 }
@@ -164,8 +166,8 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
     }
     fun tr(de: String, en: String) = if (german) de else en
 
-    var page by remember { mutableIntStateOf(0) }
-    var drawerPage by remember { mutableStateOf(DrawerPage.NONE) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    var drawerPage by rememberSaveable { mutableStateOf(DrawerPage.NONE) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -501,8 +503,11 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
         "${lastCrankStatus?.let { crankRatingName(it, german) } ?: "–"} (%.2f V)".format(Locale.US, lastCrankVoltage)
     } else tr("– (Startvorgang zum Auslesen öffnen)", "– (open Cranking to read)")
 
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Column(
-        Modifier.fillMaxSize().padding(pad).background(AppBlack).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().padding(pad).background(AppBlack)
+            .then(if (landscape) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Box(Modifier.fillMaxWidth()) {
@@ -519,7 +524,7 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
             color = status?.let(::statusColor) ?: Color.LightGray,
         )
         Text("${tr("Letzter Start", "Last start")}: $lastCrankText")
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().then(if (landscape) Modifier.height(220.dp) else Modifier.weight(1f))) {
             VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
         }
     }
@@ -658,6 +663,7 @@ private fun CrankHelpButton(german: Boolean, modifier: Modifier = Modifier) {
 
 @Composable
 private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val all by vm.crankHistory.collectAsState()
     val stored = all.filter { it.deviceAddress.equals(vm.preferredAddress, ignoreCase = true) }.take(5)
     val pager = rememberPagerState(pageCount = { stored.size.coerceAtLeast(1) })
@@ -674,7 +680,8 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
         } else {
             HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { index ->
                 val item = stored[index]
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.fillMaxSize().then(if (landscape) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(formatDate(item.fetchedAtMillis), color = Color.LightGray, fontSize = 15.sp)
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
                         Box(Modifier.fillMaxWidth()) {
@@ -687,7 +694,7 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
                             CrankHelpButton(german, Modifier.align(Alignment.TopEnd).padding(6.dp))
                         }
                     }
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth().then(if (landscape) Modifier.height(240.dp) else Modifier.weight(1f))) {
                         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(if (german) "Spannungsverlauf" else "Voltage curve", fontWeight = FontWeight.SemiBold)
                             CrankingVoltageChart(item.curve, Modifier.weight(1f).fillMaxWidth())

@@ -85,32 +85,29 @@ internal fun ChargeTestScreen(
 ) {
     fun tr(de: String, en: String) = if (german) de else en
     var showPreparation by rememberSaveable(vm.preferredAddress) { mutableStateOf(false) }
-    var showPrecheckWarning by remember { mutableStateOf(false) }
-    var showHelp by remember { mutableStateOf(false) }
+    var showPrecheckWarning by rememberSaveable { mutableStateOf(false) }
+    var showHelp by rememberSaveable { mutableStateOf(false) }
 
-    // A completed or failed session returns to the last successful result.
-    LaunchedEffect(state.chargeSessionActive, state.chargePhase, state.chargeTestRecordedAtMillis, state.chargeError) {
-        if (!state.chargeSessionActive && state.chargePhase == 0 &&
-            (state.chargeTestRecordedAtMillis != null || state.chargeError != null)
-        ) {
-            showPreparation = false
-        }
+    // Leave preparation when the test starts. On completion the result then appears
+    // automatically, and rotating during preparation retains that screen.
+    LaunchedEffect(state.chargeSessionActive) {
+        if (state.chargeSessionActive) showPreparation = false
     }
 
     val showingResult = !showPreparation && !state.chargeSessionActive && state.chargePhase == 0 && state.chargeTest != null
     Column(
         Modifier.fillMaxSize().padding(pad).background(ChargeBg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = if (showingResult) Arrangement.SpaceBetween else Arrangement.spacedBy(8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End) {
             if (showingResult) {
                 state.chargeTestRecordedAtMillis?.let { timestamp ->
-                    val formatted = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT,
+                    val formatted = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM,
                         if (german) Locale.GERMANY else Locale.US).format(Date(timestamp))
-                    Text(formatted, Modifier.weight(1f), color = Color.LightGray, fontSize = 14.sp)
+                    Text(tr("Letzte Messung: ", "Last measurement: ") + formatted, Modifier.weight(1f), color = Color.LightGray, fontSize = 14.sp)
                 }
             }
             TestHelpButton(tr("Hilfe zum Ladetest", "Charging test help")) { showHelp = true }
@@ -226,7 +223,7 @@ internal fun ChargeTestScreen(
                 ChargeIntro(
                     german = german,
                     onCancel = { showPreparation = false },
-                    onStart = vm::prepareChargeTest,
+                    onStart = { showPreparation = false; vm.prepareChargeTest() },
                 )
             }
 
@@ -511,7 +508,7 @@ private fun ChargeResult(
         lowLimit = CHARGE_HIGH_RPM_LOW_LIMIT_V,
         german = german,
     )
-    Button(onClick = onRepeat, modifier = Modifier.fillMaxWidth()) {
+    Button(onClick = onRepeat, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Text(tr("Erneut testen", "Test again"))
     }
 }
@@ -526,17 +523,17 @@ private fun ChargeResultCard(
 ) {
     fun tr(de: String, en: String) = if (german) de else en
     val ratingText = when (rating) {
-        ChargeVoltageRating.NORMAL -> tr("In Ordnung", "OK")
-        ChargeVoltageRating.LOW -> tr("zu niedrig", "too low")
-        ChargeVoltageRating.HIGH -> tr("zu hoch", "too high")
+        ChargeVoltageRating.NORMAL -> tr("Ergebnis: Spannung in Ordnung", "Result: Voltage OK")
+        ChargeVoltageRating.LOW -> tr("Ergebnis: Spannung zu niedrig", "Result: Voltage too low")
+        ChargeVoltageRating.HIGH -> tr("Ergebnis: Spannung zu hoch", "Result: Voltage too high")
     }
     val color = when (rating) {
         ChargeVoltageRating.NORMAL -> ChargeGood
         ChargeVoltageRating.LOW -> ChargeWarn
         ChargeVoltageRating.HIGH -> ChargeBad
     }
-    Card(colors = CardDefaults.cardColors(containerColor = ChargePanel), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+    Card(colors = CardDefaults.cardColors(containerColor = ChargePanel), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val locale = if (german) Locale.GERMANY else Locale.US
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -545,11 +542,9 @@ private fun ChargeResultCard(
                 Text("%.2f V".format(locale, voltage), color = color, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
             ChargeVoltageBar(voltage, lowLimit)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(tr("Normalbereich", "Normal range") + " %.1f–%.1f V".format(locale, lowLimit, CHARGE_HIGH_LIMIT_V),
-                    modifier = Modifier.weight(1f), color = Color.LightGray, fontSize = 12.sp)
-                Text(ratingText, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
+            Text(tr("Normalbereich", "Normal range") + " %.1f–%.1f V".format(locale, lowLimit, CHARGE_HIGH_LIMIT_V),
+                color = Color.LightGray, fontSize = 13.sp)
+            Text(ratingText, color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
