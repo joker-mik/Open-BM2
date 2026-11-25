@@ -129,9 +129,9 @@ internal fun TripLogScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean
             }
             grouped.forEach { (day, dayTrips) ->
                 item(key = "day-${day.toEpochDay()}") {
-                    Box(Modifier.fillMaxWidth().background(TripDayHeader).padding(horizontal = 18.dp, vertical = 8.dp)) {
+                    Box(Modifier.fillMaxWidth().background(TripDayHeader).padding(horizontal = 18.dp, vertical = 2.dp)) {
                         Text(formatTripDay(day), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                            color = Color.Black, modifier = Modifier.semantics { heading() })
+                            color = Color.White, modifier = Modifier.semantics { heading() })
                     }
                 }
                 dayTrips.forEachIndexed { index, trip ->
