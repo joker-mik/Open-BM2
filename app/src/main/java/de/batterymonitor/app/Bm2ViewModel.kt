@@ -635,6 +635,13 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     text("Die Verbindung wurde beim Speichern unterbrochen.", "The connection was interrupted while saving.")
                 }
                 prefs.edit().putInt(KEY_DEVICE_BATTERY_TYPE, type).apply()
+                // Returning to the device list resumes passive reception, including
+                // when this editor reused an idle connection opened by another tab.
+                if (settingsPage == SettingsPage.BATTERY && autoHistoryAddress == null &&
+                    !confirmed.historyLoading && !confirmed.firmwareLoading && !confirmed.crankLoading &&
+                    !confirmed.chargeSessionActive && confirmed.chargePhase == 0) {
+                    settingsConnectionOwned = true
+                }
                 _batterySaveCompleted.value += 1L
             } catch (_: TimeoutCancellationException) {
                 _batterySaveError.value = text("Das Modul hat die Speicherung nicht rechtzeitig bestätigt. Bitte die angezeigten Werte prüfen.", "The module did not confirm the save in time. Please check the displayed values.")

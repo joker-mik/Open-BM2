@@ -53,7 +53,7 @@ internal fun BatteryParametersScreen(
     vm: Bm2ViewModel,
     pad: PaddingValues,
     german: Boolean,
-    onCancel: () -> Unit,
+    onClose: () -> Unit,
 ) {
     fun tr(de: String, en: String) = if (german) de else en
     val preferred = vm.preferredAddress
@@ -75,7 +75,6 @@ internal fun BatteryParametersScreen(
     var curve by remember(preferred) { mutableStateOf(confirmedCurve ?: DefaultSocCurve) }
     var edited by remember(preferred) { mutableStateOf(false) }
     var saveRequested by remember(preferred) { mutableStateOf(false) }
-    var savedFeedback by remember(preferred) { mutableStateOf(false) }
     var observedSave by remember(preferred) { mutableLongStateOf(saveCompleted) }
 
     // Late readbacks and disconnects must not overwrite an unsaved draft.
@@ -88,12 +87,8 @@ internal fun BatteryParametersScreen(
     }
     LaunchedEffect(saveCompleted) {
         if (saveRequested && saveCompleted != observedSave) {
-            edited = false
             saveRequested = false
-            savedFeedback = true
-            selectedType = deviceType
-            customMode = deviceCustom
-            curve = confirmedCurve ?: DefaultSocCurve
+            onClose()
         }
         observedSave = saveCompleted
     }
@@ -107,7 +102,7 @@ internal fun BatteryParametersScreen(
         !state.firmwareLoading && !state.historyLoading && !state.crankLoading && state.chargePhase == 0
     val validCurve = !usesCurve || (curve.size == 11 && curve.all { it.isFinite() && it in 8f..16f })
 
-    fun markEdited() { edited = true; savedFeedback = false }
+    fun markEdited() { edited = true }
     fun chooseType(type: Int) { selectedType = type; markEdited() }
 
     LazyColumn(
@@ -189,7 +184,6 @@ internal fun BatteryParametersScreen(
                 onClick = {
                     val type = selectedType ?: return@Button
                     saveRequested = true
-                    savedFeedback = false
                     vm.saveBatteryParameters(type, if (type == 3) customMode else 1, curve.takeIf { curveChanged })
                 },
                 enabled = editable && hasChanges && validCurve,
@@ -197,13 +191,12 @@ internal fun BatteryParametersScreen(
             ) {
                 Text(when {
                     saving -> tr("Wird gespeichert …", "Saving …")
-                    savedFeedback -> tr("Gespeichert", "Saved")
                     else -> tr("Einstellungen speichern", "Save settings")
                 })
             }
         }
         item {
-            OutlinedButton(onClick = onCancel, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text(tr("Abbrechen", "Cancel")) }
+            OutlinedButton(onClick = onClose, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text(tr("Abbrechen", "Cancel")) }
         }
     }
 }

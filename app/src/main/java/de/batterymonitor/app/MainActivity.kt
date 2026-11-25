@@ -53,6 +53,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
@@ -248,6 +254,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                         }
                     },
                     actions = {
+                        if (drawerPage == DrawerPage.NONE && page == 1) CrankHelpButton(german)
                         if (drawerPage in listOf(DrawerPage.NONE, DrawerPage.SETTINGS, DrawerPage.DEVICE_INFO)) {
                             val selected = vm.preferredAddress
                             val receivedAt = state.advertisementReceivedAtMillis
@@ -630,6 +637,31 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
 }
 
 @Composable
+private fun CrankHelpButton(german: Boolean) {
+    fun tr(de: String, en: String) = if (german) de else en
+    var open by rememberSaveable { mutableStateOf(false) }
+    val title = tr("Starttest verstehen", "Understanding the cranking test")
+    TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = title }) {
+        Text("?", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(tr("Ab 9,60 V liegt die vom BM2 gespeicherte Startspannung im Bereich „In Ordnung“. Springt der Motor trotzdem schlecht an, kommen auch der Anlasser, die Kabel oder die Masseverbindungen als Ursache infrage.",
+                    "At 9.60 V or above, the cranking voltage recorded by the BM2 is in the OK range. If the engine still struggles to start, the starter, cables or ground connections may also be involved."))
+                Text(tr("Unter 9,60 V liegt die Startspannung im Bereich „Schwacher Start“. Tritt das wiederholt auf, lass Batterie und Startsystem prüfen.",
+                    "Below 9.60 V, the cranking voltage is in the weak-start range. If this happens repeatedly, have the battery and starting system checked."))
+                Text(tr("„Minimum“ ist der tiefste Messpunkt im Diagramm. Er kann von der Startspannung oben abweichen. Die Sekundenangaben der Kurve sind Näherungswerte.",
+                    "Minimum is the lowest point on the curve. It can differ from the cranking voltage shown above. The time marks on the curve are approximate."))
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text(tr("Schließen", "Close")) } },
+    )
+}
+
+@Composable
 private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     val all by vm.crankHistory.collectAsState()
     val stored = all.filter { it.deviceAddress.equals(vm.preferredAddress, ignoreCase = true) }.take(5)
@@ -659,7 +691,7 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.weight(1f).fillMaxWidth()) {
                         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(if (german) "Spannungsverlauf" else "Voltage curve", fontWeight = FontWeight.SemiBold)
-                            CrankingVoltageChart(item.curve, Modifier.weight(1f).fillMaxWidth(), german)
+                            CrankingVoltageChart(item.curve, Modifier.weight(1f).fillMaxWidth())
                             Text("${if (german) "Minimum" else "Minimum"}: ${item.curveMinimum?.let { "%.2f V".format(Locale.US, it) } ?: "–"}", color = Color.LightGray, fontSize = 13.sp)
                         }
                     }
@@ -725,24 +757,17 @@ private fun CrankVoltageRange(voltage: Float, german: Boolean) {
                 rightLabel, right - paint.measureText(rightLabel), labelY, paint,
             )
         }
-        Text(
-            if (german) "BM2-Bewertungsgrenze: 9,60 V · Skala bis 12 V"
-            else "BM2 rating threshold: 9.60 V · Scale to 12 V",
-            color = Color.LightGray,
-            fontSize = 11.sp,
-            textAlign = TextAlign.Center,
-        )
     }
 }
 
 @Composable
-private fun CrankingVoltageChart(values: List<Float>, modifier: Modifier = Modifier, german: Boolean) {
+private fun CrankingVoltageChart(values: List<Float>, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         if (values.size < 2) return@Canvas
         val left = 36.dp.toPx()
         val right = size.width - 12.dp.toPx()
         val top = 14.dp.toPx()
-        val bottom = size.height - 44.dp.toPx()
+        val bottom = size.height - 24.dp.toPx()
         if (right <= left || bottom <= top) return@Canvas
         val minV = 6f
         val maxV = 15f
@@ -773,11 +798,6 @@ private fun CrankingVoltageChart(values: List<Float>, modifier: Modifier = Modif
             )
         }
         drawLine(Color.Gray, Offset(left, bottom), Offset(right, bottom), 1.dp.toPx())
-        val axisTitle = if (german) "Zeit (s, ca.)" else "Time (s, approx.)"
-        drawContext.canvas.nativeCanvas.drawText(
-            axisTitle, (left + right - paint.measureText(axisTitle)) / 2f,
-            size.height - 2.dp.toPx(), paint,
-        )
 
         val path = Path()
         values.forEachIndexed { i, value ->
