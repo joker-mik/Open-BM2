@@ -15,7 +15,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -32,8 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,7 +62,7 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
     val state by vm.state.collectAsState()
     val context = LocalContext.current
     val selectedAddress = vm.preferredAddress
-    var activeHelp by remember { mutableStateOf<HistoryHelp?>(null) }
+    var showHelp by rememberSaveable { mutableStateOf(false) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     // Refresh the estimate without creating a Bluetooth connection.
@@ -100,41 +100,38 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    tr("Aktualisierung History", "History updates"),
+                    tr("Automatischer Abruf", "Automatic retrieval"),
                     fontSize = 21.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
-                HistoryInfoButton(german) { activeHelp = HistoryHelp.GENERAL }
+                TestHelpButton(tr("Hilfe zur History-Aktualisierung", "History update help")) { showHelp = true }
             }
         }
 
         item {
-            CompactHistoryOption(
-                title = tr("Immer", "Always"),
-                selected = config.mode == HistorySyncMode.ALWAYS,
-                german = german,
-                onSelect = { vm.setHistorySyncMode(HistorySyncMode.ALWAYS) },
-                onInfo = { activeHelp = HistoryHelp.ALWAYS },
-            )
-        }
-        item {
-            CompactHistoryOption(
-                title = tr("Nie", "Never"),
-                selected = config.mode == HistorySyncMode.NEVER,
-                german = german,
-                onSelect = { vm.setHistorySyncMode(HistorySyncMode.NEVER) },
-                onInfo = { activeHelp = HistoryHelp.NEVER },
-            )
-        }
-        item {
-            CompactHistoryOption(
-                title = tr("Laden erkannt", "Charging detected"),
-                selected = config.mode == HistorySyncMode.CHARGING,
-                german = german,
-                onSelect = { vm.setHistorySyncMode(HistorySyncMode.CHARGING) },
-                onInfo = { activeHelp = HistoryHelp.CHARGING },
-            )
+            Card(colors = CardDefaults.cardColors(containerColor = SyncPanel)) {
+                Column(Modifier.fillMaxWidth()) {
+                    CompactHistoryOption(
+                        title = tr("Immer", "Always"),
+                        selected = config.mode == HistorySyncMode.ALWAYS,
+                        onSelect = { vm.setHistorySyncMode(HistorySyncMode.ALWAYS) },
+        
+                    )
+                    CompactHistoryOption(
+                        title = tr("Nie", "Never"),
+                        selected = config.mode == HistorySyncMode.NEVER,
+                        onSelect = { vm.setHistorySyncMode(HistorySyncMode.NEVER) },
+        
+                    )
+                    CompactHistoryOption(
+                        title = tr("Laden erkannt", "Charging detected"),
+                        selected = config.mode == HistorySyncMode.CHARGING,
+                        onSelect = { vm.setHistorySyncMode(HistorySyncMode.CHARGING) },
+        
+                    )
+                }
+            }
         }
 
         if (config.mode == HistorySyncMode.CHARGING) {
@@ -155,7 +152,7 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
                                 .weight(1f)
                                 .clickable { vm.setHistoryBufferSafety(!config.preventBufferLoss) },
                         )
-                        HistoryInfoButton(german) { activeHelp = HistoryHelp.BUFFER }
+
                     }
                 }
             }
@@ -174,7 +171,7 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
                         )
-                        HistoryInfoButton(german) { activeHelp = HistoryHelp.STORAGE }
+
                     }
                     Text(
                         when {
@@ -221,7 +218,7 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
                 ) {
                     Text(tr("Jetzt vollständig synchronisieren", "Sync all history now"))
                 }
-                HistoryInfoButton(german) { activeHelp = HistoryHelp.MANUAL }
+
             }
         }
         if (busy) {
@@ -295,63 +292,73 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
                     color = SyncSubtle,
                     modifier = Modifier.weight(1f),
                 )
-                HistoryInfoButton(german) { activeHelp = HistoryHelp.BACKGROUND }
+
             }
         }
     }
 
-    activeHelp?.let { help ->
-        val (title, explanation) = when (help) {
-            HistoryHelp.GENERAL -> tr("Aktualisierung History", "History updates") to tr(
-                "Diese Einstellung steuert nur automatische History-Abrufe über GATT. Die normale Live-Übersicht wird weiterhin über Bluetooth-Broadcasts aktualisiert. Manuelle Abrufe und ausdrücklich gestartete Tests sind unabhängig davon möglich.",
-                "These settings only control automatic history downloads through GATT. The live overview continues receiving Bluetooth broadcasts. Manual downloads and explicitly started tests are independent.",
-            )
-            HistoryHelp.ALWAYS -> tr("Immer", "Always") to tr(
-                "Sobald das ausgewählte Gerät in Reichweite ist, werden die gespeicherten Messpunkte automatisch abgerufen. Bei dauerhafter Reichweite frühestens nach 15 Minuten erneut. Die GATT-Verbindung wird nach jedem Abruf getrennt.",
-                "Retrieve stored measurements automatically when the selected device comes into range. While it remains nearby, retry at most once every 15 minutes. GATT disconnects after each retrieval.",
-            )
-            HistoryHelp.NEVER -> tr("Nie", "Never") to tr(
-                "Es werden keine automatischen GATT-Verbindungen für die History aufgebaut. Live-Anzeige und Benachrichtigungen bleiben aktiv. Der Button „Jetzt vollständig synchronisieren“ funktioniert weiterhin.",
-                "No automatic GATT connections are opened for history. Live data and notifications continue. The “Sync all history now” button still works.",
-            )
-            HistoryHelp.CHARGING -> tr("Laden erkannt", "Charging detected") to tr(
-                "Bei erkanntem Ladestatus (Gerätestatus 4) wird die History abgeholt. Wenn der Ladestatus endet, erfolgt ein weiterer Abruf, damit auch die letzten Messpunkte gespeichert werden. Externes Laden kann ebenfalls Status 4 auslösen: Das ist kein sicherer Motorlaufnachweis.",
-                "Retrieve history when the monitor reports charging (status 4), and once more when charging ends to include the final samples. An external charger may also trigger status 4: this does not prove the engine is running.",
-            )
-            HistoryHelp.BUFFER -> tr("80 % unbekannte Daten", "80% unknown data") to tr(
-                "Zusätzlicher Schutz vor Datenverlust: Wenn seit dem letzten erfolgreichen Abruf ungefähr 28 Tage vergangen sind, wird auch ohne Ladeerkennung bei Reichweite synchronisiert. Grundlage sind bis zu 35 Tage History im 2-Minuten-Raster, rechnerisch 25.200 Messpunkte. Die tatsächliche nutzbare Speicherkapazität ist noch nicht exakt nachgewiesen.",
-                "Additional protection against data loss: after roughly 28 days since the last successful retrieval, sync when in range even without charging. Based on up to 35 days of history at 2-minute intervals, approximately 25,200 samples. Exact usable device capacity is not yet verified.",
-            )
-            HistoryHelp.STORAGE -> tr("Nicht synchronisierte Messpunkte", "Unsynchronized measurements") to tr(
-                "Ohne GATT können weder der genaue aktuelle Füllstand noch die exakte Anzahl unbekannter Messpunkte ausgelesen werden. Die Anzeige schätzt die Zahl aus dem letzten erfolgreichen Abruf und einem neuen Messpunkt alle zwei Minuten. Die Prozentangabe bezieht sich auf den geschätzten 35-Tage-Speicher mit 25.200 Messpunkten. Bei längerer Pause können ältere Punkte bereits überschrieben sein. Der manuelle Abruf fordert über E7/E3 alle momentan verfügbaren Messpunkte an, nicht nur die Schätzung.",
-                "Without GATT, the exact device fill level and number of unknown samples cannot be read. The displayed count is an estimate based on the last completed sync and one new sample every two minutes. The percentage refers to the estimated 35-day capacity of 25,200 samples. Older data may have been overwritten after longer gaps. Manual sync requests every currently available sample through E7/E3, not merely the estimated amount.",
-            )
-            HistoryHelp.BACKGROUND -> tr("Hintergrundabruf", "Background retrieval") to tr(
-                if (hasBackgroundPermission) {
-                    "Hintergrund-Bluetooth-Abrufe verwenden kurzzeitig einen Dienst mit sichtbarer Benachrichtigung. Android kann solche Verbindungen durch Energieverwaltung einschränken oder verzögern. Reichweite ist erforderlich."
-                } else {
-                    "Für automatische Bluetooth-Abrufe bei geschlossener App wird die Hintergrundstandortberechtigung („Immer zulassen“) benötigt. Ohne diese sind automatische Abrufe nur bei geöffneter App möglich."
-                },
-                if (hasBackgroundPermission) {
-                    "Background Bluetooth retrieval uses a temporary service with a visible notification. Android power management may restrict or delay these connections. The device must be in range."
-                } else {
-                    "Automatic Bluetooth retrieval while the app is closed needs background location permission (“Allow all the time”). Without it, automatic downloads only work while the app is open."
-                },
-            )
-            HistoryHelp.MANUAL -> tr("Vollständig synchronisieren", "Sync all history") to tr(
-                "Die App verbindet sich bei Bedarf automatisch, liest die aktuell gespeicherte Anzahl (E7) und fordert sämtliche verfügbaren History-Messpunkte (E3) an. Nach dem Speichern wird die selbst aufgebaute Verbindung wieder geschlossen. Die bereits lokal gespeicherte History bleibt erhalten, auch wenn der Abruf fehlschlägt. Der Abruf ist auch bei der Einstellung „Nie“ möglich.",
-                "The app connects automatically if needed, reads the current sample count (E7) and requests all available history samples (E3). Once stored, it closes any connection it opened. Previously saved local history is preserved even if the retrieval fails. This works in “Never” mode too.",
-            )
-        }
+    if (showHelp) {
         AlertDialog(
-            onDismissRequest = { activeHelp = null },
-            title = { Text(title) },
-            text = { Text(explanation) },
-            confirmButton = {
-                TextButton(onClick = { activeHelp = null }) {
-                    Text(tr("Schließen", "Close"))
+            onDismissRequest = { showHelp = false },
+            title = { Text(tr("Hilfe zur History-Aktualisierung", "History update help")) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HistoryHelp.values().forEach { topic ->
+                        val (title, explanation) = historyHelpText(topic, german, hasBackgroundPermission)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(title, fontWeight = FontWeight.SemiBold)
+                            Text(explanation, fontSize = 14.sp)
+                        }
+                    }
                 }
             },
+            confirmButton = { TextButton(onClick = { showHelp = false }) { Text(tr("Schließen", "Close")) } },
+        )
+    }
+}
+
+private fun historyHelpText(help: HistoryHelp, german: Boolean, hasBackgroundPermission: Boolean): Pair<String, String> {
+    fun tr(de: String, en: String) = if (german) de else en
+    return when (help) {
+        HistoryHelp.GENERAL -> tr("Aktualisierung History", "History updates") to tr(
+            "Diese Einstellung steuert nur automatische History-Abrufe über GATT. Die normale Live-Übersicht wird weiterhin über Bluetooth-Broadcasts aktualisiert. Manuelle Abrufe und ausdrücklich gestartete Tests sind unabhängig davon möglich.",
+            "These settings only control automatic history downloads through GATT. The live overview continues receiving Bluetooth broadcasts. Manual downloads and explicitly started tests are independent.",
+        )
+        HistoryHelp.ALWAYS -> tr("Immer", "Always") to tr(
+            "Sobald das ausgewählte Gerät in Reichweite ist, werden die gespeicherten Messpunkte automatisch abgerufen. Bei dauerhafter Reichweite frühestens nach 15 Minuten erneut. Die GATT-Verbindung wird nach jedem Abruf getrennt.",
+            "Retrieve stored measurements automatically when the selected device comes into range. While it remains nearby, retry at most once every 15 minutes. GATT disconnects after each retrieval.",
+        )
+        HistoryHelp.NEVER -> tr("Nie", "Never") to tr(
+            "Es werden keine automatischen GATT-Verbindungen für die History aufgebaut. Live-Anzeige und Benachrichtigungen bleiben aktiv. Der Button „Jetzt vollständig synchronisieren“ funktioniert weiterhin.",
+            "No automatic GATT connections are opened for history. Live data and notifications continue. The “Sync all history now” button still works.",
+        )
+        HistoryHelp.CHARGING -> tr("Laden erkannt", "Charging detected") to tr(
+            "Bei erkanntem Ladestatus (Gerätestatus 4) wird die History abgeholt. Wenn der Ladestatus endet, erfolgt ein weiterer Abruf, damit auch die letzten Messpunkte gespeichert werden. Externes Laden kann ebenfalls Status 4 auslösen: Das ist kein sicherer Motorlaufnachweis.",
+            "Retrieve history when the monitor reports charging (status 4), and once more when charging ends to include the final samples. An external charger may also trigger status 4: this does not prove the engine is running.",
+        )
+        HistoryHelp.BUFFER -> tr("80 % unbekannte Daten", "80% unknown data") to tr(
+            "Zusätzlicher Schutz vor Datenverlust: Wenn seit dem letzten erfolgreichen Abruf ungefähr 28 Tage vergangen sind, wird auch ohne Ladeerkennung bei Reichweite synchronisiert. Grundlage sind bis zu 35 Tage History im 2-Minuten-Raster, rechnerisch 25.200 Messpunkte. Die tatsächliche nutzbare Speicherkapazität ist noch nicht exakt nachgewiesen.",
+            "Additional protection against data loss: after roughly 28 days since the last successful retrieval, sync when in range even without charging. Based on up to 35 days of history at 2-minute intervals, approximately 25,200 samples. Exact usable device capacity is not yet verified.",
+        )
+        HistoryHelp.STORAGE -> tr("Nicht synchronisierte Messpunkte", "Unsynchronized measurements") to tr(
+            "Ohne GATT können weder der genaue aktuelle Füllstand noch die exakte Anzahl unbekannter Messpunkte ausgelesen werden. Die Anzeige schätzt die Zahl aus dem letzten erfolgreichen Abruf und einem neuen Messpunkt alle zwei Minuten. Die Prozentangabe bezieht sich auf den geschätzten 35-Tage-Speicher mit 25.200 Messpunkten. Bei längerer Pause können ältere Punkte bereits überschrieben sein. Der manuelle Abruf fordert über E7/E3 alle momentan verfügbaren Messpunkte an, nicht nur die Schätzung.",
+            "Without GATT, the exact device fill level and number of unknown samples cannot be read. The displayed count is an estimate based on the last completed sync and one new sample every two minutes. The percentage refers to the estimated 35-day capacity of 25,200 samples. Older data may have been overwritten after longer gaps. Manual sync requests every currently available sample through E7/E3, not merely the estimated amount.",
+        )
+        HistoryHelp.BACKGROUND -> tr("Hintergrundabruf", "Background retrieval") to tr(
+            if (hasBackgroundPermission) {
+                "Hintergrund-Bluetooth-Abrufe verwenden kurzzeitig einen Dienst mit sichtbarer Benachrichtigung. Android kann solche Verbindungen durch Energieverwaltung einschränken oder verzögern. Reichweite ist erforderlich."
+            } else {
+                "Für automatische Bluetooth-Abrufe bei geschlossener App wird die Hintergrundstandortberechtigung („Immer zulassen“) benötigt. Ohne diese sind automatische Abrufe nur bei geöffneter App möglich."
+            },
+            if (hasBackgroundPermission) {
+                "Background Bluetooth retrieval uses a temporary service with a visible notification. Android power management may restrict or delay these connections. The device must be in range."
+            } else {
+                "Automatic Bluetooth retrieval while the app is closed needs background location permission (“Allow all the time”). Without it, automatic downloads only work while the app is open."
+            },
+        )
+        HistoryHelp.MANUAL -> tr("Vollständig synchronisieren", "Sync all history") to tr(
+            "Die App verbindet sich bei Bedarf automatisch, liest die aktuell gespeicherte Anzahl (E7) und fordert sämtliche verfügbaren History-Messpunkte (E3) an. Nach dem Speichern wird die selbst aufgebaute Verbindung wieder geschlossen. Die bereits lokal gespeicherte History bleibt erhalten, auch wenn der Abruf fehlschlägt. Der Abruf ist auch bei der Einstellung „Nie“ möglich.",
+            "The app connects automatically if needed, reads the current sample count (E7) and requests all available history samples (E3). Once stored, it closes any connection it opened. Previously saved local history is preserved even if the retrieval fails. This works in “Never” mode too.",
         )
     }
 }
@@ -360,31 +367,18 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
 private fun CompactHistoryOption(
     title: String,
     selected: Boolean,
-    german: Boolean,
     onSelect: () -> Unit,
-    onInfo: () -> Unit,
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = SyncPanel)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(selected = selected, onClick = onSelect)
-            Text(
-                title,
-                fontSize = 16.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                modifier = Modifier.weight(1f).clickable(onClick = onSelect).padding(start = 6.dp, top = 10.dp, bottom = 10.dp),
-            )
-            HistoryInfoButton(german, onInfo)
-        }
-    }
-}
-
-@Composable
-private fun HistoryInfoButton(german: Boolean, onClick: () -> Unit) {
-    val description = if (german) "Weitere Informationen" else "More information"
-    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = description }) {
-        Text("ⓘ", color = SyncAccent, fontSize = 21.sp)
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Text(
+            title,
+            fontSize = 16.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.weight(1f).clickable(onClick = onSelect).padding(start = 6.dp, top = 10.dp, bottom = 10.dp),
+        )
     }
 }
