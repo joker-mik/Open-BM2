@@ -180,12 +180,14 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
                         when {
                             selectedAddress == null -> "—"
                             visibleEstimate == null -> tr("Unbekannt", "Unknown")
-                            possibleOverflow -> tr(
-                                "bis zu " + formatCount.format(visibleEstimate) + " (geschätzt)",
-                                "up to " + formatCount.format(visibleEstimate) + " (estimated)",
-                            )
-                            else -> "≈ " + formatCount.format(visibleEstimate) + " " +
-                                tr("Messpunkte", "samples")
+                            else -> {
+                                val share = NumberFormat.getPercentInstance(locale).apply {
+                                    maximumFractionDigits = 1
+                                }.format(visibleEstimate.toDouble() / HISTORY_ESTIMATED_CAPACITY_SAMPLES)
+                                val prefix = if (possibleOverflow) tr("bis zu ", "up to ") else "≈ "
+                                prefix + formatCount.format(visibleEstimate) + " " +
+                                    tr("Messpunkte", "samples") + " (" + share.replace(' ', '\u00a0') + ")"
+                            }
                         },
                         fontSize = 23.sp,
                         fontWeight = FontWeight.Bold,
@@ -321,8 +323,8 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
                 "Additional protection against data loss: after roughly 28 days since the last successful retrieval, sync when in range even without charging. Based on up to 35 days of history at 2-minute intervals, approximately 25,200 samples. Exact usable device capacity is not yet verified.",
             )
             HistoryHelp.STORAGE -> tr("Nicht synchronisierte Messpunkte", "Unsynchronized measurements") to tr(
-                "Ohne GATT können weder der genaue aktuelle Füllstand noch die exakte Anzahl unbekannter Messpunkte ausgelesen werden. Die Anzeige schätzt die Zahl aus dem letzten erfolgreichen Abruf und einem neuen Messpunkt alle zwei Minuten. Maximal etwa 25.200 Messpunkte könnten gleichzeitig im Gerät liegen. Bei längerer Pause können ältere Punkte bereits überschrieben sein. Der manuelle Abruf fordert über E7/E3 alle momentan verfügbaren Messpunkte an, nicht nur die Schätzung.",
-                "Without GATT, the exact device fill level and number of unknown samples cannot be read. The displayed count is an estimate based on the last completed sync and one new sample every two minutes. The device may hold about 25,200 samples at once. Older data may have been overwritten after longer gaps. Manual sync requests every currently available sample through E7/E3, not merely the estimated amount.",
+                "Ohne GATT können weder der genaue aktuelle Füllstand noch die exakte Anzahl unbekannter Messpunkte ausgelesen werden. Die Anzeige schätzt die Zahl aus dem letzten erfolgreichen Abruf und einem neuen Messpunkt alle zwei Minuten. Die Prozentangabe bezieht sich auf den geschätzten 35-Tage-Speicher mit 25.200 Messpunkten. Bei längerer Pause können ältere Punkte bereits überschrieben sein. Der manuelle Abruf fordert über E7/E3 alle momentan verfügbaren Messpunkte an, nicht nur die Schätzung.",
+                "Without GATT, the exact device fill level and number of unknown samples cannot be read. The displayed count is an estimate based on the last completed sync and one new sample every two minutes. The percentage refers to the estimated 35-day capacity of 25,200 samples. Older data may have been overwritten after longer gaps. Manual sync requests every currently available sample through E7/E3, not merely the estimated amount.",
             )
             HistoryHelp.BACKGROUND -> tr("Hintergrundabruf", "Background retrieval") to tr(
                 if (hasBackgroundPermission) {
