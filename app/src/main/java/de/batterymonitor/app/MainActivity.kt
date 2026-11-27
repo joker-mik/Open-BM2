@@ -471,7 +471,6 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
                     Text(tr("Letzter Ladetest: ", "Last charging test: ") + (if (hasChargeResult) tr("gespeichert", "saved") else tr("nicht vorhanden", "not available")))
                     Text("${tr("Dateispeicher", "File storage")}: ${formatBytes(vm.localStorageBytes())}")
                     Text(tr("Fahrten werden derzeit aus den 2-Minuten-Start/Stop-Ereignissen der History abgeleitet.", "Trips are currently derived from the 2-minute start/stop history events."), color = Color.LightGray, fontSize = 12.sp)
-                    OutlinedButton(onClick = vm::clearCrankHistory, modifier = Modifier.fillMaxWidth()) { Text(tr("Gespeicherte Startkurven löschen", "Delete saved crank curves")) }
                 }
             }
         }
