@@ -105,7 +105,7 @@ internal fun NotificationSettingsScreen(pad: PaddingValues, german: Boolean) {
                 checked = config.insufficientChargingEnabled,
                 onChecked = { save(config.copy(insufficientChargingEnabled = it)) },
             ) {
-                Text(tr("Warnung nach mindestens 30 s BM2-Aktivzustand bei Status ≠ 4. Dafür werden F5/GATT-Daten benötigt.", "Alert after at least 30 s BM2 activity while status ≠ 4. This requires F5/GATT data."), color = Color.LightGray)
+                Text(tr("Warnung, wenn der BM2 über die Verbindung mindestens 30 Sekunden lang Aktivität meldet, ohne Ladung zu erkennen.", "Alerts when live readings from the BM2 indicate activity without charging for at least 30 seconds."), color = Color.LightGray)
             }
         }
 

@@ -14,12 +14,12 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import de.batterymonitor.app.MainActivity
 import de.batterymonitor.app.overviewStatusName
+import de.batterymonitor.app.protocol.LiveData
 import java.util.Locale
 
 object BackgroundAlertEvaluator {
     private const val CHANNEL = "batterymonitor_alerts"
     private const val OVER_VOLTAGE_THRESHOLD = 15.0f
-    private const val ACTIVITY_WARN_DELAY_MS = 30_000L
 
     fun evaluate(context: Context, voltage: Float, soc: Int, status: Int, crankVoltage: Float, crankStatus: Int, now: Long) =
         evaluateBroadcast(context, voltage, soc, status, crankVoltage, crankStatus, now)
@@ -68,30 +68,16 @@ object BackgroundAlertEvaluator {
         evaluateOverVoltage(context, voltage, cfg, p)
     }
 
-    fun evaluateLive(context: Context, voltage: Float, status: Int, activityFlag: Int, now: Long) {
-        val address = BackgroundScanReceiver.preferredAddress(context) ?: return
+    internal fun evaluateLive(context: Context, address: String, live: LiveData, now: Long, window: ChargingActivityWindow) {
         val cfg = NotificationSettings.load(context)
         val p = BackgroundScanReceiver.devicePreferences(context, address)
-        evaluateOverVoltage(context, voltage, cfg, p)
-
-        if (!cfg.insufficientChargingEnabled) {
-            p.edit().remove("activity_bad_since").putBoolean("activity_bad_notified", false).apply()
-            return
-        }
-
-        val bad = activityFlag == 1 && status != 4
-        if (!bad) {
-            p.edit().remove("activity_bad_since").putBoolean("activity_bad_notified", false).apply()
-            return
-        }
-
-        val since = p.getLong("activity_bad_since", 0L)
-        if (since == 0L) {
-            p.edit().putLong("activity_bad_since", now).apply()
-            return
-        }
-        if (!p.getBoolean("activity_bad_notified", false) && now - since >= ACTIVITY_WARN_DELAY_MS) {
-            notify(context, 1005, "BM2: Ladespannung ungenügend", String.format(Locale.GERMANY, "%.2f V · Seit mindestens 30 s keine Ladung erkannt", voltage))
+        evaluateOverVoltage(context, live.voltage, cfg, p)
+        val insufficient = cfg.insufficientChargingEnabled && live.activityFlag == 1 && live.status != 4
+        val due = window.observe(insufficient, now)
+        if (!insufficient) {
+            if (p.getBoolean("activity_bad_notified", false)) p.edit().remove("activity_bad_notified").apply()
+        } else if (due && !p.getBoolean("activity_bad_notified", false)) {
+            notify(context, 1005, "BM2: Ladespannung ungenügend", String.format(Locale.GERMANY, "%.2f V · Seit mindestens 30 s keine Ladung erkannt", live.voltage))
             p.edit().putBoolean("activity_bad_notified", true).apply()
         }
     }
@@ -132,4 +118,25 @@ internal fun voltageAlarmLevel(status: Int, soc: Int, warningSoc: Int, criticalS
     status == 3 || soc <= criticalSoc -> 2
     status == 2 || soc <= warningSoc -> 1
     else -> 0
+}
+
+internal class ChargingActivityWindow {
+    private var since: Long? = null
+    private var last: Long? = null
+
+    fun observe(insufficient: Boolean, now: Long): Boolean {
+        if (!insufficient) {
+            reset()
+            return false
+        }
+        val previous = last
+        if (previous == null || now - previous !in 0L..30_000L) since = now
+        last = now
+        return now - requireNotNull(since) >= 30_000L
+    }
+
+    fun reset() {
+        since = null
+        last = null
+    }
 }

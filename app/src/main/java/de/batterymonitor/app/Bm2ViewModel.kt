@@ -139,7 +139,6 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         publishBackgroundSnapshot()
         viewModelScope.launch {
             var lastCrankRaw: String? = null
-            var lastLiveAt = client.state.value.liveReceivedAtMillis
             var lastAdvertisementAt = client.state.value.advertisementReceivedAtMillis
             var transportActive = false
             var discoveryBefore = false
@@ -202,18 +201,6 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 if (crank != null && crank.rawHex.isNotBlank() && crank.rawHex != lastCrankRaw) {
                     saveCrank(crank)
                     lastCrankRaw = crank.rawHex
-                }
-                if (s.live != null && s.liveReceivedAtMillis != null && s.liveReceivedAtMillis != lastLiveAt && s.deviceAddress.equals(preferredAddress, ignoreCase = true)) {
-                    if (isRecentMeasurement(s.liveReceivedAtMillis)) {
-                        BackgroundAlertEvaluator.evaluateLive(
-                            context = application,
-                            voltage = s.live.voltage,
-                            status = s.live.status,
-                            activityFlag = s.live.activityFlag,
-                            now = s.liveReceivedAtMillis,
-                        )
-                    }
-                    lastLiveAt = s.liveReceivedAtMillis
                 }
 
                 if (

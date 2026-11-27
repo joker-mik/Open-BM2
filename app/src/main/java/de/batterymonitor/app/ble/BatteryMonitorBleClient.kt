@@ -24,6 +24,8 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import de.batterymonitor.app.HistoryStore
+import de.batterymonitor.app.background.BackgroundAlertEvaluator
+import de.batterymonitor.app.background.ChargingActivityWindow
 import de.batterymonitor.app.background.HistorySyncPreferences
 import de.batterymonitor.app.StoredHistoryPoint
 import de.batterymonitor.app.protocol.BatteryTypeInfo
@@ -113,6 +115,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val adapter: BluetoothAdapter? get() = manager?.adapter
     private val handler = Handler(Looper.getMainLooper())
+    private val chargingActivity = ChargingActivityWindow()
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val historyStore = HistoryStore(context)
 
@@ -972,6 +975,9 @@ class BatteryMonitorBleClient(private val context: Context) {
                 _state.value.deviceAddress?.let { address ->
                     if (address.equals(context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
                             .getString(KEY_PREFERRED_DEVICE_ADDRESS, null), true)) {
+                        if (System.currentTimeMillis() - receivedAtMillis in 0L..30_000L) {
+                            BackgroundAlertEvaluator.evaluateLive(context, address, it, receivedAtMillis, chargingActivity)
+                        }
                         ParkingLocation.onSample(context, address, it.status, receivedAtMillis)
                     }
                 }
@@ -1571,6 +1577,7 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun closeGatt() {
+        chargingActivity.reset()
         val previous = gatt
         gatt = null
         // Clear identity before Android can dispatch a late callback from this
