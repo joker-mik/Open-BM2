@@ -734,7 +734,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             chargePhase = 3,
             chargeStage2StartedAtMillis = startedAt,
             chargeError = null,
-            chargeStatusText = "Messfenster läuft … Drehzahl bei etwa 2500 U/min stabil halten",
+            chargeStatusText = "Messung nach 8 Sekunden · etwa 2500 U/min halten",
             statusText = "Ladetest: hohe Drehzahl",
         )
         if (!send(Bm2Protocol.cmdChargeStage2)) {

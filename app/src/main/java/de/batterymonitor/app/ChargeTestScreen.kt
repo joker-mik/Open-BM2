@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -26,7 +26,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -95,156 +94,157 @@ internal fun ChargeTestScreen(
     }
 
     val showingResult = !showPreparation && !state.chargeSessionActive && state.chargePhase == 0 && state.chargeTest != null
-    Column(
-        Modifier.fillMaxSize().padding(pad).background(ChargeBg)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = if (showingResult) Arrangement.SpaceBetween else Arrangement.spacedBy(8.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End) {
-            if (showingResult) {
-                state.chargeTestRecordedAtMillis?.let { timestamp ->
-                    val formatted = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM,
-                        if (german) Locale.GERMANY else Locale.US).format(Date(timestamp))
-                    Text(tr("Letzte Messung: ", "Last measurement: ") + formatted, Modifier.weight(1f), color = Color.LightGray, fontSize = 14.sp)
+    BoxWithConstraints(Modifier.fillMaxSize().padding(pad).background(ChargeBg)) {
+        val showGauge = maxHeight >= 350.dp
+        Column(
+            Modifier.fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = if (showingResult) Arrangement.SpaceBetween else Arrangement.spacedBy(8.dp),
+        ) {
+            if (!showPreparation && state.chargePhase !in 2..3) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End) {
+                if (showingResult) {
+                    state.chargeTestRecordedAtMillis?.let { timestamp ->
+                        val formatted = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM,
+                            if (german) Locale.GERMANY else Locale.US).format(Date(timestamp))
+                        Text(tr("Letzte Messung: ", "Last measurement: ") + formatted, Modifier.weight(1f), color = Color.LightGray, fontSize = 14.sp)
+                    }
                 }
+                TestHelpButton(tr("Hilfe zum Ladetest", "Charging test help")) { showHelp = true }
             }
-            TestHelpButton(tr("Hilfe zum Ladetest", "Charging test help")) { showHelp = true }
-        }
 
-        if (!showPreparation && !state.chargeSessionActive && state.chargePhase == 0 && state.chargeError != null) {
-            ChargeInfoCard(
-                title = tr("Test nicht abgeschlossen", "Test not completed"),
-                text = state.chargeError,
-            )
-        }
-
-        when {
-            state.chargePhase == 1 -> {
-                ChargeStageHeader(1, tr("Leerlaufmessung", "Idle measurement"))
+            if (!showPreparation && !state.chargeSessionActive && state.chargePhase == 0 && state.chargeError != null) {
                 ChargeInfoCard(
-                    title = tr("Messung läuft", "Measurement in progress"),
-                    text = tr(
-                        "• Motor im Leerlauf laufen lassen.\n• Drehzahl möglichst konstant halten.\n• Der Leerlaufwert wird gerade gespeichert.",
-                        "• Keep the engine idling.\n• Keep engine speed as steady as possible.\n• The idle reading is being stored.",
-                    ),
+                    title = tr("Test nicht abgeschlossen", "Test not completed"),
+                    text = state.chargeError,
                 )
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                OutlinedButton(onClick = {
-                    vm.cancelChargeTest()
-                    showPreparation = false
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text(tr("Abbrechen", "Cancel"))
-                }
             }
 
-            state.chargePhase == 2 -> {
-                ChargeStageHeader(2, tr("Messung bei erhöhter Drehzahl", "High-RPM measurement"))
-                ChargeInfoCard(
-                    title = tr("Drehzahl erhöhen", "Increase engine speed"),
-                    text = tr(
-                        "• Motordrehzahl auf etwa 2500 U/min erhöhen.\n• Drehzahl stabil halten.\n• Mit „Schritt 2 starten“ beginnt das etwa 8 Sekunden lange Messfenster.",
-                        "• Increase engine speed to about 2500 rpm.\n• Keep the speed steady.\n• Select “Start step 2” for the approximately 8-second measurement window.",
-                    ),
-                )
-                RpmGauge(targetRpm = 2500, german = german)
-                state.chargeError?.let { Text(it, color = ChargeWarn, fontSize = 13.sp) }
-                Button(onClick = vm::continueChargeTest, modifier = Modifier.fillMaxWidth()) {
-                    Text(tr("Schritt 2 starten", "Start step 2"))
-                }
-                OutlinedButton(onClick = {
-                    vm.cancelChargeTest()
-                    showPreparation = false
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text(tr("Abbrechen", "Cancel"))
-                }
-            }
-
-            state.chargePhase == 3 -> {
-                ChargeStage2Running(
-                    startedAtMillis = state.chargeStage2StartedAtMillis,
-                    german = german,
-                )
-                OutlinedButton(onClick = {
-                    vm.cancelChargeTest()
-                    showPreparation = false
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text(tr("Abbrechen", "Cancel"))
-                }
-            }
-
-            state.chargeSessionActive -> {
-                if (!state.connected) {
+            when {
+                state.chargePhase == 1 -> {
+                    ChargeStageHeader(1, tr("Leerlaufmessung", "Idle measurement"))
                     ChargeInfoCard(
-                        title = tr("Verbindung wird aufgebaut", "Connecting to device"),
+                        title = tr("Messung läuft", "Measurement in progress"),
                         text = tr(
-                            "Die Verbindung für den Ladetest wird automatisch hergestellt. Bitte kurz warten.",
-                            "The connection for the charging test is established automatically. Please wait.",
+                            "• Motor im Leerlauf laufen lassen.\n• Drehzahl möglichst konstant halten.\n• Der Leerlaufwert wird gerade gespeichert.",
+                            "• Keep the engine idling.\n• Keep engine speed as steady as possible.\n• The idle reading is being stored.",
                         ),
                     )
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                } else {
-                    ChargeStageHeader(1, tr("Leerlaufmessung", "Idle measurement"))
-                    ChargeInfoCard(
-                        title = tr("Motor im Leerlauf", "Engine idling"),
-                        text = tr(
-                            "• Motor starten und im Leerlauf laufen lassen.\n• Größere Verbraucher wie Klimaanlage, Sitzheizung und Heckscheibenheizung möglichst ausschalten.\n• Danach die Leerlaufmessung starten.",
-                            "• Start the engine and let it idle.\n• Switch off major electrical loads such as air conditioning, seat heating and rear-window heating where possible.\n• Then start the idle measurement.",
-                        ),
-                    )
-                    state.chargeError?.let { Text(it, color = ChargeWarn, fontSize = 13.sp) }
-                    Button(
-                        onClick = {
-                            val freshLiveAt = state.liveReceivedAtMillis?.takeIf {
-                                it >= (state.chargeSessionConnectedAtMillis ?: Long.MAX_VALUE)
-                            }
-                            val warn = chargePrecheckNeedsWarning(
-                                liveStatus = state.live?.status,
-                                liveReceivedAtMillis = freshLiveAt,
-                                nowMillis = System.currentTimeMillis(),
-                            )
-                            if (warn) showPrecheckWarning = true else vm.startChargeTest()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(tr("Leerlaufmessung starten", "Start idle measurement"))
+                    OutlinedButton(onClick = {
+                        vm.cancelChargeTest()
+                        showPreparation = false
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(tr("Abbrechen", "Cancel"))
                     }
                 }
-                OutlinedButton(onClick = {
-                    vm.cancelChargeTest()
-                    showPreparation = false
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text(tr("Abbrechen", "Cancel"))
+
+                state.chargePhase == 2 -> {
+                    ChargeStepPanel(tr("2 · Erhöhte Drehzahl", "2 · Higher engine speed"), german, { showHelp = true }) {
+                        Text(tr("Etwa 2500 U/min halten und „Schritt 2 starten“ antippen. Die Spannung wird 8 Sekunden nach dem Antippen gemessen.",
+                            "Hold about 2500 rpm and tap “Start step 2”. The voltage is measured 8 seconds after the tap."))
+                    }
+                    if (showGauge) RpmGauge(targetRpm = 2500, german = german)
+                    state.chargeError?.let { Text(it, color = ChargeWarn, fontSize = 13.sp) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = vm::cancelChargeTest, modifier = Modifier.weight(1f)) {
+                            Text(tr("Abbrechen", "Cancel"))
+                        }
+                        Button(onClick = vm::continueChargeTest, modifier = Modifier.weight(1f)) {
+                            Text(tr("Schritt 2 starten", "Start step 2"))
+                        }
+                    }
                 }
-            }
 
-            showPreparation -> {
-                ChargeIntro(
-                    german = german,
-                    onCancel = { showPreparation = false },
-                    onStart = { showPreparation = false; vm.prepareChargeTest() },
-                )
-            }
+                state.chargePhase == 3 -> {
+                    ChargeStage2Running(
+                        startedAtMillis = state.chargeStage2StartedAtMillis,
+                        showGauge = showGauge,
+                        onHelp = { showHelp = true },
+                        german = german,
+                    )
+                    OutlinedButton(onClick = {
+                        vm.cancelChargeTest()
+                        showPreparation = false
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(tr("Abbrechen", "Cancel"))
+                    }
+                }
 
-            state.chargeTest != null -> {
-                ChargeResult(
-                    result = requireNotNull(state.chargeTest),
-                    german = german,
-                    onRepeat = { showPreparation = true },
-                )
-            }
+                state.chargeSessionActive -> {
+                    if (!state.connected) {
+                        ChargeInfoCard(
+                            title = tr("Verbindung wird aufgebaut", "Connecting to device"),
+                            text = tr(
+                                "Die Verbindung für den Ladetest wird automatisch hergestellt. Bitte kurz warten.",
+                                "The connection for the charging test is established automatically. Please wait.",
+                            ),
+                        )
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else {
+                        ChargeStageHeader(1, tr("Leerlaufmessung", "Idle measurement"))
+                        ChargeInfoCard(
+                            title = tr("Motor im Leerlauf", "Engine idling"),
+                            text = tr(
+                                "• Motor starten und im Leerlauf laufen lassen.\n• Größere Verbraucher wie Klimaanlage, Sitzheizung und Heckscheibenheizung möglichst ausschalten.\n• Danach die Leerlaufmessung starten.",
+                                "• Start the engine and let it idle.\n• Switch off major electrical loads such as air conditioning, seat heating and rear-window heating where possible.\n• Then start the idle measurement.",
+                            ),
+                        )
+                        state.chargeError?.let { Text(it, color = ChargeWarn, fontSize = 13.sp) }
+                        Button(
+                            onClick = {
+                                val freshLiveAt = state.liveReceivedAtMillis?.takeIf {
+                                    it >= (state.chargeSessionConnectedAtMillis ?: Long.MAX_VALUE)
+                                }
+                                val warn = chargePrecheckNeedsWarning(
+                                    liveStatus = state.live?.status,
+                                    liveReceivedAtMillis = freshLiveAt,
+                                    nowMillis = System.currentTimeMillis(),
+                                )
+                                if (warn) showPrecheckWarning = true else vm.startChargeTest()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(tr("Leerlaufmessung starten", "Start idle measurement"))
+                        }
+                    }
+                    OutlinedButton(onClick = {
+                        vm.cancelChargeTest()
+                        showPreparation = false
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(tr("Abbrechen", "Cancel"))
+                    }
+                }
 
-            else -> {
-                ChargeInfoCard(
-                    title = tr("Noch kein Ladetest vorhanden", "No charging test yet"),
-                    text = tr(
-                        "Nach dem ersten vollständigen Ladetest werden die Ergebnisse hier gespeichert und auch nach einem Neustart angezeigt.",
-                        "After the first completed charging test, the results are saved here and remain available after restarting the app.",
-                    ),
-                )
-                Button(onClick = { showPreparation = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(tr("Test vorbereiten", "Prepare test"))
+                showPreparation -> {
+                    ChargeIntro(
+                        onHelp = { showHelp = true },
+                        german = german,
+                        onCancel = { showPreparation = false },
+                        onStart = { showPreparation = false; vm.prepareChargeTest() },
+                    )
+                }
+
+                state.chargeTest != null -> {
+                    ChargeResult(
+                        result = requireNotNull(state.chargeTest),
+                        german = german,
+                        onRepeat = { showPreparation = true },
+                    )
+                }
+
+                else -> {
+                    ChargeInfoCard(
+                        title = tr("Noch kein Ladetest vorhanden", "No charging test yet"),
+                        text = tr(
+                            "Nach dem ersten vollständigen Ladetest werden die Ergebnisse hier gespeichert und auch nach einem Neustart angezeigt.",
+                            "After the first completed charging test, the results are saved here and remain available after restarting the app.",
+                        ),
+                    )
+                    Button(onClick = { showPreparation = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(tr("Test vorbereiten", "Prepare test"))
+                    }
                 }
             }
         }
@@ -284,31 +284,15 @@ internal fun ChargeTestScreen(
 }
 
 @Composable
-private fun ChargeIntro(german: Boolean, onCancel: () -> Unit, onStart: () -> Unit) {
+private fun ChargeIntro(german: Boolean, onHelp: () -> Unit, onCancel: () -> Unit, onStart: () -> Unit) {
     fun tr(de: String, en: String) = if (german) de else en
-    ChargeInfoCard(
-        title = tr("So läuft der Ladetest ab", "How the charging test works"),
-        text = tr(
-            "Der Ladetest besteht aus zwei Messungen: Zuerst wird die Ladespannung im Leerlauf erfasst. Anschließend erhöhen Sie die Drehzahl auf etwa 2500 U/min. Die zweite Messung dauert ungefähr 8 Sekunden.",
-            "The charging test has two stages: first, charging voltage is measured at idle. Then increase engine speed to about 2500 rpm. The second measurement takes approximately 8 seconds.",
-        ),
-    )
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        ChargeStepCard(
-            number = 1,
-            title = tr("Leerlauf", "Idle"),
-            subtitle = tr("Motor stabil im Leerlauf", "Engine idling steadily"),
-            modifier = Modifier.weight(1f),
-        )
-        ChargeStepCard(
-            number = 2,
-            title = tr("≈ 2500 U/min", "≈ 2500 rpm"),
-            subtitle = tr("Drehzahl 8 s stabil halten", "Hold speed steady for 8 s"),
-            modifier = Modifier.weight(1f),
-        )
+    ChargeStepPanel(tr("Ablauf des Ladetests", "Charging test steps"), german, onHelp) {
+        Text(tr("• Motor im Leerlauf laufen lassen und die erste Messung starten.",
+            "• Let the engine idle and start the first measurement."))
+        Text(tr("• Drehzahl auf etwa 2500 U/min erhöhen und „Schritt 2 starten“ antippen.",
+            "• Raise engine speed to about 2500 rpm and tap “Start step 2”."))
+        Text(tr("• Drehzahl stabil halten. Die zweite Messung erfolgt 8 Sekunden nach dem Antippen.",
+            "• Keep engine speed steady. The second reading is taken 8 seconds after the tap."))
     }
     Row(
         Modifier.fillMaxWidth(),
@@ -324,23 +308,14 @@ private fun ChargeIntro(german: Boolean, onCancel: () -> Unit, onStart: () -> Un
 }
 
 @Composable
-private fun ChargeStepCard(number: Int, title: String, subtitle: String, modifier: Modifier = Modifier) {
-    Card(colors = CardDefaults.cardColors(containerColor = ChargePanel), modifier = modifier) {
-        Column(
-            Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Surface(shape = RoundedCornerShape(50), color = ChargeAccent) {
-                Text(
-                    number.toString(),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    color = Color.Black,
-                    fontWeight = FontWeight.Bold,
-                )
+private fun ChargeStepPanel(title: String, german: Boolean, onHelp: () -> Unit, content: @Composable () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = ChargePanel), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                TestHelpButton(if (german) "Hilfe zum Ladetest" else "Charging test help", onClick = onHelp)
             }
-            Text(title, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            Text(subtitle, color = Color.LightGray, fontSize = 12.sp, textAlign = TextAlign.Center)
+            content()
         }
     }
 }
@@ -368,7 +343,7 @@ private fun ChargeInfoCard(title: String, text: String) {
 }
 
 @Composable
-private fun ChargeStage2Running(startedAtMillis: Long?, german: Boolean) {
+private fun ChargeStage2Running(startedAtMillis: Long?, german: Boolean, showGauge: Boolean, onHelp: () -> Unit) {
     fun tr(de: String, en: String) = if (german) de else en
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(startedAtMillis) {
@@ -380,9 +355,8 @@ private fun ChargeStage2Running(startedAtMillis: Long?, german: Boolean) {
     val end = (startedAtMillis ?: now) + CHARGE_STAGE2_SECONDS * 1000L
     val remaining = ceil(((end - now).coerceAtLeast(0L)) / 1000.0).toInt()
 
-    ChargeStageHeader(2, tr("Messung bei erhöhter Drehzahl", "High-RPM measurement"))
-    RpmGauge(targetRpm = 2500, german = german)
-    Text(
+    ChargeStepPanel(tr("2 · Erhöhte Drehzahl", "2 · Higher engine speed"), german, onHelp) {
+        Text(
         if (remaining > 0) {
             tr(
                 "Drehzahl bei etwa 2500 U/min stabil halten · Messung in $remaining s",
@@ -390,8 +364,8 @@ private fun ChargeStage2Running(startedAtMillis: Long?, german: Boolean) {
             )
         } else {
             tr(
-                "Messfenster abgeschlossen · warte auf das Ergebnis …",
-                "Measurement window complete · waiting for the result …",
+                "Warte auf das Messergebnis …",
+                "Waiting for the reading …",
             )
         },
         modifier = Modifier.fillMaxWidth(),
@@ -399,6 +373,8 @@ private fun ChargeStage2Running(startedAtMillis: Long?, german: Boolean) {
         fontSize = 17.sp,
         fontWeight = FontWeight.SemiBold,
     )
+    }
+    if (showGauge) RpmGauge(targetRpm = 2500, german = german)
     LinearProgressIndicator(
         progress = {
             (CHARGE_STAGE2_SECONDS - remaining).coerceIn(0, CHARGE_STAGE2_SECONDS) /
@@ -410,7 +386,7 @@ private fun ChargeStage2Running(startedAtMillis: Long?, german: Boolean) {
 
 @Composable
 private fun RpmGauge(targetRpm: Int, german: Boolean) {
-    Canvas(Modifier.fillMaxWidth().height(190.dp).padding(horizontal = 22.dp, vertical = 8.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(116.dp).padding(horizontal = 22.dp, vertical = 8.dp)) {
         val center = Offset(size.width / 2f, size.height * 0.84f)
         val radius = minOf(size.width * 0.40f, size.height * 0.72f)
         val arcTopLeft = Offset(center.x - radius, center.y - radius)
@@ -581,51 +557,15 @@ private fun ChargeHelpDialog(german: Boolean, onDismiss: () -> Unit) {
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    tr(
-                        "Normal: Die gemessenen Ladespannungen liegen im erwarteten Bereich.",
-                        "Normal: The measured charging voltages are within the expected range.",
-                    ),
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    tr(
-                        "Niedrig: Eine zu geringe Ladespannung kann unter anderem durch Riemen-, Leitungs-, Kontakt- oder Lichtmaschinenprobleme entstehen. Die Messung allein bestimmt die Ursache nicht.",
-                        "Low: Low charging voltage can be caused by belt, wiring, connection or alternator problems. This measurement alone does not identify the cause.",
-                    ),
-                )
-                Text(
-                    tr(
-                        "Hoch: Eine zu hohe Ladespannung kann auf ein Problem der Spannungsregelung hinweisen und die Batterie belasten.",
-                        "High: Excessive charging voltage can indicate a voltage-regulation problem and can stress the battery.",
-                    ),
-                )
-                Text(
-                    tr(
-                        "Keine Ladeaktivität: Prüfen Sie zunächst, ob der Motor läuft und ob das Messgerät aktuelle Werte liefert. Danach können Verkabelung, Sicherungen, Riemen und Lichtmaschine geprüft werden.",
-                        "No charging activity: First verify that the engine is running and that the monitor is providing current measurements. Then check wiring, fuses, belt and alternator as appropriate.",
-                    ),
-                )
-                Text(
-                    tr(
-                        "Stark wechselnde Ladebedingungen können die Auswertung verfälschen. Wiederholen Sie den Test bei möglichst stabiler Drehzahl und stabilen Verbrauchern.",
-                        "Rapidly changing charging conditions can affect the result. Repeat the test with engine speed and electrical loads as stable as possible.",
-                    ),
-                )
-                Text(
-                    tr(
-                        "Der Test bewertet ausschließlich die gemessenen Ladespannungen. Er ersetzt keine Prüfung von Ladestrom, Wechselspannungsanteil, Verkabelung oder Herstellervorgaben.",
-                        "The test evaluates measured charging voltages only. It does not replace checks of charging current, voltage ripple, wiring or manufacturer specifications.",
-                    ),
-                )
-                Text(
-                    tr(
-                        "Die angezeigten Spannungsbänder orientieren sich an der untersuchten Original-App. Fahrzeug- und batteriespezifische Herstellervorgaben haben Vorrang.",
-                        "The displayed voltage bands follow the examined original app. Vehicle- and battery-specific manufacturer specifications take precedence.",
-                    ),
-                    color = Color.Gray,
-                    fontSize = 11.sp,
-                )
+                Text(tr("Messwerte einordnen", "Reading the results"), fontWeight = FontWeight.Bold)
+                Text(tr("• Grün: Spannung im Normalbereich.\n• Orange: Spannung darunter.\n• Rot: Spannung darüber.",
+                    "• Green: voltage within range.\n• Orange: voltage below range.\n• Red: voltage above range."))
+                Text(tr("Wenn der Wert auffällt", "If a reading is outside the range"), fontWeight = FontWeight.Bold)
+                Text(tr("Den Test bei stabiler Drehzahl und gleichbleibenden Verbrauchern wiederholen. Bei fehlender Ladeaktivität prüfen, ob der Motor läuft und aktuelle Messwerte ankommen.",
+                    "Repeat the test with steady engine speed and electrical load. If no charging activity is detected, check that the engine is running and fresh readings are arriving."))
+                Text(tr("Was der Test bewertet", "What the test measures"), fontWeight = FontWeight.Bold)
+                Text(tr("Gemessen wird die Ladespannung im Leerlauf und bei erhöhter Drehzahl. Für die Beurteilung des Fahrzeugs gelten die Vorgaben des Herstellers.",
+                    "The test measures charging voltage at idle and at higher engine speed. Use the manufacturer’s specifications for your vehicle."))
             }
         },
         confirmButton = {
