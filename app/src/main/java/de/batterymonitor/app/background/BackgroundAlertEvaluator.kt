@@ -15,9 +15,14 @@ import androidx.core.content.ContextCompat
 import de.batterymonitor.app.MainActivity
 import de.batterymonitor.app.overviewStatusName
 import de.batterymonitor.app.protocol.LiveData
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 object BackgroundAlertEvaluator {
+    private val latestCheck = MutableStateFlow<ChargingCheck?>(null)
+    internal val chargingCheck = latestCheck.asStateFlow()
+
     private const val CHANNEL = "batterymonitor_alerts"
     private const val OVER_VOLTAGE_THRESHOLD = 15.0f
 
@@ -74,12 +79,28 @@ object BackgroundAlertEvaluator {
         evaluateOverVoltage(context, live.voltage, cfg, p)
         val insufficient = cfg.insufficientChargingEnabled && live.activityFlag == 1 && live.status != 4
         val due = window.observe(insufficient, now)
-        if (!insufficient) {
+        val alreadySent = p.getBoolean("activity_bad_notified", false)
+        val outcome = if (!insufficient) {
             if (p.getBoolean("activity_bad_notified", false)) p.edit().remove("activity_bad_notified").apply()
-        } else if (due && !p.getBoolean("activity_bad_notified", false)) {
-            notify(context, 1005, "BM2: Ladespannung ungenügend", String.format(Locale.GERMANY, "%.2f V · Seit mindestens 30 s keine Ladung erkannt", live.voltage))
+            when {
+                !cfg.insufficientChargingEnabled -> ChargingOutcome.OFF
+                live.activityFlag != 1 -> ChargingOutcome.INACTIVE
+                else -> ChargingOutcome.CHARGING
+            }
+        } else if (!due) {
+            ChargingOutcome.TIMING
+        } else if (alreadySent) {
+            ChargingOutcome.ALREADY_SENT
+        } else if (notify(context, 1005, "BM2: Ladespannung ungenügend", String.format(Locale.GERMANY, "%.2f V · Seit mindestens 30 s keine Ladung erkannt", live.voltage))) {
             p.edit().putBoolean("activity_bad_notified", true).apply()
+            ChargingOutcome.SENT
+        } else {
+            ChargingOutcome.BLOCKED
         }
+        val previous = latestCheck.value?.takeIf { it.address.equals(address, true) }
+        val elapsed = window.elapsedMillis / 1000
+        val lastWindow = if (previous != null && previous.elapsedSeconds > elapsed) previous.elapsedSeconds else previous?.previousSeconds
+        latestCheck.value = ChargingCheck(address, now, live.voltage, live.activityFlag, live.status, elapsed, lastWindow, outcome)
     }
 
     private fun evaluateOverVoltage(context: Context, voltage: Float, cfg: NotificationConfig, p: SharedPreferences) {
@@ -95,12 +116,13 @@ object BackgroundAlertEvaluator {
         p.edit().putBoolean("over_voltage_notified", high).apply()
     }
 
-    private fun notify(context: Context, id: Int, title: String, text: String) {
-        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+    private fun notify(context: Context, id: Int, title: String, text: String): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
         val nm = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Battery Monitor Meldungen", NotificationManager.IMPORTANCE_DEFAULT))
         }
+        if (!nm.areNotificationsEnabled() || nm.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val openApp = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_more)
@@ -111,6 +133,7 @@ object BackgroundAlertEvaluator {
             .setAutoCancel(true)
             .build()
         NotificationManagerCompat.from(context).notify(id, notification)
+        return true
     }
 }
 
@@ -123,6 +146,8 @@ internal fun voltageAlarmLevel(status: Int, soc: Int, warningSoc: Int, criticalS
 internal class ChargingActivityWindow {
     private var since: Long? = null
     private var last: Long? = null
+
+    val elapsedMillis: Long get() = (last ?: 0L) - (since ?: 0L)
 
     fun observe(insufficient: Boolean, now: Long): Boolean {
         if (!insufficient) {
@@ -140,3 +165,16 @@ internal class ChargingActivityWindow {
         last = null
     }
 }
+
+internal enum class ChargingOutcome { OFF, INACTIVE, CHARGING, TIMING, SENT, ALREADY_SENT, BLOCKED }
+
+internal data class ChargingCheck(
+    val address: String,
+    val time: Long,
+    val voltage: Float,
+    val activity: Int,
+    val status: Int,
+    val elapsedSeconds: Long,
+    val previousSeconds: Long?,
+    val outcome: ChargingOutcome,
+)

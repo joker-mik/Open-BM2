@@ -339,7 +339,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerPage.DEVICE_INFO -> DeviceInfoScreen(state, vm, pad, german) { drawerPage = DrawerPage.NONE; page = 0 }
                 DrawerPage.BATTERY -> BatteryParametersScreen(state, vm, pad, german) { drawerPage = DrawerPage.SETTINGS }
                 DrawerPage.LANGUAGE -> LanguageScreen(vm, pad, languageMode, german)
-                DrawerPage.NOTIFICATIONS -> NotificationSettingsScreen(pad, german)
+                DrawerPage.NOTIFICATIONS -> NotificationSettingsScreen(pad, german, state, vm)
                 DrawerPage.EXPORT -> ExportScreen(vm, pad, german)
                 DrawerPage.HISTORY_UPDATE -> HistoryUpdateSettingsScreen(vm, pad, german)
                 DrawerPage.NONE -> when (page) {
