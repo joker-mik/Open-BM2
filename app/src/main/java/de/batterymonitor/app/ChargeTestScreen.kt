@@ -102,7 +102,7 @@ internal fun ChargeTestScreen(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = if (showingResult) Arrangement.SpaceBetween else Arrangement.spacedBy(8.dp),
         ) {
-            if (!showPreparation && state.chargePhase !in 2..3) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            if (!showPreparation && !state.chargeSessionActive && state.chargePhase == 0) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End) {
                 if (showingResult) {
                     state.chargeTestRecordedAtMillis?.let { timestamp ->
@@ -141,10 +141,14 @@ internal fun ChargeTestScreen(
                 }
 
                 state.chargePhase == 2 -> {
-                    ChargeStepPanel(tr("2 · Erhöhte Drehzahl", "2 · Higher engine speed"), german, { showHelp = true }) {
-                        Text(tr("Etwa 2500 U/min halten und „Schritt 2 starten“ antippen. Die Spannung wird 8 Sekunden nach dem Antippen gemessen.",
-                            "Hold about 2500 rpm and tap “Start step 2”. The voltage is measured 8 seconds after the tap."))
-                    }
+                    ChargeStageHeader(2, tr("Erhöhte Drehzahl", "Higher engine speed"))
+                    ChargeInfoCard(
+                        title = tr("Drehzahl halten", "Hold engine speed"),
+                        text = tr(
+                            "• Etwa 2500 U/min halten.\n• „Schritt 2 starten“ antippen.\n• Drehzahl bis zur Messung halten. Sie erfolgt 8 Sekunden nach dem Antippen.",
+                            "• Hold about 2500 rpm.\n• Tap “Start step 2”.\n• Keep the speed steady until the reading, 8 seconds after the tap.",
+                        ),
+                    )
                     if (showGauge) RpmGauge(targetRpm = 2500, german = german)
                     state.chargeError?.let { Text(it, color = ChargeWarn, fontSize = 13.sp) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -161,7 +165,7 @@ internal fun ChargeTestScreen(
                     ChargeStage2Running(
                         startedAtMillis = state.chargeStage2StartedAtMillis,
                         showGauge = showGauge,
-                        onHelp = { showHelp = true },
+
                         german = german,
                     )
                     OutlinedButton(onClick = {
@@ -219,7 +223,7 @@ internal fun ChargeTestScreen(
 
                 showPreparation -> {
                     ChargeIntro(
-                        onHelp = { showHelp = true },
+
                         german = german,
                         onCancel = { showPreparation = false },
                         onStart = { showPreparation = false; vm.prepareChargeTest() },
@@ -284,9 +288,9 @@ internal fun ChargeTestScreen(
 }
 
 @Composable
-private fun ChargeIntro(german: Boolean, onHelp: () -> Unit, onCancel: () -> Unit, onStart: () -> Unit) {
+private fun ChargeIntro(german: Boolean, onCancel: () -> Unit, onStart: () -> Unit) {
     fun tr(de: String, en: String) = if (german) de else en
-    ChargeStepPanel(tr("Ablauf des Ladetests", "Charging test steps"), german, onHelp) {
+    ChargeStepPanel(tr("Ablauf des Ladetests", "Charging test steps")) {
         Text(tr("• Motor im Leerlauf laufen lassen und die erste Messung starten.",
             "• Let the engine idle and start the first measurement."))
         Text(tr("• Drehzahl auf etwa 2500 U/min erhöhen und „Schritt 2 starten“ antippen.",
@@ -308,13 +312,10 @@ private fun ChargeIntro(german: Boolean, onHelp: () -> Unit, onCancel: () -> Uni
 }
 
 @Composable
-private fun ChargeStepPanel(title: String, german: Boolean, onHelp: () -> Unit, content: @Composable () -> Unit) {
+private fun ChargeStepPanel(title: String, content: @Composable () -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = ChargePanel), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                TestHelpButton(if (german) "Hilfe zum Ladetest" else "Charging test help", onClick = onHelp)
-            }
+            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             content()
         }
     }
@@ -343,7 +344,7 @@ private fun ChargeInfoCard(title: String, text: String) {
 }
 
 @Composable
-private fun ChargeStage2Running(startedAtMillis: Long?, german: Boolean, showGauge: Boolean, onHelp: () -> Unit) {
+private fun ChargeStage2Running(startedAtMillis: Long?, german: Boolean, showGauge: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(startedAtMillis) {
@@ -355,25 +356,16 @@ private fun ChargeStage2Running(startedAtMillis: Long?, german: Boolean, showGau
     val end = (startedAtMillis ?: now) + CHARGE_STAGE2_SECONDS * 1000L
     val remaining = ceil(((end - now).coerceAtLeast(0L)) / 1000.0).toInt()
 
-    ChargeStepPanel(tr("2 · Erhöhte Drehzahl", "2 · Higher engine speed"), german, onHelp) {
-        Text(
-        if (remaining > 0) {
-            tr(
-                "Drehzahl bei etwa 2500 U/min stabil halten · Messung in $remaining s",
-                "Hold about 2500 rpm steady · measurement in $remaining s",
-            )
+    ChargeStageHeader(2, tr("Erhöhte Drehzahl", "Higher engine speed"))
+    ChargeInfoCard(
+        title = tr("Messung läuft", "Measurement in progress"),
+        text = if (remaining > 0) {
+            tr("Etwa 2500 U/min halten. Messung in $remaining s.",
+                "Hold about 2500 rpm. Reading in $remaining s.")
         } else {
-            tr(
-                "Warte auf das Messergebnis …",
-                "Waiting for the reading …",
-            )
+            tr("Warte auf das Messergebnis …", "Waiting for the reading …")
         },
-        modifier = Modifier.fillMaxWidth(),
-        textAlign = TextAlign.Center,
-        fontSize = 17.sp,
-        fontWeight = FontWeight.SemiBold,
     )
-    }
     if (showGauge) RpmGauge(targetRpm = 2500, german = german)
     LinearProgressIndicator(
         progress = {
@@ -557,15 +549,31 @@ private fun ChargeHelpDialog(german: Boolean, onDismiss: () -> Unit) {
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(tr("Messwerte einordnen", "Reading the results"), fontWeight = FontWeight.Bold)
-                Text(tr("• Grün: Spannung im Normalbereich.\n• Orange: Spannung darunter.\n• Rot: Spannung darüber.",
-                    "• Green: voltage within range.\n• Orange: voltage below range.\n• Red: voltage above range."))
-                Text(tr("Wenn der Wert auffällt", "If a reading is outside the range"), fontWeight = FontWeight.Bold)
-                Text(tr("Den Test bei stabiler Drehzahl und gleichbleibenden Verbrauchern wiederholen. Bei fehlender Ladeaktivität prüfen, ob der Motor läuft und aktuelle Messwerte ankommen.",
-                    "Repeat the test with steady engine speed and electrical load. If no charging activity is detected, check that the engine is running and fresh readings are arriving."))
-                Text(tr("Was der Test bewertet", "What the test measures"), fontWeight = FontWeight.Bold)
-                Text(tr("Gemessen wird die Ladespannung im Leerlauf und bei erhöhter Drehzahl. Für die Beurteilung des Fahrzeugs gelten die Vorgaben des Herstellers.",
-                    "The test measures charging voltage at idle and at higher engine speed. Use the manufacturer’s specifications for your vehicle."))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(tr("Im Normalbereich", "Within range"), fontWeight = FontWeight.Bold)
+                    Text(tr("Die gemessene Spannung liegt im grünen Bereich für diesen Testschritt. Für das Fahrzeug gelten die Vorgaben des Herstellers.",
+                        "The measured voltage is in the green range for this step. Refer to the vehicle manufacturer’s specifications."))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(tr("Spannung zu niedrig", "Low voltage"), fontWeight = FontWeight.Bold)
+                    Text(tr("Mögliche Ursachen sind ein rutschender Antriebsriemen, eine defekte Gleichrichterdiode oder ein schlechter Kontakt zwischen Lichtmaschine und Batterie.",
+                        "Possible causes include a slipping drive belt, a faulty rectifier diode or a poor connection between the alternator and battery."))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(tr("Spannung zu hoch", "High voltage"), fontWeight = FontWeight.Bold)
+                    Text(tr("Die obere Grenze im Test liegt bei 14,7 V. Dauerhaft zu hohe Spannung kann die Batterie überladen. Die Spannungsregelung nach Herstellervorgabe prüfen lassen.",
+                        "The upper limit in this test is 14.7 V. Persistently high voltage can overcharge the battery. Have the voltage regulation checked against the manufacturer’s specifications."))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(tr("Keine Ladeaktivität", "No charging activity"), fontWeight = FontWeight.Bold)
+                    Text(tr("Läuft der Motor und zeigt das Gerät aktuelle Werte? Bleibt die Ladeaktivität aus, kommen die Reglersicherung, der Antriebsriemen und der Freilauf der Lichtmaschine als Ursachen infrage.",
+                        "Check that the engine is running and the monitor has fresh readings. If charging is still absent, possible causes include the regulator fuse, drive belt and alternator pulley clutch."))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(tr("Schwankende Spannung", "Fluctuating voltage"), fontWeight = FontWeight.Bold)
+                    Text(tr("Den Test bei gleichbleibender Drehzahl und elektrischer Last wiederholen. Die beiden Einzelmessungen können Schwankungen übersehen. Mögliche Ursachen sind lose Kabelverbindungen oder verschlissene Kohlebürsten.",
+                        "Repeat with steady engine speed and electrical load. The two individual readings can miss fluctuations. Possible causes include loose connections or worn alternator brushes."))
+                }
             }
         },
         confirmButton = {
