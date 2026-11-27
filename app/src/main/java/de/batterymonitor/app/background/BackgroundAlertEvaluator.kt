@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import de.batterymonitor.app.MainActivity
+import de.batterymonitor.app.overviewStatusName
 import java.util.Locale
 
 object BackgroundAlertEvaluator {
@@ -23,54 +24,34 @@ object BackgroundAlertEvaluator {
     fun evaluate(context: Context, voltage: Float, soc: Int, status: Int, crankVoltage: Float, crankStatus: Int, now: Long) =
         evaluateBroadcast(context, voltage, soc, status, crankVoltage, crankStatus, now)
 
+    @Synchronized
     fun evaluateBroadcast(context: Context, voltage: Float, soc: Int, status: Int, crankVoltage: Float, crankStatus: Int, now: Long) {
         val address = BackgroundScanReceiver.preferredAddress(context) ?: return
         val cfg = NotificationSettings.load(context)
         val p = BackgroundScanReceiver.devicePreferences(context, address)
 
-        if (cfg.voltageAlarmEnabled) {
-            // Der BM2 liefert bereits einen elektrischen Status im Broadcast.
-            // Status 2/3 verwenden wir zusätzlich zum SOC als passive
-            // Niedrigspannungswarnung, ohne eine GATT-Verbindung zu benötigen.
-            val oldVoltageLevel = p.getInt("last_voltage_status_level", 0)
-            val voltageLevel = when (status) {
-                3 -> 2
-                2 -> 1
-                else -> 0
-            }
-            if (voltageLevel > oldVoltageLevel) {
-                val title = if (voltageLevel == 2) {
-                    "BM2: Batteriespannung sehr niedrig"
-                } else {
-                    "BM2: Batteriespannung niedrig"
-                }
-                notify(context, 1006, title, String.format(Locale.US, "%.2f V · SOC %d%% · Status %d", voltage, soc, status))
-            }
-            p.edit().putInt("last_voltage_status_level", voltageLevel).apply()
-
-            val oldLevel = p.getInt("last_soc_level", 0)
-            val level = when {
-                soc <= cfg.criticalSoc -> 2
-                soc <= cfg.warningSoc -> 1
-                else -> 0
-            }
-            if (level > oldLevel) {
-                val title = if (level == 2) "BM2: Batterie sehr niedrig" else "BM2: Batterie niedrig"
-                notify(context, 1001, title, String.format(Locale.US, "%.2f V · SOC %d%%", voltage, soc))
-            }
-            p.edit().putInt("last_soc_level", level).apply()
-        } else {
-            p.edit()
-                .putInt("last_voltage_status_level", 0)
-                .putInt("last_soc_level", 0)
-                .apply()
+        val reading = String.format(Locale.GERMANY, "%.2f V · SOC %d %%", voltage, soc)
+        // Retire the separate device-status notification from older app versions.
+        if (p.contains("last_voltage_status_level")) {
+            NotificationManagerCompat.from(context).cancel(1006)
+            p.edit().remove("last_voltage_status_level").apply()
         }
+
+        val previousLevel = p.getInt("last_soc_level", 0)
+        val level = if (cfg.voltageAlarmEnabled) {
+            voltageAlarmLevel(status, soc, cfg.warningSoc, cfg.criticalSoc)
+        } else 0
+        if (level > previousLevel) {
+            val title = if (level == 2) "BM2: Batterie kritisch" else "BM2: Batteriewarnung"
+            notify(context, 1001, title, reading)
+        }
+        if (level != previousLevel) p.edit().putInt("last_soc_level", level).apply()
 
         if (cfg.unusualStartEnabled && crankStatus != 1) {
             val fingerprint = "${(crankVoltage * 100).toInt()}:$crankStatus"
             val cooldown = cfg.unusualStartCooldownHours * 3_600_000L
             if (fingerprint != p.getString("last_crank_fp", null) && now - p.getLong("last_crank_notify", 0L) >= cooldown) {
-                notify(context, 1002, "BM2: Ungewöhnlicher Startvorgang", String.format(Locale.US, "Startwert %.2f V · Bewertung %d", crankVoltage, crankStatus))
+                notify(context, 1002, "BM2: Ungewöhnlicher Startvorgang", String.format(Locale.GERMANY, "Startspannung %.2f V", crankVoltage))
                 p.edit().putLong("last_crank_notify", now).apply()
             }
             p.edit().putString("last_crank_fp", fingerprint).apply()
@@ -79,7 +60,7 @@ object BackgroundAlertEvaluator {
         if (cfg.voltageReportEnabled) {
             val interval = cfg.voltageReportHours * 3_600_000L
             if (now - p.getLong("last_voltage_report", 0L) >= interval) {
-                notify(context, 1003, "BM2 Spannungsstatus", String.format(Locale.US, "%.2f V · SOC %d%% · Status %d", voltage, soc, status))
+                notify(context, 1003, "BM2: Spannungsbericht", "$reading · ${overviewStatusName(status, german = true)}")
                 p.edit().putLong("last_voltage_report", now).apply()
             }
         }
@@ -110,7 +91,7 @@ object BackgroundAlertEvaluator {
             return
         }
         if (!p.getBoolean("activity_bad_notified", false) && now - since >= ACTIVITY_WARN_DELAY_MS) {
-            notify(context, 1005, "BM2: Ladespannung ungenügend", String.format(Locale.US, "Aktivzustand >30 s, Status %d, %.2f V", status, voltage))
+            notify(context, 1005, "BM2: Ladespannung ungenügend", String.format(Locale.GERMANY, "%.2f V · Seit mindestens 30 s keine Ladung erkannt", voltage))
             p.edit().putBoolean("activity_bad_notified", true).apply()
         }
     }
@@ -123,7 +104,7 @@ object BackgroundAlertEvaluator {
         val high = voltage > OVER_VOLTAGE_THRESHOLD
         val notified = p.getBoolean("over_voltage_notified", false)
         if (high && !notified) {
-            notify(context, 1004, "BM2: Spannung zu hoch", String.format(Locale.US, "%.2f V · über 15,00 V", voltage))
+            notify(context, 1004, "BM2: Spannung zu hoch", String.format(Locale.GERMANY, "%.2f V · über 15,00 V", voltage))
         }
         p.edit().putBoolean("over_voltage_notified", high).apply()
     }
@@ -145,4 +126,10 @@ object BackgroundAlertEvaluator {
             .build()
         NotificationManagerCompat.from(context).notify(id, notification)
     }
+}
+
+internal fun voltageAlarmLevel(status: Int, soc: Int, warningSoc: Int, criticalSoc: Int): Int = when {
+    status == 3 || soc <= criticalSoc -> 2
+    status == 2 || soc <= warningSoc -> 1
+    else -> 0
 }
