@@ -45,6 +45,10 @@ object BackgroundBleMonitor {
     @Synchronized
     fun setUiVisible(context: Context, visible: Boolean) {
         uiVisible = visible
+        if (visible && HistoryAutoSyncService.alarmOnlyPending) {
+            context.stopService(Intent(context, HistoryAutoSyncService::class.java))
+            HistoryAutoSyncService.alarmOnlyPending = false
+        }
         if (!visible && !hasBackgroundPermission(context)) stop(context)
     }
 

@@ -37,6 +37,7 @@ class HistoryAutoSyncService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
+            if (alarmOnlyPending) return START_NOT_STICKY
             job?.cancel()
             stopSelf()
             return START_NOT_STICKY
@@ -47,24 +48,27 @@ class HistoryAutoSyncService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        val history = intent?.action == ACTION_SYNC
+        val probe = intent?.getBooleanExtra(EXTRA_PROBE, false) == true && NotificationSettings.load(this).insufficientChargingEnabled
         val selected = getSharedPreferences("batterymonitor_user", MODE_PRIVATE)
             .getString("preferred_device_address", null)
         if (!address.equals(selected, true) ||
-            HistorySyncPreferences.configuration(this).mode == de.batterymonitor.app.HistorySyncMode.NEVER ||
-            !HistorySyncPreferences.isActive(this, address)
+            (history && (HistorySyncPreferences.configuration(this).mode == de.batterymonitor.app.HistorySyncMode.NEVER ||
+                !HistorySyncPreferences.isActive(this, address))) || (!history && (!probe || BackgroundBleMonitor.isUiVisible()))
         ) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        activeAddress = address
+        if (history) activeAddress = address
         createNotificationChannel()
         // Must be foreground promptly after startForegroundService. The service
         // declares connectedDevice in the manifest and requires Bluetooth permission.
         try {
-            startForeground(NOTIFICATION_ID, notification())
+            startForeground(NOTIFICATION_ID, notification(history))
         } catch (error: RuntimeException) {
             Log.w(TAG, "Cannot start history foreground service", error)
-            HistorySyncPreferences.completeAttempt(this, address, false)
+            if (history) HistorySyncPreferences.completeAttempt(this, address, false)
+            if (probe) ChargeAlarmLog.record(this, address, "Hintergrund", "Dienststart abgelehnt", error.javaClass.simpleName)
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -82,7 +86,12 @@ class HistoryAutoSyncService : Service() {
                         s.connected || (!s.connecting && !s.connected)
                     }
                 }?.connected == true
-                if (connected) {
+                if (probe) ChargeAlarmLog.record(this@HistoryAutoSyncService, address, "Hintergrund", if (connected) "GATT verbunden" else "GATT nicht aufgebaut")
+                val alarmJob = if (probe && connected) launch {
+                    val result = awaitChargingProbe(ble.state, address, ble.state.value.connectionGeneration)
+                    ChargeAlarmLog.record(this@HistoryAutoSyncService, address, "Hintergrund-Prüfende", result)
+                } else null
+                if (connected && history) {
                     val started = System.currentTimeMillis()
                     ble.readHistory()
                     val finished: BatteryMonitorState? = withTimeoutOrNull(HISTORY_TIMEOUT_MS) {
@@ -104,6 +113,7 @@ class HistoryAutoSyncService : Service() {
                         }
                     }
                 }
+                alarmJob?.join()
             } catch (error: Exception) {
                 if (error !is kotlinx.coroutines.CancellationException) {
                     Log.w(TAG, "History auto sync failed", error)
@@ -111,7 +121,7 @@ class HistoryAutoSyncService : Service() {
             } finally {
                 client?.close()
                 client = null
-                HistorySyncPreferences.completeAttempt(applicationContext, address, success)
+                if (history) HistorySyncPreferences.completeAttempt(applicationContext, address, success)
                 activeAddress = null
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
@@ -121,6 +131,7 @@ class HistoryAutoSyncService : Service() {
     }
 
     override fun onDestroy() {
+        alarmOnlyPending = false
         job?.cancel()
         client?.close()
         activeAddress?.let { HistorySyncPreferences.completeAttempt(applicationContext, it, false) }
@@ -136,7 +147,7 @@ class HistoryAutoSyncService : Service() {
         }
     }
 
-    private fun notification(): Notification {
+    private fun notification(history: Boolean): Notification {
         val open = PendingIntent.getActivity(
             this, 0,
             Intent(this, de.batterymonitor.app.MainActivity::class.java),
@@ -147,8 +158,8 @@ class HistoryAutoSyncService : Service() {
             .setContentTitle("Battery Monitor")
             .setContentText(
                 if (java.util.Locale.getDefault().language.equals("de", true)) {
-                    "History wird über Bluetooth aktualisiert"
-                } else "Updating history via Bluetooth",
+                    if (history) "History wird über Bluetooth aktualisiert" else "Ladespannung wird über Bluetooth geprüft"
+                } else if (history) "Updating history via Bluetooth" else "Checking charging voltage via Bluetooth",
             )
             .setOngoing(true)
             .setContentIntent(open)
@@ -156,6 +167,9 @@ class HistoryAutoSyncService : Service() {
     }
 
     companion object {
+        internal var alarmOnlyPending = false
+        private const val EXTRA_PROBE = "check_charging"
+        private const val ACTION_PROBE = "de.batterymonitor.app.CHECK_CHARGING"
         const val ACTION_SYNC = "de.batterymonitor.app.AUTO_HISTORY_SYNC"
         const val ACTION_CANCEL = "de.batterymonitor.app.CANCEL_AUTO_HISTORY_SYNC"
         const val EXTRA_ADDRESS = "device_address"
@@ -170,15 +184,19 @@ class HistoryAutoSyncService : Service() {
          * foreground service in background; Android can still deny the request.
          * The receiver handles that denial without claiming a successful sync.
          */
-        fun start(context: Context, address: String): Boolean = try {
+        fun start(context: Context, address: String, probe: Boolean = false, history: Boolean = true): Boolean = try {
+            if (!history) alarmOnlyPending = true
+            if (probe) ChargeAlarmLog.record(context, address, "Hintergrund", "GATT-Prüfung angefordert")
             val command = Intent(context, HistoryAutoSyncService::class.java)
-                .setAction(ACTION_SYNC)
+                .setAction(if (history) ACTION_SYNC else ACTION_PROBE)
+                .putExtra(EXTRA_PROBE, probe)
                 .putExtra(EXTRA_ADDRESS, address)
             androidx.core.content.ContextCompat.startForegroundService(context, command)
             true
         } catch (error: RuntimeException) {
             Log.w(TAG, "Android rejected background history sync", error)
-            HistorySyncPreferences.completeAttempt(context, address, false)
+            if (history) HistorySyncPreferences.completeAttempt(context, address, false) else alarmOnlyPending = false
+            if (probe) ChargeAlarmLog.record(context, address, "Hintergrund", "Android lehnt Dienststart ab", error.javaClass.simpleName)
             false
         }
     }

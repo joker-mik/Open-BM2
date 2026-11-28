@@ -66,8 +66,17 @@ class BackgroundScanReceiver : BroadcastReceiver() {
                 val reason = HistorySyncPreferences.onAdvertisement(
                     context, address, adv.status, observedAt, now,
                 )
-                if (reason != null && HistorySyncPreferences.tryAcquire(context, address, now)) {
-                    HistoryAutoSyncService.start(context, address)
+                val prefs = devicePreferences(context, address)
+                val lastProbe = prefs.getLong("background_alarm_attempt", 0L)
+                if (adv.status == 4 && lastProbe != 0L) prefs.edit().remove("background_alarm_attempt").apply()
+                val probe = shouldProbeInBackground(NotificationSettings.load(context).insufficientChargingEnabled,
+                    adv.status, lastProbe, now)
+                if (!HistoryAutoSyncService.alarmOnlyPending && reason != null && HistorySyncPreferences.tryAcquire(context, address, now)) {
+                    if (probe) prefs.edit().putLong("background_alarm_attempt", now).apply()
+                    HistoryAutoSyncService.start(context, address, probe = probe)
+                } else if (probe && !HistoryAutoSyncService.alarmOnlyPending && !HistorySyncPreferences.isActive(context, address)) {
+                    prefs.edit().putLong("background_alarm_attempt", now).apply()
+                    HistoryAutoSyncService.start(context, address, probe = true, history = false)
                 }
             }
             BackgroundAlertEvaluator.evaluate(context, adv.voltage, adv.soc, adv.status, adv.savedCrankVoltage, adv.crankStatus, observedAt)

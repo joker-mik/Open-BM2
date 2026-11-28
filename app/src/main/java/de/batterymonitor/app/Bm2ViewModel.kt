@@ -14,7 +14,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.batterymonitor.app.background.BackgroundAlertEvaluator
 import de.batterymonitor.app.background.ChargeAlarmLog
-import de.batterymonitor.app.background.ChargingOutcome
+import de.batterymonitor.app.background.awaitChargingProbe
 import de.batterymonitor.app.background.NotificationSettings
 import de.batterymonitor.app.background.BackgroundBleMonitor
 import de.batterymonitor.app.background.BackgroundScanReceiver
@@ -33,7 +33,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -481,34 +480,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 state.first { it.connected || !it.connecting }
             }
             if (connected?.connected == true && connected.deviceAddress.equals(address, true)) {
-                val generation = connected.connectionGeneration
-                fun ended(s: BatteryMonitorState) = !s.connected || s.connectionGeneration != generation ||
-                    !s.deviceAddress.equals(address, true)
-                ChargeAlarmLog.record(getApplication(), address, "Prüfung", "GATT verbunden", "Generation $generation")
-                // Activity can change after the first F5. Allow it to appear before starting
-                // the separate 30-second interval that qualifies the alarm.
-                val candidate = kotlinx.coroutines.withTimeoutOrNull(30_000L) {
-                    state.first { s -> ended(s) || (s.liveGeneration == generation &&
-                        s.live?.activityFlag == 1 && s.live.status != 4) }
-                }
-                val endReason = when {
-                    candidate == null -> "Kein passendes Live-Paket in 30 s"
-                    ended(candidate) -> "Verbindung gewechselt oder getrennt"
-                    else -> {
-                        val done = kotlinx.coroutines.withTimeoutOrNull(45_000L) {
-                            state.combine(BackgroundAlertEvaluator.chargingCheck) { s, check ->
-                                when {
-                                    ended(s) -> "Verbindung gewechselt oder getrennt"
-                                    check != null && check.address.equals(address, true) &&
-                                        check.time == s.liveReceivedAtMillis && check.time >= (candidate.liveReceivedAtMillis ?: 0L) &&
-                                        check.outcome != ChargingOutcome.TIMING -> check.outcome.name
-                                    else -> null
-                                }
-                            }.first { it != null }
-                        }
-                        done ?: "Zeitlimit ohne abschließenden Messwert"
-                    }
-                }
+                ChargeAlarmLog.record(getApplication(), address, "Prüfung", "GATT verbunden", "Generation ${connected.connectionGeneration}")
+                val endReason = awaitChargingProbe(state, address, connected.connectionGeneration)
                 ChargeAlarmLog.record(getApplication(), address, "Prüfende", endReason)
             } else {
                 ChargeAlarmLog.record(getApplication(), address, "Prüfende", "GATT nicht aufgebaut", state.value.statusText)
