@@ -4,7 +4,15 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.viewModels
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -129,7 +137,7 @@ internal fun HistoryChartScreen(
     var showCalendar by rememberSaveable(address) { mutableStateOf(false) }
 
     LaunchedEffect(address, points.lastOrNull()?.timeMillis) {
-        if (startEpochDay == Long.MIN_VALUE) {
+        if (startEpochDay == Long.MIN_VALUE && points.isNotEmpty()) {
             startEpochDay = initialHistoryStartDay(points, days, zone, LocalDate.now(zone)).toEpochDay()
         }
     }
@@ -152,36 +160,7 @@ internal fun HistoryChartScreen(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedButton(
-            onClick = { showCalendar = true },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(formatHistoryRange(startDay, days, german), maxLines = 1, fontSize = 12.sp)
-        }
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            HistoryRanges.forEach { range ->
-                FilterChip(
-                    selected = days == range,
-                    onClick = {
-                        if (startEpochDay == Long.MIN_VALUE) {
-                            startEpochDay = initialHistoryStartDay(points, range, zone, LocalDate.now(zone)).toEpochDay()
-                        }
-                        days = range
-                    },
-                    label = {
-                        val label = if (range == 1) tr("1 Tag", "1 day") else tr(range.toString() + " Tage", range.toString() + " days")
-                        Text(label, fontSize = 11.sp)
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
+        HistoryToolbar(startDay, days, german, { startEpochDay = it.toEpochDay() }, { days = it }, { showCalendar = true })
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -222,22 +201,8 @@ internal fun HistoryChartScreen(
                     zone = zone,
                     modifier = Modifier.fillMaxSize().padding(4.dp),
                 )
-                TextButton(
-                    onClick = {
-                        context.startActivity(
-                            Intent(context, HistoryFullscreenActivity::class.java)
-                                .putExtra(HistoryFullscreenActivity.EXTRA_START_DAY, startDay.toEpochDay())
-                                .putExtra(HistoryFullscreenActivity.EXTRA_DAYS, days)
-                                .putExtra(HistoryFullscreenActivity.EXTRA_VOLTAGE, showVoltage)
-                                .putExtra(HistoryFullscreenActivity.EXTRA_SOC, showSoc)
-                                .putExtra(HistoryFullscreenActivity.EXTRA_GERMAN, german),
-                        )
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .semantics { contentDescription = tr("Diagramm im Vollbild öffnen", "Open chart fullscreen") },
-                ) {
-                    Text("🔍", fontSize = 20.sp, color = Color.White)
+                HistoryZoomButton(german, Modifier.align(Alignment.TopEnd)) {
+                    openHistory(context, address, german, startDay, days, showVoltage, showSoc, curve)
                 }
             }
         }
@@ -260,15 +225,7 @@ internal fun HistoryChartScreen(
             }
         }
 
-        Text(
-            if (german) {
-                "History: 2-Minuten-Raster. SOC* wird beim Sync aus der frisch gelesenen E9-Kennlinie berechnet und gespeichert."
-            } else {
-                "History uses a 2-minute raster. SOC* is calculated and stored at sync time from the freshly read E9 curve."
-            },
-            color = Color.Gray,
-            fontSize = 10.sp,
-        )
+
     }
 
     if (showCalendar) {
@@ -713,7 +670,6 @@ private fun HistoryStartDateDialog(
 }
 
 class HistoryFullscreenActivity : ComponentActivity() {
-    private val vm: Bm2ViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -728,67 +684,109 @@ class HistoryFullscreenActivity : ComponentActivity() {
                     surface = HistoryPanel,
                 ),
             ) {
-                val state by vm.state.collectAsState()
-                val startDay = LocalDate.ofEpochDay(
-                    intent.getLongExtra(EXTRA_START_DAY, LocalDate.now().toEpochDay()),
-                )
-                val days = intent.getIntExtra(EXTRA_DAYS, 1).coerceIn(1, 30)
-                val showVoltage = intent.getBooleanExtra(EXTRA_VOLTAGE, true)
-                val showSoc = intent.getBooleanExtra(EXTRA_SOC, false)
-                val german = intent.getBooleanExtra(
-                    EXTRA_GERMAN,
-                    Locale.getDefault().language.equals("de", true),
-                )
-                val address = vm.preferredAddress
-                val curve = state.socCurve?.voltages?.takeIf {
-                    state.deviceAddress.equals(address, ignoreCase = true) && it.size == 11
-                }
-                val all = remember(
-                    state.storedHistory,
-                    curve,
-                    state.deviceAddress,
-                    address,
-                ) {
-                    if (address != null && state.deviceAddress.equals(address, true)) {
-                        storedHistoryChartPoints(state.storedHistory, curve)
-                    } else {
-                        emptyList()
+                val address = intent.getStringExtra(EXTRA_ADDRESS)
+                val stored by produceState<List<StoredHistoryPoint>>(emptyList(), address) {
+                    if (address != null) value = withContext(Dispatchers.IO) {
+                        HistoryStore(applicationContext).use { it.loadPoints(address) }
                     }
                 }
-                val visible = remember(all, startDay, days) {
-                    historyPointsInRange(all, startDay, days, ZoneId.systemDefault())
+                val all = remember(stored) { storedHistoryChartPoints(stored, intent.getFloatArrayExtra(EXTRA_CURVE)?.toList()) }
+                val zone = ZoneId.systemDefault()
+                val recorded = remember(all) { historyRecordedDays(all, zone) }
+                val weak = remember(stored) { historyWeakStartDays(stored, zone) }
+                var days by rememberSaveable { mutableIntStateOf(intent.getIntExtra(EXTRA_DAYS, 1)) }
+                var epoch by rememberSaveable { mutableLongStateOf(intent.getLongExtra(EXTRA_START_DAY, Long.MIN_VALUE)) }
+                val day = if (epoch == Long.MIN_VALUE) initialHistoryStartDay(all, days, zone, LocalDate.now(zone)) else LocalDate.ofEpochDay(epoch)
+                val visible = remember(all, day, days) { historyPointsInRange(all, day, days, zone) }
+                val german = intent.getBooleanExtra(EXTRA_GERMAN, true)
+                var calendar by rememberSaveable { mutableStateOf(false) }
+                Column(Modifier.fillMaxSize().background(HistoryBackground).safeDrawingPadding().padding(horizontal = 8.dp)) {
+                    HistoryToolbar(day, days, german, { epoch = it.toEpochDay() }, { days = it }, { calendar = true }, { finish() })
+                    HistoryPlot(visible, day, days, intent.getBooleanExtra(EXTRA_VOLTAGE, true),
+                        intent.getBooleanExtra(EXTRA_SOC, false), german, zone, Modifier.fillMaxSize())
                 }
-
-                Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    HistoryPlot(
-                        points = visible,
-                        startDay = startDay,
-                        days = days,
-                        showVoltage = showVoltage,
-                        showSoc = showSoc,
-                        german = german,
-                        zone = ZoneId.systemDefault(),
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp),
-                    )
-                    TextButton(onClick = { finish() }, modifier = Modifier.align(Alignment.TopEnd)) {
-                        Text("✕", color = Color.White, fontSize = 22.sp)
-                    }
-                    Text(
-                        formatHistoryRange(startDay, days, german),
-                        modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 8.dp),
-                        color = Color.LightGray,
-                        fontSize = 12.sp,
-                    )
-                }
+                if (calendar) HistoryStartDateDialog(recorded, weak, day, german, {
+                    epoch = it.toEpochDay()
+                    calendar = false
+                }, { calendar = false })
             }
         }
     }
 
     companion object {
+        const val EXTRA_ADDRESS = "address"
+        const val EXTRA_CURVE = "curve"
         const val EXTRA_START_DAY = "start_day"
         const val EXTRA_DAYS = "days"
         const val EXTRA_VOLTAGE = "voltage"
         const val EXTRA_SOC = "soc"
         const val EXTRA_GERMAN = "german"
     }
+}
+
+internal fun openHistory(context: android.content.Context, address: String?, german: Boolean, day: LocalDate? = null,
+    days: Int = 1, voltage: Boolean = true, soc: Boolean = false, curve: List<Float>? = null) {
+    context.startActivity(Intent(context, HistoryFullscreenActivity::class.java).apply {
+        putExtra(HistoryFullscreenActivity.EXTRA_ADDRESS, address)
+        putExtra(HistoryFullscreenActivity.EXTRA_GERMAN, german)
+        putExtra(HistoryFullscreenActivity.EXTRA_DAYS, days)
+        putExtra(HistoryFullscreenActivity.EXTRA_VOLTAGE, voltage)
+        putExtra(HistoryFullscreenActivity.EXTRA_SOC, soc)
+        day?.let { putExtra(HistoryFullscreenActivity.EXTRA_START_DAY, it.toEpochDay()) }
+        curve?.let { putExtra(HistoryFullscreenActivity.EXTRA_CURVE, it.toFloatArray()) }
+    })
+}
+
+@Composable
+internal fun HistoryZoomButton(german: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = modifier) {
+        Icon(painterResource(R.drawable.ic_history_zoom), if (german) "History im Vollbild öffnen" else "Open history in fullscreen", tint = HistoryAccent)
+    }
+}
+
+@Composable
+private fun HistoryToolbar(day: LocalDate, days: Int, german: Boolean, selectDay: (LocalDate) -> Unit,
+    selectDays: (Int) -> Unit, calendar: () -> Unit, back: (() -> Unit)? = null) {
+    fun tr(de: String, en: String) = if (german) de else en
+    fun range(n: Int) = if (n == 1) tr("1 Tag", "1 day") else "$n " + tr("Tage", "days")
+    var menu by remember { mutableStateOf(false) }
+    var help by rememberSaveable { mutableStateOf(false) }
+    val narrow = LocalConfiguration.current.screenWidthDp < 560
+    val dateControls: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            IconButton(onClick = { selectDay(day.minusDays(days.toLong())) }, modifier = Modifier.semantics { contentDescription = tr("Vorheriger Zeitraum", "Previous period") }) { Text("‹", fontSize = 26.sp) }
+            TextButton(onClick = calendar) { Text(formatHistoryRange(day, days, german), fontSize = 14.sp) }
+            IconButton(onClick = { selectDay(day.plusDays(days.toLong())) }, modifier = Modifier.semantics { contentDescription = tr("Nächster Zeitraum", "Next period") }) { Text("›", fontSize = 26.sp) }
+        }
+    }
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (back != null) IconButton(onClick = back) { Icon(painterResource(R.drawable.ic_arrow_back), tr("Zurück", "Back")) }
+            if (narrow) Text(tr("Spannungsverlauf", "Voltage history"), Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            else Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { dateControls() }
+            Box {
+                TextButton(onClick = { menu = true }) { Text(range(days) + " ▾") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    HistoryRanges.forEach { n -> DropdownMenuItem(text = { Text(range(n)) }, onClick = { selectDays(n); menu = false }) }
+                }
+            }
+            TestHelpButton(tr("Hilfe zum Spannungsverlauf", "Voltage history help")) { help = true }
+        }
+        if (narrow) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { dateControls() }
+    }
+    if (help) AlertDialog(onDismissRequest = { help = false }, title = { Text(tr("Spannungsverlauf", "Voltage history")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("Aufzeichnung", "Recording"), fontWeight = FontWeight.Bold)
+                Text(tr("Der BM2 speichert etwa alle zwei Minuten einen Spannungswert. Tippe auf das Datum, um einen Tag mit Messwerten auszuwählen. Durch Antippen der Kurve liest du einzelne Werte ab.",
+                    "The BM2 stores a voltage reading about every two minutes. Tap the date to choose a recorded day. Tap the curve to inspect a reading."))
+                Text(tr("Kurzer Einbruch", "Brief dip"), fontWeight = FontWeight.Bold)
+                Text(tr("Ein einzelner tiefer Wert kann beim Motorstart entstehen. Die Startkurve zeigt den kurzen Spannungseinbruch genauer.",
+                    "A single low reading may coincide with engine start. The cranking curve shows the brief dip in more detail."))
+                Text(tr("Mehrere Werte unter 12 V", "Several readings below 12 V"), fontWeight = FontWeight.Bold)
+                Text(tr("Achte bei einer 12-V-Bleibatterie darauf, ob Verbraucher wie Licht oder Lüftung eingeschaltet waren. Bleibt die Ruhespannung auch nach mehreren Stunden niedrig, lass den Batteriezustand prüfen.",
+                    "For a 12 V lead-acid battery, check whether lights or ventilation were running. If resting voltage stays low after several hours, have the battery checked."))
+                Text(tr("Der angezeigte SOC wird aus Spannung und Kennlinie geschätzt.", "The displayed SOC is estimated from voltage and the battery curve."))
+            }
+        }, confirmButton = { TextButton(onClick = { help = false }) { Text(tr("Schließen", "Close")) } })
 }

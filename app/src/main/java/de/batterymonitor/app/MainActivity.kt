@@ -348,7 +348,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerPage.BATTERY -> BatteryParametersScreen(state, vm, pad, german) { drawerPage = DrawerPage.SETTINGS }
                 DrawerPage.LICENSE -> LicenseScreen(pad, german)
                 DrawerPage.LANGUAGE -> LanguageScreen(vm, pad, languageMode, german)
-                DrawerPage.NOTIFICATIONS -> NotificationSettingsScreen(pad, german, state, vm)
+                DrawerPage.NOTIFICATIONS -> NotificationSettingsScreen(pad, german)
                 DrawerPage.EXPORT -> ExportScreen(vm, pad, german)
                 DrawerPage.HISTORY_UPDATE -> HistoryUpdateSettingsScreen(vm, pad, german)
                 DrawerPage.NONE -> when (page) {
@@ -544,6 +544,10 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
         Text("${tr("Letzter Start", "Last start")}: $lastCrankText")
         Box(Modifier.fillMaxWidth().then(if (landscape) Modifier.height(220.dp) else Modifier.weight(1f))) {
             VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
+            val context = LocalContext.current
+            HistoryZoomButton(german, Modifier.align(Alignment.TopEnd)) {
+                openHistory(context, preferred, german, curve = state.socCurve?.voltages?.takeIf { state.deviceAddress.equals(preferred, true) })
+            }
         }
     }
 }

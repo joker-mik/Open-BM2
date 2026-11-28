@@ -1,19 +1,6 @@
 package de.batterymonitor.app
 
-import android.content.ClipboardManager
-import android.content.ClipData
-import android.widget.Toast
-import de.batterymonitor.app.background.ChargeAlarmLog
 import android.Manifest
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.saveable.rememberSaveable
-import de.batterymonitor.app.background.BackgroundAlertEvaluator
-import de.batterymonitor.app.background.ChargingOutcome
-import de.batterymonitor.app.ble.BatteryMonitorState
-import java.text.DateFormat
-import java.util.Date
-import java.util.Locale
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,11 +37,10 @@ import de.batterymonitor.app.background.NotificationConfig
 import de.batterymonitor.app.background.NotificationSettings
 
 @Composable
-internal fun NotificationSettingsScreen(pad: PaddingValues, german: Boolean, state: BatteryMonitorState, vm: Bm2ViewModel) {
+internal fun NotificationSettingsScreen(pad: PaddingValues, german: Boolean) {
     val context = LocalContext.current
     fun tr(de: String, en: String) = if (german) de else en
 
-    var diagnose by rememberSaveable { mutableStateOf(false) }
     var config by remember { mutableStateOf(NotificationSettings.load(context)) }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -120,53 +106,7 @@ internal fun NotificationSettingsScreen(pad: PaddingValues, german: Boolean, sta
                 onChecked = { save(config.copy(insufficientChargingEnabled = it)) },
             ) {
                 Text(tr("Warnung, wenn der BM2 über die Verbindung mindestens 30 Sekunden lang Aktivität meldet, ohne Ladung zu erkennen.", "Alerts when live readings from the BM2 indicate activity without charging for at least 30 seconds."), color = Color.LightGray)
-                TextButton(onClick = { diagnose = !diagnose }) {
-                    Text(if (diagnose) tr("Diagnose ausblenden", "Hide diagnostics") else tr("Diagnose anzeigen", "Show diagnostics"))
-                }
-                if (diagnose) {
-                    val latest by BackgroundAlertEvaluator.chargingCheck.collectAsState()
-                    val check = latest?.takeIf { it.address.equals(vm.preferredAddress, true) }
-                    val selected = state.deviceAddress?.equals(vm.preferredAddress, true) == true
-                    val connection = when {
-                        selected && state.connected -> tr("verbunden", "connected")
-                        selected && state.connecting -> tr("Verbindungsaufbau", "connecting")
-                        else -> tr("getrennt", "disconnected")
-                    }
-                    Text("GATT: $connection")
-                    if (check == null) {
-                        Text(tr("Noch kein Live-Paket für dieses Gerät empfangen.", "No live packet received for this device yet."))
-                    } else {
-                        val stamp = DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(check.time))
-                        val volts = String.format(if (german) Locale.GERMANY else Locale.US, "%.2f V", check.voltage)
-                        Text(tr("Letztes Live-Paket: ", "Last live packet: ") + "$stamp · $volts")
-                        Text(tr("Aktivitätsflag", "Activity flag") + ": ${check.activity} · Status ${check.status}")
-                        Text(tr("Prüfdauer beim letzten Paket", "Duration at last packet") + ": ${check.elapsedSeconds} / 30 s")
-                        check.previousSeconds?.let { Text(tr("Vor dem letzten Rücksetzen", "Before last reset") + ": $it s") }
-                        Text(when (check.outcome) {
-                            ChargingOutcome.OFF -> tr("Alarm ausgeschaltet", "Alert switched off")
-                            ChargingOutcome.INACTIVE -> tr("BM2 meldet keine Aktivität", "BM2 reports no activity")
-                            ChargingOutcome.CHARGING -> tr("BM2 erkennt Ladung", "BM2 detects charging")
-                            ChargingOutcome.TIMING -> tr("Aktiv ohne Ladung · Zeit läuft", "Active without charging · timing")
-                            ChargingOutcome.SENT, ChargingOutcome.ALREADY_SENT -> tr("Alarm an Android übergeben", "Alert posted to Android")
-                            ChargingOutcome.BLOCKED -> tr("Android blockiert die Benachrichtigung", "Notification blocked by Android")
-                        })
-                    }
-                    vm.preferredAddress?.let { address ->
-                        TextButton(onClick = {
-                            val log = ChargeAlarmLog.read(context, address)
-                            if (log.isNotBlank()) {
-                                context.getSystemService(ClipboardManager::class.java)
-                                    .setPrimaryClip(ClipData.newPlainText("BM2 Ladealarm", log))
-                            }
-                            val message = if (log.isBlank()) tr("Noch keine Einträge", "No entries yet")
-                                else tr("Protokoll kopiert", "Log copied")
-                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                        }) { Text(tr("Alarmprotokoll kopieren", "Copy alert log")) }
-                    }
-                    if (!state.connected && !state.connecting && vm.preferredAddress != null) {
-                        TextButton(onClick = vm::connectPreferred) { Text(tr("GATT verbinden", "Connect GATT")) }
-                    }
-                }
+
             }
         }
 
