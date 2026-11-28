@@ -544,10 +544,6 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
         Text("${tr("Letzter Start", "Last start")}: $lastCrankText")
         Box(Modifier.fillMaxWidth().then(if (landscape) Modifier.height(220.dp) else Modifier.weight(1f))) {
             VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
-            val context = LocalContext.current
-            HistoryZoomButton(german, Modifier.align(Alignment.TopEnd)) {
-                openHistory(context, preferred, german, curve = state.socCurve?.voltages?.takeIf { state.deviceAddress.equals(preferred, true) })
-            }
         }
     }
 }

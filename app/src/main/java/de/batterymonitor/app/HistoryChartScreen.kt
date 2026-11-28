@@ -166,16 +166,7 @@ internal fun HistoryChartScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilterChip(
-                selected = showVoltage,
-                onClick = { if (!showVoltage || showSoc) showVoltage = !showVoltage },
-                label = { Text(tr("Spannung", "Voltage")) },
-            )
-            FilterChip(
-                selected = showSoc,
-                onClick = { if (!showSoc || showVoltage) showSoc = !showSoc },
-                label = { Text("SOC") },
-            )
+            HistoryCurveChips(german, showVoltage, showSoc, { showVoltage = !showVoltage }, { showSoc = !showSoc })
             Spacer(Modifier.weight(1f))
             Text(
                 visible.size.toString() + " " + tr("Messwerte", "samples"),
@@ -699,11 +690,15 @@ class HistoryFullscreenActivity : ComponentActivity() {
                 val day = if (epoch == Long.MIN_VALUE) initialHistoryStartDay(all, days, zone, LocalDate.now(zone)) else LocalDate.ofEpochDay(epoch)
                 val visible = remember(all, day, days) { historyPointsInRange(all, day, days, zone) }
                 val german = intent.getBooleanExtra(EXTRA_GERMAN, true)
+                var showVoltage by rememberSaveable { mutableStateOf(intent.getBooleanExtra(EXTRA_VOLTAGE, true)) }
+                var showSoc by rememberSaveable { mutableStateOf(intent.getBooleanExtra(EXTRA_SOC, false)) }
                 var calendar by rememberSaveable { mutableStateOf(false) }
                 Column(Modifier.fillMaxSize().background(HistoryBackground).safeDrawingPadding().padding(horizontal = 8.dp)) {
                     HistoryToolbar(day, days, german, { epoch = it.toEpochDay() }, { days = it }, { calendar = true }, { finish() })
-                    HistoryPlot(visible, day, days, intent.getBooleanExtra(EXTRA_VOLTAGE, true),
-                        intent.getBooleanExtra(EXTRA_SOC, false), german, zone, Modifier.fillMaxSize())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HistoryCurveChips(german, showVoltage, showSoc, { showVoltage = !showVoltage }, { showSoc = !showSoc })
+                    }
+                    HistoryPlot(visible, day, days, showVoltage, showSoc, german, zone, Modifier.fillMaxSize())
                 }
                 if (calendar) HistoryStartDateDialog(recorded, weak, day, german, {
                     epoch = it.toEpochDay()
@@ -724,7 +719,7 @@ class HistoryFullscreenActivity : ComponentActivity() {
     }
 }
 
-internal fun openHistory(context: android.content.Context, address: String?, german: Boolean, day: LocalDate? = null,
+private fun openHistory(context: android.content.Context, address: String?, german: Boolean, day: LocalDate? = null,
     days: Int = 1, voltage: Boolean = true, soc: Boolean = false, curve: List<Float>? = null) {
     context.startActivity(Intent(context, HistoryFullscreenActivity::class.java).apply {
         putExtra(HistoryFullscreenActivity.EXTRA_ADDRESS, address)
@@ -738,7 +733,7 @@ internal fun openHistory(context: android.content.Context, address: String?, ger
 }
 
 @Composable
-internal fun HistoryZoomButton(german: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun HistoryZoomButton(german: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = modifier) {
         Icon(painterResource(R.drawable.ic_history_zoom), if (german) "History im Vollbild öffnen" else "Open history in fullscreen", tint = HistoryAccent)
     }
@@ -751,7 +746,6 @@ private fun HistoryToolbar(day: LocalDate, days: Int, german: Boolean, selectDay
     fun range(n: Int) = if (n == 1) tr("1 Tag", "1 day") else "$n " + tr("Tage", "days")
     var menu by remember { mutableStateOf(false) }
     var help by rememberSaveable { mutableStateOf(false) }
-    val narrow = LocalConfiguration.current.screenWidthDp < 560
     val dateControls: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             IconButton(onClick = { selectDay(day.minusDays(days.toLong())) }, modifier = Modifier.semantics { contentDescription = tr("Vorheriger Zeitraum", "Previous period") }) { Text("‹", fontSize = 26.sp) }
@@ -759,20 +753,25 @@ private fun HistoryToolbar(day: LocalDate, days: Int, german: Boolean, selectDay
             IconButton(onClick = { selectDay(day.plusDays(days.toLong())) }, modifier = Modifier.semantics { contentDescription = tr("Nächster Zeitraum", "Next period") }) { Text("›", fontSize = 26.sp) }
         }
     }
-    Column {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (back == null) 8.dp else 0.dp)) {
+        if (back == null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("Spannungsverlauf", "Voltage history"), Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                TestHelpButton(tr("Hilfe zum Spannungsverlauf", "Voltage history help")) { help = true }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (back != null) IconButton(onClick = back) { Icon(painterResource(R.drawable.ic_arrow_back), tr("Zurück", "Back")) }
-            if (narrow) Text(tr("Spannungsverlauf", "Voltage history"), Modifier.weight(1f), fontWeight = FontWeight.Bold)
-            else Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { dateControls() }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { dateControls() }
             Box {
                 TextButton(onClick = { menu = true }) { Text(range(days) + " ▾") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     HistoryRanges.forEach { n -> DropdownMenuItem(text = { Text(range(n)) }, onClick = { selectDays(n); menu = false }) }
                 }
             }
-            TestHelpButton(tr("Hilfe zum Spannungsverlauf", "Voltage history help")) { help = true }
         }
-        if (narrow) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { dateControls() }
     }
     if (help) AlertDialog(onDismissRequest = { help = false }, title = { Text(tr("Spannungsverlauf", "Voltage history")) },
         text = {
@@ -789,4 +788,11 @@ private fun HistoryToolbar(day: LocalDate, days: Int, german: Boolean, selectDay
                 Text(tr("Der angezeigte SOC wird aus Spannung und Kennlinie geschätzt.", "The displayed SOC is estimated from voltage and the battery curve."))
             }
         }, confirmButton = { TextButton(onClick = { help = false }) { Text(tr("Schließen", "Close")) } })
+}
+
+@Composable
+private fun HistoryCurveChips(german: Boolean, voltage: Boolean, soc: Boolean, toggleVoltage: () -> Unit, toggleSoc: () -> Unit) {
+    FilterChip(selected = voltage, onClick = { if (!voltage || soc) toggleVoltage() },
+        label = { Text(if (german) "Spannung" else "Voltage") })
+    FilterChip(selected = soc, onClick = { if (!soc || voltage) toggleSoc() }, label = { Text("SOC") })
 }
