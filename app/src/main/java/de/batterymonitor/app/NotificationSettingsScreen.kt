@@ -1,5 +1,9 @@
 package de.batterymonitor.app
 
+import android.content.ClipboardManager
+import android.content.ClipData
+import android.widget.Toast
+import de.batterymonitor.app.background.ChargeAlarmLog
 import android.Manifest
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.collectAsState
@@ -146,6 +150,18 @@ internal fun NotificationSettingsScreen(pad: PaddingValues, german: Boolean, sta
                             ChargingOutcome.SENT, ChargingOutcome.ALREADY_SENT -> tr("Alarm an Android übergeben", "Alert posted to Android")
                             ChargingOutcome.BLOCKED -> tr("Android blockiert die Benachrichtigung", "Notification blocked by Android")
                         })
+                    }
+                    vm.preferredAddress?.let { address ->
+                        TextButton(onClick = {
+                            val log = ChargeAlarmLog.read(context, address)
+                            if (log.isNotBlank()) {
+                                context.getSystemService(ClipboardManager::class.java)
+                                    .setPrimaryClip(ClipData.newPlainText("BM2 Ladealarm", log))
+                            }
+                            val message = if (log.isBlank()) tr("Noch keine Einträge", "No entries yet")
+                                else tr("Protokoll kopiert", "Log copied")
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                        }) { Text(tr("Alarmprotokoll kopieren", "Copy alert log")) }
                     }
                     if (!state.connected && !state.connecting && vm.preferredAddress != null) {
                         TextButton(onClick = vm::connectPreferred) { Text(tr("GATT verbinden", "Connect GATT")) }

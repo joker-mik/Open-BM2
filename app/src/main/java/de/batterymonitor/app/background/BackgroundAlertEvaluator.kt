@@ -46,6 +46,7 @@ object BackgroundAlertEvaluator {
         val level = if (cfg.voltageAlarmEnabled) {
             voltageAlarmLevel(status, soc, cfg.warningSoc, cfg.criticalSoc)
         } else 0
+        ChargeAlarmLog.record(context, address, "Broadcast", "Status=$status Alarmstufe=$level", reading, now)
         if (level > previousLevel) {
             val title = if (level == 2) "BM2: Batterie kritisch" else "BM2: Batteriewarnung"
             notify(context, 1001, title, reading)
@@ -100,6 +101,8 @@ object BackgroundAlertEvaluator {
         val previous = latestCheck.value?.takeIf { it.address.equals(address, true) }
         val elapsed = window.elapsedMillis / 1000
         val lastWindow = if (previous != null && previous.elapsedSeconds > elapsed) previous.elapsedSeconds else previous?.previousSeconds
+        ChargeAlarmLog.record(context, address, "F5", "$outcome Flag=${live.activityFlag} Status=${live.status} Fenster=${minOf(elapsed, 30L) / 5 * 5}s",
+            String.format(Locale.GERMANY, "%.2f V · Dauer %d s · vorher %s s", live.voltage, elapsed, lastWindow ?: "–"), now)
         latestCheck.value = ChargingCheck(address, now, live.voltage, live.activityFlag, live.status, elapsed, lastWindow, outcome)
     }
 

@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.batterymonitor.app.background.BackgroundAlertEvaluator
+import de.batterymonitor.app.background.ChargeAlarmLog
 import de.batterymonitor.app.background.ChargingOutcome
 import de.batterymonitor.app.background.NotificationSettings
 import de.batterymonitor.app.background.BackgroundBleMonitor
@@ -444,13 +445,27 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private fun considerAlarmProbe(address: String, status: Int) {
         if (status == 4) {
             nextProbeAt = 0L
+            ChargeAlarmLog.record(getApplication(), address, "Prüfung", "Laden erkannt")
             return
         }
         val s = state.value
-        if (!uiVisible || s.connected || s.connecting || s.discoveryScanning || s.chargeSessionActive ||
-            settingsPage != SettingsPage.NONE || autoHistoryAddress != null || alarmProbe?.isActive == true ||
-            !NotificationSettings.load(getApplication()).insufficientChargingEnabled) return
-        if (address.equals(lastProbeAddress, true) && SystemClock.elapsedRealtime() < nextProbeAt) return
+        val waitReason = when {
+            !uiVisible -> "App im Hintergrund"
+            s.connected -> "GATT bereits verbunden"
+            s.connecting -> "GATT verbindet"
+            s.discoveryScanning -> "Gerätesuche"
+            s.chargeSessionActive -> "Ladetest"
+            settingsPage != SettingsPage.NONE -> "Geräteeinstellungen"
+            autoHistoryAddress != null -> "History-Abruf"
+            alarmProbe?.isActive == true -> "Prüfung läuft"
+            !NotificationSettings.load(getApplication()).insufficientChargingEnabled -> "Alarm ausgeschaltet"
+            address.equals(lastProbeAddress, true) && SystemClock.elapsedRealtime() < nextProbeAt -> "Wiederholpause"
+            else -> null
+        }
+        if (waitReason != null) {
+            ChargeAlarmLog.record(getApplication(), address, "Prüfung", waitReason)
+            return
+        }
         connectSelectedDevice()
         startAlarmProbe(address)
     }
@@ -458,6 +473,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     /** Keep a foreground GATT session through the first live reading and any pending alarm window. */
     private fun startAlarmProbe(address: String) {
         cancelAlarmProbe()
+        ChargeAlarmLog.record(getApplication(), address, "Prüfung", "GATT-Prüfung gestartet")
         lastProbeAddress = address
         nextProbeAt = SystemClock.elapsedRealtime() + 120_000L
         alarmProbe = viewModelScope.launch {
@@ -468,17 +484,34 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 val generation = connected.connectionGeneration
                 fun ended(s: BatteryMonitorState) = !s.connected || s.connectionGeneration != generation ||
                     !s.deviceAddress.equals(address, true)
-                val first = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
-                    state.first { ended(it) || (it.liveGeneration == generation && it.live != null) }
+                ChargeAlarmLog.record(getApplication(), address, "Prüfung", "GATT verbunden", "Generation $generation")
+                // Activity can change after the first F5. Allow it to appear before starting
+                // the separate 30-second interval that qualifies the alarm.
+                val candidate = kotlinx.coroutines.withTimeoutOrNull(30_000L) {
+                    state.first { s -> ended(s) || (s.liveGeneration == generation &&
+                        s.live?.activityFlag == 1 && s.live.status != 4) }
                 }
-                if (first != null && !ended(first) && first.live?.activityFlag == 1 && first.live.status != 4) {
-                    kotlinx.coroutines.withTimeoutOrNull(45_000L) {
-                        state.combine(BackgroundAlertEvaluator.chargingCheck) { s, check ->
-                            ended(s) || (check != null && check.address.equals(address, true) &&
-                                check.time == s.liveReceivedAtMillis && check.outcome != ChargingOutcome.TIMING)
-                        }.first { it }
+                val endReason = when {
+                    candidate == null -> "Kein passendes Live-Paket in 30 s"
+                    ended(candidate) -> "Verbindung gewechselt oder getrennt"
+                    else -> {
+                        val done = kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+                            state.combine(BackgroundAlertEvaluator.chargingCheck) { s, check ->
+                                when {
+                                    ended(s) -> "Verbindung gewechselt oder getrennt"
+                                    check != null && check.address.equals(address, true) &&
+                                        check.time == s.liveReceivedAtMillis && check.time >= (candidate.liveReceivedAtMillis ?: 0L) &&
+                                        check.outcome != ChargingOutcome.TIMING -> check.outcome.name
+                                    else -> null
+                                }
+                            }.first { it != null }
+                        }
+                        done ?: "Zeitlimit ohne abschließenden Messwert"
                     }
                 }
+                ChargeAlarmLog.record(getApplication(), address, "Prüfende", endReason)
+            } else {
+                ChargeAlarmLog.record(getApplication(), address, "Prüfende", "GATT nicht aufgebaut", state.value.statusText)
             }
             val s = state.value
             if (uiVisible && s.deviceAddress.equals(address, true) && (s.connected || s.connecting) &&

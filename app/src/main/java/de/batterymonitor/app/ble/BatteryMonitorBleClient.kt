@@ -24,6 +24,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import de.batterymonitor.app.HistoryStore
+import de.batterymonitor.app.background.ChargeAlarmLog
 import de.batterymonitor.app.background.BackgroundAlertEvaluator
 import de.batterymonitor.app.background.ChargingActivityWindow
 import de.batterymonitor.app.background.HistorySyncPreferences
@@ -1577,6 +1578,9 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun closeGatt() {
+        if (gatt != null) _state.value.deviceAddress?.let { address ->
+            ChargeAlarmLog.record(context, address, "GATT", "Verbindung geschlossen", "Alarmfenster ${chargingActivity.elapsedMillis / 1000} s")
+        }
         chargingActivity.reset()
         val previous = gatt
         gatt = null
