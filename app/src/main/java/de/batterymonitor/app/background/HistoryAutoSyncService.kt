@@ -69,6 +69,7 @@ class HistoryAutoSyncService : Service() {
             Log.w(TAG, "Cannot start history foreground service", error)
             if (history) HistorySyncPreferences.completeAttempt(this, address, false)
             if (probe) ChargeAlarmLog.record(this, address, "Hintergrund", "Dienststart abgelehnt", error.javaClass.simpleName)
+            if (probe && Build.VERSION.SDK_INT >= 31) ChargingProbeJob.schedule(this, address)
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -197,7 +198,7 @@ class HistoryAutoSyncService : Service() {
             Log.w(TAG, "Android rejected background history sync", error)
             if (history) HistorySyncPreferences.completeAttempt(context, address, false) else alarmOnlyPending = false
             if (probe) ChargeAlarmLog.record(context, address, "Hintergrund", "Android lehnt Dienststart ab", error.javaClass.simpleName)
-            false
+            if (probe && Build.VERSION.SDK_INT >= 31) ChargingProbeJob.schedule(context, address) else false
         }
     }
 }
