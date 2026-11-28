@@ -8,10 +8,13 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.batterymonitor.app.background.BackgroundAlertEvaluator
+import de.batterymonitor.app.background.ChargingOutcome
+import de.batterymonitor.app.background.NotificationSettings
 import de.batterymonitor.app.background.BackgroundBleMonitor
 import de.batterymonitor.app.background.BackgroundScanReceiver
 import de.batterymonitor.app.background.HistorySyncConfiguration
@@ -29,6 +32,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -80,6 +84,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     internal val historySyncSessionActive = _historySyncSessionActive.asStateFlow()
     private var autoHistoryTimer: Job? = null
     private var autoHistoryFinish: Job? = null
+    private var alarmProbe: Job? = null
+    private var lastProbeAddress: String? = null
+    private var nextProbeAt = 0L
 
     private val _knownDevices = MutableStateFlow(knownDeviceStore.load())
     val knownDevices = _knownDevices.asStateFlow()
@@ -213,6 +220,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     BackgroundScanReceiver.storeSnapshot(application, requireNotNull(s.advertisementAddress), adv, s.advertisementReceivedAtMillis)
                     considerAutoHistorySync(s, requireNotNull(s.advertisementAddress), adv.status, s.advertisementReceivedAtMillis)
                     if (isRecentMeasurement(s.advertisementReceivedAtMillis)) {
+                        considerAlarmProbe(requireNotNull(s.advertisementAddress), adv.status)
                         BackgroundAlertEvaluator.evaluateBroadcast(
                             context = application,
                             voltage = adv.voltage,
@@ -315,12 +323,18 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun connectPreferred() {
+        cancelAlarmProbe()
+        connectSelectedDevice()
+    }
+
+    private fun connectSelectedDevice() {
         val address = preferredAddress ?: return
         if ((state.value.connected || state.value.connecting) && state.value.deviceAddress.equals(address, ignoreCase = true)) return
         client.connectAddress(address, preferredBluetoothName ?: preferredDisplayName)
     }
 
     fun disconnect() {
+        cancelAlarmProbe()
         client.disconnect()
         val address = preferredAddress
         if (uiVisible && address != null) {
@@ -349,6 +363,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onUiStopped() {
         uiVisible = false
+        cancelAlarmProbe()
+        nextProbeAt = 0L
         if (autoHistoryAddress != null) finishAutoHistorySync(successful = false)
         BackgroundBleMonitor.setUiVisible(getApplication(), false)
         cancelBatterySave()
@@ -420,6 +436,60 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** The policy never creates a GATT connection merely by opening the menu. */
+    private fun cancelAlarmProbe() {
+        alarmProbe?.cancel()
+        alarmProbe = null
+    }
+
+    private fun considerAlarmProbe(address: String, status: Int) {
+        if (status == 4) {
+            nextProbeAt = 0L
+            return
+        }
+        val s = state.value
+        if (!uiVisible || s.connected || s.connecting || s.discoveryScanning || s.chargeSessionActive ||
+            settingsPage != SettingsPage.NONE || autoHistoryAddress != null || alarmProbe?.isActive == true ||
+            !NotificationSettings.load(getApplication()).insufficientChargingEnabled) return
+        if (address.equals(lastProbeAddress, true) && SystemClock.elapsedRealtime() < nextProbeAt) return
+        connectSelectedDevice()
+        startAlarmProbe(address)
+    }
+
+    /** Keep a foreground GATT session through the first live reading and any pending alarm window. */
+    private fun startAlarmProbe(address: String) {
+        cancelAlarmProbe()
+        lastProbeAddress = address
+        nextProbeAt = SystemClock.elapsedRealtime() + 120_000L
+        alarmProbe = viewModelScope.launch {
+            val connected = kotlinx.coroutines.withTimeoutOrNull(25_000L) {
+                state.first { it.connected || !it.connecting }
+            }
+            if (connected?.connected == true && connected.deviceAddress.equals(address, true)) {
+                val generation = connected.connectionGeneration
+                fun ended(s: BatteryMonitorState) = !s.connected || s.connectionGeneration != generation ||
+                    !s.deviceAddress.equals(address, true)
+                val first = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    state.first { ended(it) || (it.liveGeneration == generation && it.live != null) }
+                }
+                if (first != null && !ended(first) && first.live?.activityFlag == 1 && first.live.status != 4) {
+                    kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+                        state.combine(BackgroundAlertEvaluator.chargingCheck) { s, check ->
+                            ended(s) || (check != null && check.address.equals(address, true) &&
+                                check.time == s.liveReceivedAtMillis && check.outcome != ChargingOutcome.TIMING)
+                        }.first { it }
+                    }
+                }
+            }
+            val s = state.value
+            if (uiVisible && s.deviceAddress.equals(address, true) && (s.connected || s.connecting) &&
+                (connected == null || s.connectionGeneration == connected.connectionGeneration) &&
+                settingsPage == SettingsPage.NONE && autoHistoryAddress == null && !s.chargeSessionActive &&
+                !s.historyLoading && !s.crankLoading && !s.firmwareLoading && !s.batteryConfigLoading) {
+                disconnect()
+            }
+        }
+    }
+
     private fun considerAutoHistorySync(snapshot: BatteryMonitorState, address: String, status: Int, receivedAt: Long) {
         if (!uiVisible) return
         // Keep the charging-state edge even while a manual operation is running.
@@ -521,7 +591,12 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         autoHistoryFinish?.cancel()
         autoHistoryFinish = null
         HistorySyncPreferences.completeAttempt(getApplication(), address, successful)
-        if (owned && state.value.deviceAddress.equals(address, true)) disconnect()
+        if (owned && state.value.deviceAddress.equals(address, true)) {
+            if (uiVisible && state.value.connected && NotificationSettings.load(getApplication()).insufficientChargingEnabled &&
+                settingsPage == SettingsPage.NONE && !state.value.chargeSessionActive) {
+                startAlarmProbe(address)
+            } else disconnect()
+        }
     }
 
     fun onDeviceInfoOpened() = openSettingsPage(SettingsPage.DEVICE_INFO)
@@ -530,6 +605,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun onBatteryParametersClosed() = closeSettingsPage(SettingsPage.BATTERY)
 
     private fun openSettingsPage(page: SettingsPage) {
+        if (alarmProbe?.isActive == true) {
+            cancelAlarmProbe()
+            settingsConnectionOwned = true
+        }
         settingsPage = page
         settingsConnectionAttempted = false
         settingsReadGeneration = null
