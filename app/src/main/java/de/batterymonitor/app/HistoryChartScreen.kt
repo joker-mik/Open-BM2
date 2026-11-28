@@ -125,6 +125,17 @@ internal fun HistoryChartScreen(
             emptyList()
         }
     }
+    val manualPhase by vm.historyManualSync.collectAsState()
+    val sessionActive by vm.historySyncSessionActive.collectAsState()
+    var missingConnection by rememberSaveable(address) { mutableStateOf(false) }
+    var requested by rememberSaveable(address) { mutableStateOf(false) }
+    val lastSync = remember(address, state.historyLastUpdatedMillis, manualPhase, sessionActive) {
+        listOfNotNull(vm.lastHistorySyncMillis(), state.historyLastUpdatedMillis.takeIf { state.deviceAddress.equals(address, true) }).maxOrNull()
+    }
+    val syncLabel = lastSync?.let {
+        val locale = if (german) Locale.GERMANY else Locale.US
+        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM, locale).format(Date(it))
+    } ?: tr("Noch kein erfolgreicher Abruf", "No completed sync yet")
     val recordedDays = remember(points, zone) { historyRecordedDays(points, zone) }
     val weakStartDays = remember(state.storedHistory, zone) {
         historyWeakStartDays(state.storedHistory, zone)
@@ -160,7 +171,7 @@ internal fun HistoryChartScreen(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        HistoryToolbar(startDay, days, german, { startEpochDay = it.toEpochDay() }, { days = it }, { showCalendar = true })
+        HistoryToolbar(startDay, days, german, { startEpochDay = it.toEpochDay() }, { days = it }, { showCalendar = true }, syncLabel = syncLabel)
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -179,44 +190,41 @@ internal fun HistoryChartScreen(
 
         Card(
             colors = CardDefaults.cardColors(containerColor = Color.Black),
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Box(Modifier.fillMaxSize()) {
-                HistoryPlot(
-                    points = visible,
-                    startDay = startDay,
-                    days = days,
-                    showVoltage = showVoltage,
-                    showSoc = showSoc,
-                    german = german,
-                    zone = zone,
-                    modifier = Modifier.fillMaxSize().padding(4.dp),
-                )
-                HistoryZoomButton(german, Modifier.align(Alignment.TopEnd)) {
+            Column(Modifier.fillMaxWidth().padding(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HistoryZoomButton(german, Modifier.align(Alignment.End)) {
                     openHistory(context, address, german, startDay, days, showVoltage, showSoc, curve)
                 }
+                HistoryPlot(visible, startDay, days, showVoltage, showSoc, german, zone,
+                    modifier = Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.39f).dp.coerceIn(220.dp, 460.dp)))
             }
         }
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Button(
-                onClick = { vm.readHistory(null) },
-                enabled = state.connected && !state.historyLoading,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(tr("Synchronisieren", "Sync"))
-            }
-            if (!state.connected) {
-                OutlinedButton(onClick = vm::connectPreferred, modifier = Modifier.weight(1f)) {
-                    Text(tr("Verbinden", "Connect"))
+        Button(
+            onClick = {
+                if (!state.connected || address == null || !state.deviceAddress.equals(address, true)) {
+                    missingConnection = true
+                    requested = false
+                } else {
+                    requested = true
+                    vm.syncAllHistoryNow(requireConnection = true)
                 }
-            }
+            },
+            enabled = !sessionActive && !state.historyLoading,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(tr("Synchronisieren", "Sync")) }
+        if (requested && manualPhase == HistoryManualSyncPhase.ERROR) {
+            Text(tr("Abruf fehlgeschlagen. Bitte Verbindung und Gerätestatus prüfen.",
+                "Sync failed. Check the connection and device status."), color = MaterialTheme.colorScheme.error)
         }
+    }
 
-
+    if (missingConnection) {
+        AlertDialog(onDismissRequest = { missingConnection = false },
+            title = { Text(tr("Keine Verbindung zum BM2", "No connection to BM2")) },
+            text = { Text(tr("Zum Synchronisieren muss das ausgewählte Gerät über Bluetooth verbunden sein.",
+                "To sync, the selected device must have an active Bluetooth connection.")) },
+            confirmButton = { TextButton(onClick = { missingConnection = false }) { Text("OK") } })
     }
 
     if (showCalendar) {
@@ -694,10 +702,21 @@ class HistoryFullscreenActivity : ComponentActivity() {
                 var showSoc by rememberSaveable { mutableStateOf(intent.getBooleanExtra(EXTRA_SOC, false)) }
                 var calendar by rememberSaveable { mutableStateOf(false) }
                 Column(Modifier.fillMaxSize().background(HistoryBackground).safeDrawingPadding().padding(horizontal = 8.dp)) {
-                    HistoryToolbar(day, days, german, { epoch = it.toEpochDay() }, { days = it }, { calendar = true }, { finish() })
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HistoryCurveChips(german, showVoltage, showSoc, { showVoltage = !showVoltage }, { showSoc = !showSoc })
-                    }
+                    HistoryToolbar(day, days, german, { epoch = it.toEpochDay() }, { days = it }, { calendar = true }, back = { finish() },
+                        curves = {
+                            var expanded by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick = { expanded = true }) { Text(if (german) "Kurven ▾" else "Curves ▾") }
+                                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                    DropdownMenuItem(text = { Text(if (german) "Spannung" else "Voltage") },
+                                        leadingIcon = { androidx.compose.material3.Checkbox(showVoltage, null) },
+                                        enabled = !showVoltage || showSoc, onClick = { showVoltage = !showVoltage })
+                                    DropdownMenuItem(text = { Text("SOC") },
+                                        leadingIcon = { androidx.compose.material3.Checkbox(showSoc, null) },
+                                        enabled = !showSoc || showVoltage, onClick = { showSoc = !showSoc })
+                                }
+                            }
+                        })
                     HistoryPlot(visible, day, days, showVoltage, showSoc, german, zone, Modifier.fillMaxSize())
                 }
                 if (calendar) HistoryStartDateDialog(recorded, weak, day, german, {
@@ -741,16 +760,17 @@ private fun HistoryZoomButton(german: Boolean, modifier: Modifier = Modifier, on
 
 @Composable
 private fun HistoryToolbar(day: LocalDate, days: Int, german: Boolean, selectDay: (LocalDate) -> Unit,
-    selectDays: (Int) -> Unit, calendar: () -> Unit, back: (() -> Unit)? = null) {
+    selectDays: (Int) -> Unit, calendar: () -> Unit, back: (() -> Unit)? = null, syncLabel: String? = null,
+    curves: (@Composable () -> Unit)? = null) {
     fun tr(de: String, en: String) = if (german) de else en
     fun range(n: Int) = if (n == 1) tr("1 Tag", "1 day") else "$n " + tr("Tage", "days")
     var menu by remember { mutableStateOf(false) }
     var help by rememberSaveable { mutableStateOf(false) }
     val dateControls: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            IconButton(onClick = { selectDay(day.minusDays(days.toLong())) }, modifier = Modifier.semantics { contentDescription = tr("Vorheriger Zeitraum", "Previous period") }) { Text("‹", fontSize = 26.sp) }
+            IconButton(onClick = { selectDay(day.minusDays(days.toLong())) }, modifier = Modifier.semantics { contentDescription = tr("Vorheriger Zeitraum", "Previous period") }) { Text("‹", fontSize = 26.sp, color = HistoryText) }
             TextButton(onClick = calendar) { Text(formatHistoryRange(day, days, german), fontSize = 14.sp) }
-            IconButton(onClick = { selectDay(day.plusDays(days.toLong())) }, modifier = Modifier.semantics { contentDescription = tr("Nächster Zeitraum", "Next period") }) { Text("›", fontSize = 26.sp) }
+            IconButton(onClick = { selectDay(day.plusDays(days.toLong())) }, modifier = Modifier.semantics { contentDescription = tr("Nächster Zeitraum", "Next period") }) { Text("›", fontSize = 26.sp, color = HistoryText) }
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (back == null) 8.dp else 0.dp)) {
@@ -761,10 +781,15 @@ private fun HistoryToolbar(day: LocalDate, days: Int, german: Boolean, selectDay
                 TestHelpButton(tr("Hilfe zum Spannungsverlauf", "Voltage history help")) { help = true }
             }
         }
+        if (syncLabel != null) Text(tr("Letzter Abruf: ", "Last sync: ") + syncLabel, color = Color.LightGray, fontSize = 13.sp)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (back != null) IconButton(onClick = back) { Icon(painterResource(R.drawable.ic_arrow_back), tr("Zurück", "Back")) }
+            if (back != null) TextButton(onClick = back) {
+                Icon(painterResource(R.drawable.ic_arrow_back), null, tint = HistoryText)
+                Text(tr("Zurück", "Back"), color = HistoryText)
+            }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { dateControls() }
+            curves?.invoke()
             Box {
                 TextButton(onClick = { menu = true }) { Text(range(days) + " ▾") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

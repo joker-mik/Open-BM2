@@ -413,10 +413,12 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
      * range. E7 determines the currently stored count; E3 requests that count.
      * Explicit requests work even when automatic history updates are "Never".
      */
-    fun syncAllHistoryNow() {
+    fun syncAllHistoryNow() = syncAllHistoryNow(requireConnection = false)
+
+    fun syncAllHistoryNow(requireConnection: Boolean) {
         val address = preferredAddress
         val snapshot = state.value
-        if (address == null || !snapshot.bluetoothAvailable || !snapshot.blePermissionGranted ||
+        if ((requireConnection && !snapshot.connected) || address == null || !snapshot.bluetoothAvailable || !snapshot.blePermissionGranted ||
             autoHistoryAddress != null || snapshot.connecting ||
             snapshot.historyLoading || snapshot.batteryConfigLoading ||
             snapshot.crankLoading || snapshot.firmwareLoading ||
