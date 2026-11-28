@@ -967,14 +967,28 @@ private fun formatBytes(bytes: Long): String = if (bytes < 1024 * 1024) "%.1f kB
 private fun LicenseScreen(pad: PaddingValues, german: Boolean) {
     val uri = LocalUriHandler.current
     val repository = "https://github.com/joker-mik/Open-BM2"
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val resources = LocalContext.current.resources
     Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Battery Monitor · ${BuildConfig.VERSION_NAME}", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(if (german) "Projektlizenz" else "Project license", fontWeight = FontWeight.Bold)
-                Text(if (german) "Im Repository von Open-BM2 ist derzeit keine Projektlizenz angegeben."
-                    else "The Open-BM2 repository currently does not specify a project license.")
+                Text("GPL-3.0-or-later", fontWeight = FontWeight.Bold)
+                Text(if (german) "Für Open-BM2 gilt die GNU General Public License, Version 3 oder wahlweise jede spätere Version."
+                    else "Open-BM2 is licensed under the GNU General Public License, version 3 or (at your option) any later version.")
+                OutlinedButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) {
+                        if (german) "Lizenztext ausblenden" else "Hide license text"
+                    } else if (german) "Vollständigen Lizenztext anzeigen" else "Show full license text")
+                }
+                if (expanded) {
+                    val license = remember(resources) {
+                        resources.openRawResource(R.raw.gpl_v3).bufferedReader().use { it.readText() }
+                    }
+                    for (paragraph in remember(license) { license.trim().split("\n\n") }) Text(paragraph)
+                }
                 OutlinedButton(onClick = { uri.openUri(repository) }) {
                     Text(if (german) "Quellcode auf GitHub öffnen" else "Open source code on GitHub")
                 }

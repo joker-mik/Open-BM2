@@ -37,3 +37,7 @@ Locally, use Android Studio with JDK 17 and Android SDK 36. The CI currently use
 This is an early diagnostic build. The protocol implementation is based on static reverse engineering and still needs verification against a real BM2. In particular, history framing, the unknown 16-bit history field and BLE operation timing must be validated with real captures before treating the parser as production-ready.
 
 Firmware update support is intentionally out of scope for the MVP.
+
+## License
+
+Open-BM2 is licensed under the GNU General Public License, version 3 or (at your option) any later version (SPDX: `GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text. Third-party materials retain their respective licenses.
