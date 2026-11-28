@@ -41,6 +41,7 @@ import de.batterymonitor.app.protocol.ReAdvertising
 import de.batterymonitor.app.protocol.SocCurveInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
 import java.util.UUID
@@ -835,16 +836,20 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun openGatt(device: BluetoothDevice) {
+        sessionId = UUID.randomUUID().toString().take(8)
+        connectedSince = null
+        logGatt("Verbindungsversuch gestartet")
         val generation = _state.value.connectionGeneration
         gatt = runCatching { device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE) }.getOrNull()
         if (gatt == null) {
+            logGatt("Verbindungsversuch fehlgeschlagen")
             _state.value = _state.value.withoutConnection("Verbindung konnte nicht gestartet werden")
             return
         }
         handler.postDelayed({
             if (_state.value.connectionGeneration == generation && _state.value.connecting) {
                 val interrupted = _state.value.chargeSessionActive
-                closeGatt()
+                closeGatt("Zeitüberschreitung beim Aufbau")
                 _state.value = _state.value.withoutConnection("Gerät antwortet nicht auf den Verbindungsversuch").copy(
                     chargeError = if (interrupted) "Das Gerät hat nicht auf den Verbindungsversuch geantwortet." else _state.value.chargeError,
                 )
@@ -869,6 +874,8 @@ class BatteryMonitorBleClient(private val context: Context) {
                 when {
                     status != BluetoothGatt.GATT_SUCCESS -> failConnection("Verbindungsfehler ($status)")
                     newState == BluetoothProfile.STATE_CONNECTED -> {
+                        connectedSince = SystemClock.elapsedRealtime()
+                        logGatt("GATT verbunden")
                         _state.value = _state.value.copy(connecting = true, lastSeenAtMillis = System.currentTimeMillis(), statusText = "Verbunden, lese Dienste …")
                         if (!runCatching { g.discoverServices() }.getOrDefault(false)) failConnection("Service Discovery konnte nicht gestartet werden")
                     }
@@ -934,6 +941,8 @@ class BatteryMonitorBleClient(private val context: Context) {
                         statusText = if (_state.value.history.isEmpty()) "Gerät verbunden" else "Gerät verbunden · lokale History verfügbar",
                         chargeSessionConnectedAtMillis = if (_state.value.chargeSessionActive) System.currentTimeMillis() else null,
                     )
+                    _state.value.deviceAddress?.let { address -> readySessions.update { it + (sessionId to address) } }
+                    logGatt("GATT bereit für Messwerte")
                     // Read operations are requested by the screen that needs them.
                 } else failConnection("Notifications konnten nicht aktiviert werden: $status")
             }
@@ -958,7 +967,7 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     private fun failConnection(message: String) {
         val interrupted = _state.value.chargeSessionActive
-        closeGatt()
+        closeGatt(message)
         chargeSessionOwnsGatt = false
         _state.value = _state.value.withoutConnection(message).copy(
             chargeSessionActive = false,
@@ -1577,9 +1586,21 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun closeGatt() {
-        if (gatt != null) _state.value.deviceAddress?.let { address ->
-            ChargeAlarmLog.record(context, address, "GATT", "Verbindung geschlossen", "Alarmfenster ${chargingActivity.elapsedMillis / 1000} s")
+    private var sessionId = ""
+    private var connectedSince: Long? = null
+
+    private fun logGatt(event: String, detail: String = "") {
+        _state.value.deviceAddress?.let { address ->
+            ChargeAlarmLog.record(context, address, "GATT", event, "#$sessionId $detail")
+        }
+    }
+
+    private fun closeGatt(reason: String = "Von der App beendet") {
+        if (gatt != null) {
+            val duration = connectedSince?.let { " · verbunden ${(SystemClock.elapsedRealtime() - it) / 1000} s" }.orEmpty()
+            logGatt("Verbindung geschlossen", "$reason$duration · Alarmfenster ${chargingActivity.elapsedMillis / 1000} s")
+            readySessions.update { it - sessionId }
+            connectedSince = null
         }
         chargingActivity.reset()
         val previous = gatt
@@ -1632,6 +1653,9 @@ class BatteryMonitorBleClient(private val context: Context) {
     } else ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     companion object {
+        private val readySessions = MutableStateFlow<Map<String, String>>(emptyMap())
+        internal val activeGattSessions = readySessions.asStateFlow()
+
         private const val PREFS_NAME = "batterymonitor_ble"
         private const val USER_PREFS_NAME = "batterymonitor_user"
         private const val KEY_PREFERRED_DEVICE_ADDRESS = "preferred_device_address"

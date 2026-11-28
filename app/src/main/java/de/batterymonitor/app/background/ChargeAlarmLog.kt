@@ -14,7 +14,7 @@ internal object ChargeAlarmLog {
     fun record(context: Context, address: String, source: String, reason: String, details: String = "", now: Long = System.currentTimeMillis()) {
         val key = address to source
         val previous = lastReason[key]
-        if (previous?.first == reason && now - previous.second in 0L until 30_000L) return
+        if (source != "GATT" && previous?.first == reason && now - previous.second in 0L until 30_000L) return
         lastReason[key] = reason to now
         val prefs = BackgroundScanReceiver.devicePreferences(context, address)
         val time = SimpleDateFormat("dd.MM. HH:mm:ss.SSS", Locale.GERMANY).format(Date(now))

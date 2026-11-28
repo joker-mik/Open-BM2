@@ -36,7 +36,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalUriHandler
+import de.batterymonitor.app.ble.BatteryMonitorBleClient
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -120,7 +123,7 @@ private val Bad = Color(0xFFFF625A)
 private val Orange = Color(0xFFFF6A00)
 private const val FIVE_MINUTES_MS = 5 * 60 * 1000L
 
-private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, NOTIFICATIONS, LANGUAGE, EXPORT, HISTORY_UPDATE }
+private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, NOTIFICATIONS, LANGUAGE, EXPORT, HISTORY_UPDATE, LICENSE }
 private enum class HistoryType { ALL, EVENTS, STARTS, STOPS }
 
 class MainActivity : ComponentActivity() {
@@ -214,6 +217,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 }
                 DrawerEntry(tr("Sprache", "Language")) { drawerPage = DrawerPage.LANGUAGE; scope.launch { drawer.close() } }
                 DrawerEntry(tr("Aktualisierung History", "History updates")) { drawerPage = DrawerPage.HISTORY_UPDATE; scope.launch { drawer.close() } }
+                DrawerEntry(tr("Lizenz", "License")) { drawerPage = DrawerPage.LICENSE; scope.launch { drawer.close() } }
                 DrawerEntry(tr("Datenexport", "Data export")) { drawerPage = DrawerPage.EXPORT; scope.launch { drawer.close() } }
                 Spacer(Modifier.height(12.dp))
 
@@ -234,6 +238,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                     DrawerPage.BATTERY -> tr("Batterieparameter", "Battery parameters")
                                     DrawerPage.NOTIFICATIONS -> tr("Meldungen", "Notifications")
                                     DrawerPage.LANGUAGE -> tr("Sprache", "Language")
+                                    DrawerPage.LICENSE -> tr("Lizenz", "License")
                                     DrawerPage.EXPORT -> tr("Datenexport", "Data export")
                                     DrawerPage.HISTORY_UPDATE -> tr("Aktualisierung History", "History updates")
                                     DrawerPage.NONE -> displayName
@@ -268,16 +273,18 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                 }
                             }
                             val broadcast = receiving && expiredAt != receivedAt
-                            val gatt = state.hasActiveGattConnection(selected)
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("●", color = if (broadcast) Good else Color.DarkGray, fontSize = 23.sp)
-                                if (state.connecting && state.deviceAddress.equals(selected, true)) {
-                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Accent)
-                                } else Text("●", color = if (gatt) Accent else Color.DarkGray, fontSize = 23.sp)
+                            val sessions by BatteryMonitorBleClient.activeGattSessions.collectAsState()
+                            val gatt = sessions.values.any { it.equals(selected, true) }
+                            val nearby = broadcast || gatt
+                            val description = when {
+                                gatt -> tr("Gerät in Reichweite, GATT verbunden", "Device in range, GATT connected")
+                                nearby -> tr("Gerät in Reichweite", "Device in range")
+                                else -> tr("Gerät nicht erreichbar", "Device out of range")
+                            }
+                            Canvas(Modifier.padding(horizontal = 16.dp).size(24.dp).semantics { contentDescription = description }) {
+                                val off = Color(0xFF92969C)
+                                drawCircle(if (gatt) Accent else off, radius = 10.dp.toPx(), style = Stroke(width = 2.dp.toPx()))
+                                drawCircle(if (nearby) Good else off, radius = 5.dp.toPx())
                             }
                         }
                     },
@@ -338,6 +345,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerPage.DEVICES -> DeviceSelectionScreen(state, vm, pad, german) { scanWithPermission(true) }
                 DrawerPage.DEVICE_INFO -> DeviceInfoScreen(state, vm, pad, german) { drawerPage = DrawerPage.NONE; page = 0 }
                 DrawerPage.BATTERY -> BatteryParametersScreen(state, vm, pad, german) { drawerPage = DrawerPage.SETTINGS }
+                DrawerPage.LICENSE -> LicenseScreen(pad, german)
                 DrawerPage.LANGUAGE -> LanguageScreen(vm, pad, languageMode, german)
                 DrawerPage.NOTIFICATIONS -> NotificationSettingsScreen(pad, german, state, vm)
                 DrawerPage.EXPORT -> ExportScreen(vm, pad, german)
@@ -954,3 +962,23 @@ private fun batteryTypeName(type: Int, german: Boolean) = when (type) {
 }
 private fun formatDate(time: Long): String = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(time))
 private fun formatBytes(bytes: Long): String = if (bytes < 1024 * 1024) "%.1f kB".format(Locale.US, bytes / 1024.0) else "%.1f MB".format(Locale.US, bytes / 1024.0 / 1024.0)
+
+@Composable
+private fun LicenseScreen(pad: PaddingValues, german: Boolean) {
+    val uri = LocalUriHandler.current
+    val repository = "https://github.com/joker-mik/Open-BM2"
+    Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Battery Monitor · ${BuildConfig.VERSION_NAME}", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (german) "Projektlizenz" else "Project license", fontWeight = FontWeight.Bold)
+                Text(if (german) "Im Repository von Open-BM2 ist derzeit keine Projektlizenz angegeben."
+                    else "The Open-BM2 repository currently does not specify a project license.")
+                OutlinedButton(onClick = { uri.openUri(repository) }) {
+                    Text(if (german) "Quellcode auf GitHub öffnen" else "Open source code on GitHub")
+                }
+            }
+        }
+    }
+}
