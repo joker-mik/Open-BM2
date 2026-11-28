@@ -21,6 +21,9 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import de.batterymonitor.app.ble.hasRecentAdvertisement
+import de.batterymonitor.app.ble.hasActiveGattConnection
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -162,15 +165,7 @@ internal fun HistoryChartScreen(
         historyPointsInRange(points, startDay, days, zone)
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(pad)
-            .background(HistoryBackground)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    val controls: @Composable () -> Unit = {
         HistoryToolbar(startDay, days, german, { startEpochDay = it.toEpochDay() }, { days = it }, { showCalendar = true }, syncLabel = syncLabel)
         Row(
             Modifier.fillMaxWidth(),
@@ -185,29 +180,17 @@ internal fun HistoryChartScreen(
                 fontSize = 12.sp,
             )
         }
-
-        if (state.historyLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
-
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color.Black),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(Modifier.fillMaxWidth().padding(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HistoryZoomButton(german, Modifier.align(Alignment.End)) {
-                    openHistory(context, address, german, startDay, days, showVoltage, showSoc, curve)
-                }
-                HistoryPlot(visible, startDay, days, showVoltage, showSoc, german, zone,
-                    modifier = Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.39f).dp.coerceIn(220.dp, 460.dp)))
-            }
-        }
+    }
+    val sync: @Composable () -> Unit = {
         Button(
             onClick = {
-                if (!state.connected || address == null || !state.deviceAddress.equals(address, true)) {
+                val current = vm.state.value
+                if (!current.hasActiveGattConnection(address) && !current.hasRecentAdvertisement(address, System.currentTimeMillis())) {
                     missingConnection = true
                     requested = false
                 } else {
                     requested = true
-                    vm.syncAllHistoryNow(requireConnection = true)
+                    vm.syncAllHistoryNow()
                 }
             },
             enabled = !sessionActive && !state.historyLoading,
@@ -218,12 +201,42 @@ internal fun HistoryChartScreen(
                 "Sync failed. Check the connection and device status."), color = MaterialTheme.colorScheme.error)
         }
     }
+    val chart: @Composable (Modifier) -> Unit = { modifier ->
+        Card(colors = CardDefaults.cardColors(containerColor = Color.Black), modifier = modifier) {
+            Column(Modifier.fillMaxSize().padding(4.dp)) {
+                HistoryZoomButton(german, Modifier.align(Alignment.End)) {
+                    openHistory(context, address, german, startDay, days, showVoltage, showSoc, curve)
+                }
+                HistoryPlot(visible, startDay, days, showVoltage, showSoc, german, zone, Modifier.fillMaxSize())
+            }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().padding(pad).background(HistoryBackground).padding(horizontal = 10.dp, vertical = 4.dp)) {
+        if (maxWidth > maxHeight && maxWidth >= 540.dp) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) { controls() }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    chart(Modifier.fillMaxWidth().weight(1f))
+                    if (state.historyLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    sync()
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                controls()
+                chart(Modifier.fillMaxWidth().weight(1f))
+                if (state.historyLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                sync()
+            }
+        }
+    }
 
     if (missingConnection) {
         AlertDialog(onDismissRequest = { missingConnection = false },
-            title = { Text(tr("Keine Verbindung zum BM2", "No connection to BM2")) },
-            text = { Text(tr("Zum Synchronisieren muss das ausgewählte Gerät über Bluetooth verbunden sein.",
-                "To sync, the selected device must have an active Bluetooth connection.")) },
+            title = { Text(tr("BM2 nicht in Reichweite", "BM2 out of range")) },
+            text = { Text(tr("Vom ausgewählten Gerät wurde kein aktuelles Bluetooth-Signal empfangen.",
+                "No recent Bluetooth signal has been received from the selected device.")) },
             confirmButton = { TextButton(onClick = { missingConnection = false }) { Text("OK") } })
     }
 
@@ -252,6 +265,7 @@ private fun HistoryPlot(
     german: Boolean,
     zone: ZoneId,
     modifier: Modifier = Modifier,
+    fullscreen: Boolean = false,
 ) {
     val startMillis = remember(startDay, zone) {
         startDay.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -295,7 +309,7 @@ private fun HistoryPlot(
                 },
         ) {
             val left = 48.dp.toPx()
-            val top = 34.dp.toPx()
+            val top = (if (fullscreen && selectedPoint == null) 8.dp else 34.dp).toPx()
             val right = size.width - if (showSoc) 48.dp.toPx() else 10.dp.toPx()
             val bottom = size.height - 34.dp.toPx()
             if (right <= left || bottom <= top) return@Canvas
@@ -717,7 +731,7 @@ class HistoryFullscreenActivity : ComponentActivity() {
                                 }
                             }
                         })
-                    HistoryPlot(visible, day, days, showVoltage, showSoc, german, zone, Modifier.fillMaxSize())
+                    HistoryPlot(visible, day, days, showVoltage, showSoc, german, zone, Modifier.fillMaxSize(), fullscreen = true)
                 }
                 if (calendar) HistoryStartDateDialog(recorded, weak, day, german, {
                     epoch = it.toEpochDay()
