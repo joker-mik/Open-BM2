@@ -45,6 +45,7 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -208,19 +209,20 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
         gesturesEnabled = false,
         drawerContent = {
             ModalDrawerSheet(drawerContainerColor = Panel) {
-                Spacer(Modifier.height(22.dp))
-                Text("Battery Monitor", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(20.dp))
-                DrawerEntry(tr("Übersicht", "Overview")) { drawerPage = DrawerPage.NONE; page = 0; scope.launch { drawer.close() } }
-                DrawerEntry(tr("Geräteeinstellung", "Device settings")) { drawerPage = DrawerPage.SETTINGS; scope.launch { drawer.close() } }
-                DrawerEntry(tr("Meldungen", "Notifications")) {
-                    drawerPage = DrawerPage.NOTIFICATIONS; scope.launch { drawer.close() }
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Spacer(Modifier.height(22.dp))
+                    Text("Battery Monitor", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(20.dp))
+                    DrawerEntry(R.drawable.ic_nav_overview, tr("Übersicht", "Overview")) { drawerPage = DrawerPage.NONE; page = 0; scope.launch { drawer.close() } }
+                    DrawerEntry(R.drawable.ic_settings, tr("Geräteeinstellung", "Device settings")) { drawerPage = DrawerPage.SETTINGS; scope.launch { drawer.close() } }
+                    DrawerEntry(R.drawable.ic_notifications, tr("Meldungen", "Notifications")) {
+                        drawerPage = DrawerPage.NOTIFICATIONS; scope.launch { drawer.close() }
+                    }
+                    DrawerEntry(R.drawable.ic_language, tr("Sprache", "Language")) { drawerPage = DrawerPage.LANGUAGE; scope.launch { drawer.close() } }
+                    DrawerEntry(R.drawable.ic_nav_history, tr("Aktualisierung History", "History updates")) { drawerPage = DrawerPage.HISTORY_UPDATE; scope.launch { drawer.close() } }
+                    DrawerEntry(R.drawable.ic_database, tr("Datenexport", "Data export")) { drawerPage = DrawerPage.EXPORT; scope.launch { drawer.close() } }
+                    DrawerEntry(R.drawable.ic_license, tr("Lizenz", "License")) { drawerPage = DrawerPage.LICENSE; scope.launch { drawer.close() } }
+                    Spacer(Modifier.height(12.dp))
                 }
-                DrawerEntry(tr("Sprache", "Language")) { drawerPage = DrawerPage.LANGUAGE; scope.launch { drawer.close() } }
-                DrawerEntry(tr("Aktualisierung History", "History updates")) { drawerPage = DrawerPage.HISTORY_UPDATE; scope.launch { drawer.close() } }
-                DrawerEntry(tr("Lizenz", "License")) { drawerPage = DrawerPage.LICENSE; scope.launch { drawer.close() } }
-                DrawerEntry(tr("Datenexport", "Data export")) { drawerPage = DrawerPage.EXPORT; scope.launch { drawer.close() } }
-                Spacer(Modifier.height(12.dp))
-
             }
         },
     ) {
@@ -247,16 +249,15 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                         }
                     },
                     navigationIcon = {
-                        if (drawerPage == DrawerPage.NONE) {
-                            Text("☰", fontSize = 27.sp, modifier = Modifier.padding(16.dp).clickable { scope.launch { drawer.open() } })
-                        } else {
-                            Text(
-                                "←",
-                                fontSize = 27.sp,
-                                color = if (drawerPage == DrawerPage.BATTERY && batterySaving) Color.Gray else Color.White,
-                                modifier = Modifier.padding(16.dp).clickable(enabled = drawerPage != DrawerPage.BATTERY || !batterySaving) {
-                                    closeDrawerPage()
-                                },
+                        val menu = drawerPage == DrawerPage.NONE
+                        IconButton(
+                            enabled = drawerPage != DrawerPage.BATTERY || !batterySaving,
+                            onClick = { if (menu) scope.launch { drawer.open() } else closeDrawerPage() },
+                        ) {
+                            Icon(
+                                painterResource(if (menu) R.drawable.ic_menu else R.drawable.ic_arrow_back),
+                                contentDescription = if (menu) tr("Menü öffnen", "Open menu") else tr("Zurück", "Back"),
+                                modifier = Modifier.size(28.dp),
                             )
                         }
                     },
@@ -363,8 +364,15 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
 }
 
 @Composable
-private fun DrawerEntry(text: String, onClick: () -> Unit) {
-    Text(text, modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 17.dp))
+private fun DrawerEntry(icon: Int, text: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(24.dp))
+        Text(text)
+    }
 }
 
 @Composable
