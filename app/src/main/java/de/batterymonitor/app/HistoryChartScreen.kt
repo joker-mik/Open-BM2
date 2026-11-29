@@ -180,7 +180,7 @@ internal fun HistoryChartScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            HistoryZoomButton(german) {
+            HistoryFullscreenButton(german) {
                 openHistory(context, address, german, startDay, days, showVoltage, showSoc, curve)
             }
         }
@@ -772,9 +772,9 @@ private fun openHistory(context: android.content.Context, address: String?, germ
 }
 
 @Composable
-private fun HistoryZoomButton(german: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun HistoryFullscreenButton(german: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = modifier) {
-        Icon(painterResource(R.drawable.ic_history_zoom), if (german) "History im Vollbild öffnen" else "Open history in fullscreen", tint = HistoryAccent)
+        Icon(painterResource(R.drawable.ic_fullscreen), if (german) "History im Vollbild öffnen" else "Open history in fullscreen", tint = HistoryAccent)
     }
 }
 
