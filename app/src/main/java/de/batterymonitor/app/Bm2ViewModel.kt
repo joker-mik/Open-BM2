@@ -416,13 +416,13 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun syncAllHistoryNow() {
         val address = preferredAddress
         val snapshot = state.value
-        if (address == null || !snapshot.bluetoothAvailable || !snapshot.blePermissionGranted ||
-            autoHistoryAddress != null || (snapshot.connecting && !snapshot.deviceAddress.equals(address, true)) ||
+        val connectionAction = snapshot.historySyncConnectionAction(address, System.currentTimeMillis())
+        if (address == null || connectionAction == HistorySyncConnectionAction.UNAVAILABLE ||
+            autoHistoryAddress != null ||
             snapshot.historyLoading || snapshot.batteryConfigLoading ||
             snapshot.crankLoading || snapshot.firmwareLoading ||
             snapshot.chargeSessionActive || snapshot.chargePhase != 0 ||
-            settingsPage != SettingsPage.NONE || _batterySaveInProgress.value ||
-            (snapshot.connected && !snapshot.deviceAddress.equals(address, true))
+            settingsPage != SettingsPage.NONE || _batterySaveInProgress.value
         ) {
             _historyManualSync.value = HistoryManualSyncPhase.ERROR
             return
@@ -432,7 +432,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             _historyManualSync.value = HistoryManualSyncPhase.ERROR
             return
         }
-        beginHistorySession(address, snapshot, manual = true)
+        beginHistorySession(address, snapshot, connectionAction, manual = true)
     }
 
     /** The policy never creates a GATT connection merely by opening the menu. */
@@ -509,14 +509,26 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             snapshot.crankLoading || snapshot.connecting ||
             (snapshot.connected && !snapshot.deviceAddress.equals(address, true))
         ) return
+        // Automatic updates already validate observation age in onAdvertisement.
+        val connectionAction = if (snapshot.connected) {
+            HistorySyncConnectionAction.READ
+        } else HistorySyncConnectionAction.CONNECT
         if (!HistorySyncPreferences.tryAcquire(getApplication(), address)) return
-        beginHistorySession(address, snapshot, manual = false)
+        beginHistorySession(address, snapshot, connectionAction, manual = false)
     }
 
-    private fun beginHistorySession(address: String, snapshot: BatteryMonitorState, manual: Boolean) {
+    private fun beginHistorySession(
+        address: String,
+        snapshot: BatteryMonitorState,
+        connectionAction: HistorySyncConnectionAction,
+        manual: Boolean,
+    ) {
         _historySyncSessionActive.value = true
         autoHistoryAddress = address
-        autoHistoryOwnsConnection = !snapshot.connected
+        // Take over a temporary alarm probe, but preserve an existing manual
+        // connection (including one that is still being established).
+        autoHistoryOwnsConnection = connectionAction == HistorySyncConnectionAction.CONNECT || alarmProbe?.isActive == true
+        cancelAlarmProbe()
         autoHistoryReadStarted = false
         autoHistoryManual = manual
         autoHistoryStartMillis = System.currentTimeMillis()
@@ -530,10 +542,16 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             delay(240_000L)
             if (autoHistoryAddress.equals(address, true)) finishAutoHistorySync(false)
         }
-        if (snapshot.connected) {
-            advanceAutoHistorySync(snapshot)
-        } else {
-            connectPreferred()
+        when (connectionAction) {
+            HistorySyncConnectionAction.READ -> advanceAutoHistorySync(snapshot)
+            HistorySyncConnectionAction.WAIT_FOR_CONNECTION -> Unit
+            HistorySyncConnectionAction.CONNECT -> {
+                connectSelectedDevice()
+                // Report a synchronous connection failure immediately instead
+                // of waiting for the history session timeout.
+                advanceAutoHistorySync(state.value)
+            }
+            HistorySyncConnectionAction.UNAVAILABLE -> finishAutoHistorySync(false)
         }
     }
 
@@ -557,14 +575,15 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             autoHistoryReadStarted = true
             if (autoHistoryManual) _historyManualSync.value = HistoryManualSyncPhase.READING
             client.readHistory(null)
+            if (!state.value.historyLoading) finishAutoHistorySync(false)
             return
         }
         if (!autoHistoryReadStarted || autoHistoryFinish != null) return
         val completed = (snapshot.historyLastUpdatedMillis ?: 0L) >= autoHistoryStartMillis &&
             !snapshot.historyLoading
-        val failed = !snapshot.historyLoading && !snapshot.batteryConfigLoading &&
-            (snapshot.batteryConfigError != null || snapshot.statusText.contains("History abgebrochen") ||
-                snapshot.statusText.contains("Keine Antwort"))
+        // Once a read has started, its loading flags clear only at completion
+        // or failure. Status text can already have been replaced by a live frame.
+        val failed = !snapshot.historyLoading && !snapshot.batteryConfigLoading && !completed
         if (completed || failed) {
             autoHistoryFinish = viewModelScope.launch {
                 if (completed) {

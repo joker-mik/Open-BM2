@@ -22,13 +22,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import de.batterymonitor.app.ble.hasRecentAdvertisement
-import de.batterymonitor.app.ble.hasActiveGattConnection
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -81,6 +78,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -173,19 +171,25 @@ internal fun HistoryChartScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             HistoryCurveChips(german, showVoltage, showSoc, { showVoltage = !showVoltage }, { showSoc = !showSoc })
-            Spacer(Modifier.weight(1f))
             Text(
                 visible.size.toString() + " " + tr("Messwerte", "samples"),
+                modifier = Modifier.weight(1f),
                 color = Color.Gray,
                 fontSize = 12.sp,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            HistoryZoomButton(german) {
+                openHistory(context, address, german, startDay, days, showVoltage, showSoc, curve)
+            }
         }
     }
     val sync: @Composable () -> Unit = {
         Button(
             onClick = {
                 val current = vm.state.value
-                if (!current.hasActiveGattConnection(address) && !current.hasRecentAdvertisement(address, System.currentTimeMillis())) {
+                if (current.historySyncConnectionAction(address, System.currentTimeMillis()) == HistorySyncConnectionAction.UNAVAILABLE) {
                     missingConnection = true
                     requested = false
                 } else {
@@ -195,7 +199,14 @@ internal fun HistoryChartScreen(
             },
             enabled = !sessionActive && !state.historyLoading,
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(tr("Synchronisieren", "Sync")) }
+        ) {
+            Text(when {
+                (sessionActive || state.historyLoading) && manualPhase == HistoryManualSyncPhase.CONNECTING ->
+                    tr("Verbinde …", "Connecting …")
+                sessionActive || state.historyLoading -> tr("Synchronisiere …", "Syncing …")
+                else -> tr("Synchronisieren", "Sync")
+            })
+        }
         if (requested && manualPhase == HistoryManualSyncPhase.ERROR) {
             Text(tr("Abruf fehlgeschlagen. Bitte Verbindung und Gerätestatus prüfen.",
                 "Sync failed. Check the connection and device status."), color = MaterialTheme.colorScheme.error)
@@ -203,12 +214,7 @@ internal fun HistoryChartScreen(
     }
     val chart: @Composable (Modifier) -> Unit = { modifier ->
         Card(colors = CardDefaults.cardColors(containerColor = Color.Black), modifier = modifier) {
-            Column(Modifier.fillMaxSize().padding(4.dp)) {
-                HistoryZoomButton(german, Modifier.align(Alignment.End)) {
-                    openHistory(context, address, german, startDay, days, showVoltage, showSoc, curve)
-                }
-                HistoryPlot(visible, startDay, days, showVoltage, showSoc, german, zone, Modifier.fillMaxSize())
-            }
+            HistoryPlot(visible, startDay, days, showVoltage, showSoc, german, zone, Modifier.fillMaxSize().padding(4.dp))
         }
     }
 
@@ -265,7 +271,6 @@ private fun HistoryPlot(
     german: Boolean,
     zone: ZoneId,
     modifier: Modifier = Modifier,
-    fullscreen: Boolean = false,
 ) {
     val startMillis = remember(startDay, zone) {
         startDay.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -309,7 +314,8 @@ private fun HistoryPlot(
                 },
         ) {
             val left = 48.dp.toPx()
-            val top = (if (fullscreen && selectedPoint == null) 8.dp else 34.dp).toPx()
+            // The value tooltip overlays the plot instead of moving its upper edge.
+            val top = 8.dp.toPx()
             val right = size.width - if (showSoc) 48.dp.toPx() else 10.dp.toPx()
             val bottom = size.height - 34.dp.toPx()
             if (right <= left || bottom <= top) return@Canvas
@@ -731,7 +737,7 @@ class HistoryFullscreenActivity : ComponentActivity() {
                                 }
                             }
                         })
-                    HistoryPlot(visible, day, days, showVoltage, showSoc, german, zone, Modifier.fillMaxSize(), fullscreen = true)
+                    HistoryPlot(visible, day, days, showVoltage, showSoc, german, zone, Modifier.fillMaxWidth().weight(1f))
                 }
                 if (calendar) HistoryStartDateDialog(recorded, weak, day, german, {
                     epoch = it.toEpochDay()
@@ -787,7 +793,7 @@ private fun HistoryToolbar(day: LocalDate, days: Int, german: Boolean, selectDay
             IconButton(onClick = { selectDay(day.plusDays(days.toLong())) }, modifier = Modifier.semantics { contentDescription = tr("Nächster Zeitraum", "Next period") }) { Text("›", fontSize = 26.sp, color = HistoryText) }
         }
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (back == null) 8.dp else 0.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (back == null) 4.dp else 0.dp)) {
         if (back == null) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("Spannungsverlauf", "Voltage history"), Modifier.weight(1f),
