@@ -1,0 +1,188 @@
+package de.batterymonitor.app
+
+import de.batterymonitor.app.ble.BatteryMonitorState
+import de.batterymonitor.app.protocol.CrankTestInfo
+import de.batterymonitor.app.protocol.FirmwareInfo
+import de.batterymonitor.app.protocol.HistorySample
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import org.junit.Assert.*
+import org.junit.Test
+
+class HistorySyncFlowTest {
+    private val address = "AA:BB:CC:DD:EE:01"
+    private val generation = 7L
+    private val lastStart = CrankTestInfo(1, 10.1f, 0, listOf(10.1f, 12.5f), 10.1f, "E601ABCD")
+    private val startEvent = HistorySample(0, 12.5f, 0, 1010, 10.1f, 2, 1L)
+
+    private inner class FakeReader : HistorySyncReader {
+        override val state = MutableStateFlow(BatteryMonitorState(
+            connected = true, deviceAddress = address, connectionGeneration = generation,
+            history = listOf(startEvent), historyLastUpdatedMillis = 1_000L, historyResultRevision = 3L,
+            crankTest = lastStart, crankResultRevision = 4L,
+        ))
+        val started = mutableListOf<HistorySyncRead>()
+        var reject: HistorySyncRead? = null
+        var onStart: ((HistorySyncRead) -> Unit)? = null
+
+        override fun startRead(read: HistorySyncRead): Boolean {
+            started += read
+            if (read == reject) return false
+            state.value = when (read) {
+                HistorySyncRead.DEVICE_INFO -> state.value.copy(firmwareLoading = true, firmwareFresh = false, firmwareError = null)
+                HistorySyncRead.HISTORY -> state.value.copy(historyLoading = true, batteryConfigLoading = true)
+                HistorySyncRead.LATEST_START -> state.value.copy(crankLoading = true, crankTest = null)
+            }
+            onStart?.invoke(read)
+            return true
+        }
+
+        fun completeInfo() {
+            state.value = state.value.copy(firmwareLoading = false, firmwareFresh = true,
+                firmware = FirmwareInfo(9L, "00000009", "E50200000009"))
+        }
+
+        fun completeHistory(empty: Boolean = false) {
+            state.value = state.value.copy(historyLoading = false, batteryConfigLoading = false,
+                history = if (empty) emptyList() else listOf(startEvent),
+                historyLastUpdatedMillis = 2_000L, historyResultRevision = state.value.historyResultRevision + 1)
+        }
+
+        fun completeStart() {
+            state.value = state.value.copy(crankLoading = false, crankTest = lastStart,
+                crankResultRevision = state.value.crankResultRevision + 1)
+        }
+    }
+
+    @Test
+    fun historyOnlyFinishesWithoutReadingStartDetailsEvenWhenHistoryContainsAStart() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistorySync(HistorySyncScope.HISTORY_ONLY, address, generation, reader)
+        }
+        assertEquals(listOf(HistorySyncRead.HISTORY), reader.started)
+        assertFalse(result.isCompleted)
+        reader.completeHistory()
+        assertTrue(result.await())
+        assertEquals(listOf(HistorySyncRead.HISTORY), reader.started)
+    }
+
+    @Test
+    fun allDataReadsInfoHistoryAndLastStartAndWaitsForFinalSuccessEvenWithEmptyHistory() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistorySync(HistorySyncScope.ALL_DATA, address, generation, reader)
+        }
+        assertEquals(listOf(HistorySyncRead.DEVICE_INFO), reader.started)
+        reader.completeInfo()
+        yield()
+        assertEquals(listOf(HistorySyncRead.DEVICE_INFO, HistorySyncRead.HISTORY), reader.started)
+        reader.completeHistory(empty = true)
+        yield()
+        assertFalse(result.isCompleted)
+        assertEquals(listOf(HistorySyncRead.DEVICE_INFO, HistorySyncRead.HISTORY, HistorySyncRead.LATEST_START), reader.started)
+        reader.completeStart() // A fresh completion may contain exactly the old E6 payload.
+        assertTrue(result.await())
+        assertEquals(lastStart, reader.state.value.crankTest)
+    }
+
+    @Test
+    fun failedStartReadCannotBecomeSuccessFromAnOlderSavedResult() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistorySync(HistorySyncScope.ALL_DATA, address, generation, reader)
+        }
+        reader.completeInfo()
+        yield()
+        reader.completeHistory()
+        yield()
+        val committedHistoryRevision = reader.state.value.historyResultRevision
+        reader.state.value = reader.state.value.copy(crankLoading = false, crankTest = lastStart)
+        assertFalse(result.await())
+        assertEquals(committedHistoryRevision, reader.state.value.historyResultRevision)
+        assertEquals(listOf(startEvent), reader.state.value.history)
+    }
+
+    @Test
+    fun historyFailureOrCacheRefreshDoesNotAdvanceToStartRead() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistorySync(HistorySyncScope.ALL_DATA, address, generation, reader)
+        }
+        reader.completeInfo()
+        yield()
+        reader.state.value = reader.state.value.copy(historyLoading = false, batteryConfigLoading = false,
+            historyLastUpdatedMillis = 99_000L)
+        assertFalse(result.await())
+        assertEquals(listOf(HistorySyncRead.DEVICE_INFO, HistorySyncRead.HISTORY), reader.started)
+    }
+
+    @Test
+    fun disconnectDeviceChangeAndReconnectNeverAdvanceTheOldSession() = runBlocking {
+        for (replacement in listOf(
+            FakeReader().state.value.copy(connected = false),
+            FakeReader().state.value.copy(deviceAddress = "AA:BB:CC:DD:EE:02"),
+            FakeReader().state.value.copy(connectionGeneration = generation + 1),
+        )) {
+            val reader = FakeReader()
+            val result = async(start = CoroutineStart.UNDISPATCHED) {
+                runHistorySync(HistorySyncScope.ALL_DATA, address, generation, reader)
+            }
+            reader.state.value = replacement.copy(firmwareFresh = true, firmware = FirmwareInfo(9L, "09", "E5"))
+            assertFalse(result.await())
+            assertEquals(listOf(HistorySyncRead.DEVICE_INFO), reader.started)
+        }
+    }
+
+    @Test
+    fun rejectedReadEndsTheSequenceImmediately() = runBlocking {
+        val reader = FakeReader().apply { reject = HistorySyncRead.HISTORY }
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistorySync(HistorySyncScope.ALL_DATA, address, generation, reader)
+        }
+        reader.completeInfo()
+        assertFalse(result.await())
+        assertEquals(listOf(HistorySyncRead.DEVICE_INFO, HistorySyncRead.HISTORY), reader.started)
+    }
+
+    @Test
+    fun timeoutDoesNotReportSuccessOrIssueTheNextRead() = runBlocking {
+        val reader = FakeReader()
+        assertFalse(runHistorySync(HistorySyncScope.ALL_DATA, address, generation, reader, timeoutMillis = 100L))
+        assertEquals(listOf(HistorySyncRead.DEVICE_INFO), reader.started)
+    }
+
+    @Test
+    fun cancellationIgnoresLaterCompletionAndNeverStartsAnotherRead() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistorySync(HistorySyncScope.ALL_DATA, address, generation, reader)
+        }
+        result.cancelAndJoin()
+        reader.completeInfo()
+        yield()
+        assertTrue(result.isCancelled)
+        assertEquals(listOf(HistorySyncRead.DEVICE_INFO), reader.started)
+    }
+
+    @Test
+    fun synchronousCompletionsAndTheNextHistoryOnlySessionDoNotLeakScope() = runBlocking {
+        val reader = FakeReader()
+        reader.onStart = { read ->
+            when (read) {
+                HistorySyncRead.DEVICE_INFO -> reader.completeInfo()
+                HistorySyncRead.HISTORY -> reader.completeHistory()
+                HistorySyncRead.LATEST_START -> reader.completeStart()
+            }
+        }
+        assertTrue(runHistorySync(HistorySyncScope.ALL_DATA, address, generation, reader))
+        val fullReads = reader.started.toList()
+        assertTrue(runHistorySync(HistorySyncScope.HISTORY_ONLY, address, generation, reader))
+        assertEquals(fullReads + HistorySyncRead.HISTORY, reader.started)
+        assertEquals(1, reader.started.count { it == HistorySyncRead.LATEST_START })
+    }
+}

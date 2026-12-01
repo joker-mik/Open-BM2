@@ -11,14 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,8 +55,6 @@ private enum class HistoryHelp {
 internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
     val config by vm.historySyncConfiguration.collectAsState()
-    val manualPhase by vm.historyManualSync.collectAsState()
-    val sessionActive by vm.historySyncSessionActive.collectAsState()
     val state by vm.state.collectAsState()
     val context = LocalContext.current
     val selectedAddress = vm.preferredAddress
@@ -85,11 +81,6 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
     val lastFormatted = last?.let {
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale).format(Date(it))
     } ?: tr("Noch kein erfolgreicher Abruf", "No completed sync yet")
-    val busy = manualPhase == HistoryManualSyncPhase.CONNECTING || manualPhase == HistoryManualSyncPhase.READING
-    val canStart = selectedAddress != null && state.bluetoothAvailable && state.blePermissionGranted &&
-        !busy && !sessionActive && !state.chargeSessionActive && state.chargePhase == 0 &&
-        !state.historyLoading && !state.batteryConfigLoading && !state.firmwareLoading &&
-        !state.crankLoading && !state.connecting
     val hasBackgroundPermission = BackgroundBleMonitor.hasBackgroundPermission(context)
 
     LazyColumn(
@@ -207,77 +198,7 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Button(
-                    onClick = vm::syncAllHistoryNow,
-                    enabled = canStart,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(tr("Jetzt vollständig synchronisieren", "Sync all history now"))
-                }
-
-            }
-        }
-        if (busy) {
-            item {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Text(
-                    when (manualPhase) {
-                        HistoryManualSyncPhase.CONNECTING -> tr(
-                            "Bluetooth-Verbindung wird aufgebaut …",
-                            "Connecting via Bluetooth …",
-                        )
-                        else -> tr(
-                            "Alle verfügbaren History-Daten werden abgerufen …",
-                            "Retrieving all available history data …",
-                        )
-                    },
-                    fontSize = 12.sp,
-                    color = SyncSubtle,
-                )
-                if (state.historyLoading && state.historyReceivedBytes > 0) {
-                    Text(
-                        tr("Empfangen: ", "Received: ") +
-                            formatCount.format(state.historyReceivedBytes) + " Byte",
-                        fontSize = 12.sp,
-                        color = SyncSubtle,
-                    )
-                }
-            }
-        } else if (sessionActive) {
-            item {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Text(
-                    tr(
-                        "Automatische History-Synchronisierung läuft …",
-                        "Automatic history synchronization is running …",
-                    ),
-                    fontSize = 12.sp,
-                    color = SyncSubtle,
-                )
-            }
-        } else if (manualPhase == HistoryManualSyncPhase.SUCCESS) {
-            item {
-                Text(
-                    tr("Vollständiger History-Abruf abgeschlossen.", "Full history retrieval completed."),
-                    color = Color(0xFF6BCB77),
-                    fontSize = 12.sp,
-                )
-            }
-        } else if (manualPhase == HistoryManualSyncPhase.ERROR) {
-            item {
-                Text(
-                    tr(
-                        "Abruf nicht möglich oder fehlgeschlagen. Bitte Reichweite, Berechtigungen und laufende Geräteaktionen prüfen.",
-                        "Retrieval failed or could not start. Check range, permissions and other device operations.",
-                    ),
-                    color = Color(0xFFFFB14A),
-                    fontSize = 12.sp,
-                )
-            }
+            HistorySyncControl(vm, state, german, HistorySyncScope.ALL_DATA)
         }
 
         item {
@@ -329,8 +250,8 @@ private fun historyHelpText(help: HistoryHelp, german: Boolean, hasBackgroundPer
             "Retrieve stored measurements automatically when the selected device comes into range. While it remains nearby, retry at most once every 15 minutes. GATT disconnects after each retrieval.",
         )
         HistoryHelp.NEVER -> tr("Nie", "Never") to tr(
-            "Es werden keine automatischen GATT-Verbindungen für die History aufgebaut. Live-Anzeige und Benachrichtigungen bleiben aktiv. Der Button „Jetzt vollständig synchronisieren“ funktioniert weiterhin.",
-            "No automatic GATT connections are opened for history. Live data and notifications continue. The “Sync all history now” button still works.",
+            "Es werden keine automatischen Verbindungen für die History aufgebaut. Live-Anzeige und Benachrichtigungen bleiben aktiv. Der Button „Synchronisieren“ funktioniert weiterhin.",
+            "No automatic connections are opened for history. Live data and notifications continue. The “Sync” button still works.",
         )
         HistoryHelp.CHARGING -> tr("Laden erkannt", "Charging detected") to tr(
             "Bei erkanntem Ladestatus (Gerätestatus 4) wird die History abgeholt. Wenn der Ladestatus endet, erfolgt ein weiterer Abruf, damit auch die letzten Messpunkte gespeichert werden. Externes Laden kann ebenfalls Status 4 auslösen: Das ist kein sicherer Motorlaufnachweis.",
@@ -356,9 +277,9 @@ private fun historyHelpText(help: HistoryHelp, german: Boolean, hasBackgroundPer
                 "Automatic Bluetooth retrieval while the app is closed needs background location permission (“Allow all the time”). Without it, automatic downloads only work while the app is open."
             },
         )
-        HistoryHelp.MANUAL -> tr("Vollständig synchronisieren", "Sync all history") to tr(
-            "Die App verbindet sich bei Bedarf automatisch, liest die aktuell gespeicherte Anzahl (E7) und fordert sämtliche verfügbaren History-Messpunkte (E3) an. Nach dem Speichern wird die selbst aufgebaute Verbindung wieder geschlossen. Die bereits lokal gespeicherte History bleibt erhalten, auch wenn der Abruf fehlschlägt. Der Abruf ist auch bei der Einstellung „Nie“ möglich.",
-            "The app connects automatically if needed, reads the current sample count (E7) and requests all available history samples (E3). Once stored, it closes any connection it opened. Previously saved local history is preserved even if the retrieval fails. This works in “Never” mode too.",
+        HistoryHelp.MANUAL -> tr("Synchronisieren", "Sync") to tr(
+            "Hier werden die Geräteinformationen, die gesamte verfügbare History und der letzte im BM2 verfügbare Startvorgang abgerufen. Die App verbindet sich bei Bedarf automatisch mit dem Gerät in Reichweite. Ein neuer Start- oder Ladetest wird dabei nicht gestartet. Bereits gespeicherte Daten bleiben erhalten, auch wenn ein Abruf fehlschlägt. Im Reiter „History“ aktualisiert derselbe Button nur die History. Beide Abrufe sind auch bei „Nie“ möglich.",
+            "This retrieves device information, all available history and the last cranking record available on the BM2. The app connects automatically when the device is in range. It does not start a new cranking or charging test. Previously saved data is preserved even if a retrieval fails. In the “History” tab, the same button updates history only. Both requests also work in “Never” mode.",
         )
     }
 }

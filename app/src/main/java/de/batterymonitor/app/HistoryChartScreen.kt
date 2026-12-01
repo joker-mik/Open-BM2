@@ -38,12 +38,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -127,8 +125,6 @@ internal fun HistoryChartScreen(
     }
     val manualPhase by vm.historyManualSync.collectAsState()
     val sessionActive by vm.historySyncSessionActive.collectAsState()
-    var missingConnection by rememberSaveable(address) { mutableStateOf(false) }
-    var requested by rememberSaveable(address) { mutableStateOf(false) }
     val lastSync = remember(address, state.historyLastUpdatedMillis, manualPhase, sessionActive) {
         listOfNotNull(vm.lastHistorySyncMillis(), state.historyLastUpdatedMillis.takeIf { state.deviceAddress.equals(address, true) }).maxOrNull()
     }
@@ -177,31 +173,7 @@ internal fun HistoryChartScreen(
         }
     }
     val sync: @Composable () -> Unit = {
-        Button(
-            onClick = {
-                val current = vm.state.value
-                if (current.historySyncConnectionAction(address, System.currentTimeMillis()) == HistorySyncConnectionAction.UNAVAILABLE) {
-                    missingConnection = true
-                    requested = false
-                } else {
-                    requested = true
-                    vm.syncAllHistoryNow()
-                }
-            },
-            enabled = !sessionActive && !state.historyLoading,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(when {
-                (sessionActive || state.historyLoading) && manualPhase == HistoryManualSyncPhase.CONNECTING ->
-                    tr("Verbinde …", "Connecting …")
-                sessionActive || state.historyLoading -> tr("Synchronisiere …", "Syncing …")
-                else -> tr("Synchronisieren", "Sync")
-            })
-        }
-        if (requested && manualPhase == HistoryManualSyncPhase.ERROR) {
-            Text(tr("Abruf fehlgeschlagen. Bitte Verbindung und Gerätestatus prüfen.",
-                "Sync failed. Check the connection and device status."), color = MaterialTheme.colorScheme.error)
-        }
+        HistorySyncControl(vm, state, german, HistorySyncScope.HISTORY_ONLY)
     }
     val chart: @Composable (Modifier) -> Unit = { modifier ->
         Card(colors = CardDefaults.cardColors(containerColor = Color.Black), modifier = modifier) {
@@ -215,7 +187,6 @@ internal fun HistoryChartScreen(
                 Column(Modifier.weight(1f)) { controls() }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     chart(Modifier.fillMaxWidth().weight(1f))
-                    if (state.historyLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     sync()
                 }
             }
@@ -223,18 +194,9 @@ internal fun HistoryChartScreen(
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 controls()
                 chart(Modifier.fillMaxWidth().weight(1f))
-                if (state.historyLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 sync()
             }
         }
-    }
-
-    if (missingConnection) {
-        AlertDialog(onDismissRequest = { missingConnection = false },
-            title = { Text(tr("BM2 nicht in Reichweite", "BM2 out of range")) },
-            text = { Text(tr("Vom ausgewählten Gerät wurde kein aktuelles Bluetooth-Signal empfangen.",
-                "No recent Bluetooth signal has been received from the selected device.")) },
-            confirmButton = { TextButton(onClick = { missingConnection = false }) { Text("OK") } })
     }
 
     if (showCalendar) {
@@ -815,6 +777,9 @@ private fun HistoryToolbar(day: LocalDate, days: Int, german: Boolean, selectDay
                 Text(tr("Aufzeichnung", "Recording"), fontWeight = FontWeight.Bold)
                 Text(tr("Der BM2 speichert etwa alle zwei Minuten einen Spannungswert. Tippe auf das Datum, um einen Tag mit Messwerten auszuwählen. Durch Antippen der Kurve liest du einzelne Werte ab.",
                     "The BM2 stores a voltage reading about every two minutes. Tap the date to choose a recorded day. Tap the curve to inspect a reading."))
+                Text(tr("Synchronisieren", "Sync"), fontWeight = FontWeight.Bold)
+                Text(tr("Hier wird die gesamte verfügbare History aktualisiert, unabhängig vom angezeigten Zeitraum. Die App verbindet sich bei Bedarf automatisch mit dem BM2 in Reichweite. Für Geräteinformationen und den letzten verfügbaren Startvorgang verwende „Synchronisieren“ unter „Aktualisierung History“.",
+                    "This updates all available history, regardless of the displayed period. The app connects automatically when the BM2 is in range. To also retrieve device information and the last available cranking record, use “Sync” under “History updates”."))
                 Text(tr("Kurzer Einbruch", "Brief dip"), fontWeight = FontWeight.Bold)
                 Text(tr("Ein einzelner tiefer Wert kann beim Motorstart entstehen. Die Startkurve zeigt den kurzen Spannungseinbruch genauer.",
                     "A single low reading may coincide with engine start. The cranking curve shows the brief dip in more detail."))

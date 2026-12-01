@@ -60,3 +60,20 @@ Unten zeigt **Noch nicht synchronisiert** die *geschätzte* Zahl der seit der le
 Der Button **Jetzt vollständig synchronisieren** steht in **allen Modi, ausdrücklich auch „Nie“** zur Verfügung. Er verwendet den bestehenden kurzzeitigen GATT-Ablauf: bei Bedarf verbinden → E8/E9 lesen → über E7 die tatsächliche verfügbare Anzahl erfragen → mit E3 **alle zu diesem Zeitpunkt im Gerät verfügbaren** Messpunkte abholen → lokal zusammenführen → GATT trennen, sofern die App es dafür selbst geöffnet hatte. Die Zahl der angeforderten Datensätze wird **nicht** auf die Offline-Schätzung beschränkt. Bei Fehlern bleiben zuvor gespeicherte History-Punkte bestehen.
 
 Der Button ist während eines eigenen laufenden Vollabrufs gesperrt und zeigt eine Verbindungs-/Ladeanzeige mit Erfolg bzw. Fehler. Ein bereits laufender Hintergrund-GATT-Abruf darf durch den manuellen Abruf nicht parallel geöffnet werden.
+
+## Einheitlicher manueller Abruf (0.5.0-alpha62)
+
+Der History-Reiter und **Aktualisierung History** verwenden dieselbe Sync-Komponente und dieselbe Verfügbarkeitsprüfung. Beide Buttons heißen **Synchronisieren**. Ohne ausgewähltes Gerät, Bluetooth-Berechtigung, eingeschaltetes Bluetooth oder aktuelle Reichweite sind sie gesperrt und zeigen denselben konkreten Hinweis. Laufende Synchronisierungen und andere Geräteaktionen sperren beide Eingänge ebenfalls. Eine bereits fertige oder im Aufbau befindliche GATT-Verbindung zum ausgewählten BM2 kann weiterverwendet werden; ansonsten genügt ein frisches Broadcast-Signal, um GATT automatisch aufzubauen.
+
+Die Reichweitenanzeige wird auch dann aktualisiert, wenn kein weiteres Broadcast-Signal ankommt. Beim Antippen prüft das ViewModel die Voraussetzungen erneut. Beide Seiten zeigen denselben Verbindungsaufbau, Fortschritt, Erfolg oder Fehler, auch nach einem Wechsel zwischen den Seiten.
+
+Nur der angeforderte Umfang unterscheidet sich:
+
+| Einstieg | Datenabruf |
+| --- | --- |
+| **History** | Aktuelle SOC-Grundlage über E8/E9 und die gesamte verfügbare History über E7/E3, ohne zusätzlichen Startabruf. Der gewählte Diagrammzeitraum begrenzt den Abruf nicht. |
+| **Aktualisierung History** | Geräteinformationen, SOC-Grundlage und gesamte verfügbare History sowie anschließend ausdrücklich der zuletzt verfügbare gespeicherte Startvorgang über E6. |
+
+Der vollständige manuelle Abruf fragt die Startdaten auch dann an, wenn die History leer ist oder die letzte Startbewertung bereits lokal vorliegt. Er meldet erst nach erfolgreichem Abschluss aller angeforderten Schritte Erfolg. Ein späterer Fehler beim Abruf der Startdaten verwirft bereits gespeicherte History nicht.
+
+E6 liefert im vorhandenen Protokoll den letzten gespeicherten Startvorgang. Frühere Startvorgänge sammelt die App lokal; sie werden nicht als zusätzliche alte Startkurven aus dem BM2 nachgefordert. Ein aktiver Ladetest wird durch keinen der beiden Sync-Buttons gestartet. Die automatischen Abrufe behalten ihren bisherigen optionalen Start-Nachlauf.

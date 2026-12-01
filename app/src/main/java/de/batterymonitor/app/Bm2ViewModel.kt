@@ -28,6 +28,7 @@ import de.batterymonitor.app.ble.latestMeasurement
 import de.batterymonitor.app.protocol.Bm2Protocol
 import de.batterymonitor.app.protocol.CrankTestInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.TimeoutCancellationException
@@ -78,6 +79,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private var autoHistoryReadStarted = false
     private var autoHistoryStartMillis = 0L
     private var autoHistoryManual = false
+    private var manualHistoryScope: HistorySyncScope? = null
+    private var manualHistoryReadJob: Job? = null
+    private var historySessionGeneration = 0L
     private val _historyManualSync = MutableStateFlow(HistoryManualSyncPhase.IDLE)
     internal val historyManualSync = _historyManualSync.asStateFlow()
     private val _historySyncSessionActive = MutableStateFlow(false)
@@ -145,7 +149,6 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         BackgroundBleMonitor.startForKnownDevices(application)
         publishBackgroundSnapshot()
         viewModelScope.launch {
-            var lastCrankRaw: String? = null
             var lastAdvertisementAt = client.state.value.advertisementReceivedAtMillis
             var transportActive = false
             var discoveryBefore = false
@@ -205,9 +208,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val crank = s.crankTest
-                if (crank != null && crank.rawHex.isNotBlank() && crank.rawHex != lastCrankRaw) {
+                if (crank != null && crank.rawHex.isNotBlank() && s.deviceAddress.equals(preferredAddress, true)) {
+                    // saveCrank deduplicates per device; identical E6 payloads
+                    // from two different devices must both be retained.
                     saveCrank(crank)
-                    lastCrankRaw = crank.rawHex
                 }
 
                 if (
@@ -323,6 +327,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun connectPreferred() {
+        if (historySessionInProgress()) return
         cancelAlarmProbe()
         connectSelectedDevice()
     }
@@ -408,23 +413,24 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         HistorySyncPreferences.lastOutcome(getApplication(), it)
     }
 
-    /**
-     * Fetches the *entire* current device history, not just a displayed date
-     * range. E7 determines the currently stored count; E3 requests that count.
-     * Explicit requests work even when automatic history updates are "Never".
-     */
-    fun syncAllHistoryNow() {
+    private fun historySessionInProgress(): Boolean = autoHistoryAddress != null || _historySyncSessionActive.value ||
+        preferredAddress?.let { HistorySyncPreferences.isActive(getApplication(), it) } == true
+
+    internal fun historySyncAvailability(snapshot: BatteryMonitorState, nowMillis: Long): HistorySyncAvailability =
+        snapshot.historySyncAvailability(
+            address = preferredAddress,
+            nowMillis = nowMillis,
+            sessionActive = historySessionInProgress(),
+            deviceOperationActive = settingsPage != SettingsPage.NONE || _batterySaveInProgress.value,
+        )
+
+    /** Both manual controls share availability, GATT ownership and session feedback. */
+    internal fun syncHistoryNow(scope: HistorySyncScope) {
         val address = preferredAddress
         val snapshot = state.value
-        val connectionAction = snapshot.historySyncConnectionAction(address, System.currentTimeMillis())
-        if (address == null || connectionAction == HistorySyncConnectionAction.UNAVAILABLE ||
-            autoHistoryAddress != null ||
-            snapshot.historyLoading || snapshot.batteryConfigLoading ||
-            snapshot.crankLoading || snapshot.firmwareLoading ||
-            snapshot.chargeSessionActive || snapshot.chargePhase != 0 ||
-            settingsPage != SettingsPage.NONE || _batterySaveInProgress.value
-        ) {
-            _historyManualSync.value = HistoryManualSyncPhase.ERROR
+        val availability = historySyncAvailability(snapshot, System.currentTimeMillis())
+        if (address == null || !availability.canStart) {
+            if (autoHistoryAddress == null) _historyManualSync.value = HistoryManualSyncPhase.ERROR
             return
         }
         if (!HistorySyncPreferences.tryAcquire(getApplication(), address, manual = true)) {
@@ -432,8 +438,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             _historyManualSync.value = HistoryManualSyncPhase.ERROR
             return
         }
-        beginHistorySession(address, snapshot, connectionAction, manual = true)
+        beginHistorySession(address, snapshot, availability.connectionAction, manual = true, manualScope = scope)
     }
+
+    fun syncAllHistoryNow() = syncHistoryNow(HistorySyncScope.ALL_DATA)
 
     /** The policy never creates a GATT connection merely by opening the menu. */
     private fun cancelAlarmProbe() {
@@ -455,7 +463,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             s.discoveryScanning -> "Gerätesuche"
             s.chargeSessionActive -> "Ladetest"
             settingsPage != SettingsPage.NONE -> "Geräteeinstellungen"
-            autoHistoryAddress != null -> "History-Abruf"
+            historySessionInProgress() -> "History-Abruf"
             alarmProbe?.isActive == true -> "Prüfung läuft"
             !NotificationSettings.load(getApplication()).insufficientChargingEnabled -> "Alarm ausgeschaltet"
             address.equals(lastProbeAddress, true) && SystemClock.elapsedRealtime() < nextProbeAt -> "Wiederholpause"
@@ -522,7 +530,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         snapshot: BatteryMonitorState,
         connectionAction: HistorySyncConnectionAction,
         manual: Boolean,
+        manualScope: HistorySyncScope? = null,
     ) {
+        val session = ++historySessionGeneration
         _historySyncSessionActive.value = true
         autoHistoryAddress = address
         // Take over a temporary alarm probe, but preserve an existing manual
@@ -531,6 +541,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         cancelAlarmProbe()
         autoHistoryReadStarted = false
         autoHistoryManual = manual
+        manualHistoryScope = manualScope
         autoHistoryStartMillis = System.currentTimeMillis()
         if (manual) {
             _historyManualSync.value = if (snapshot.connected) {
@@ -540,7 +551,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         autoHistoryTimer?.cancel()
         autoHistoryTimer = viewModelScope.launch {
             delay(240_000L)
-            if (autoHistoryAddress.equals(address, true)) finishAutoHistorySync(false)
+            if (historySessionGeneration == session && autoHistoryAddress.equals(address, true)) finishAutoHistorySync(false)
         }
         when (connectionAction) {
             HistorySyncConnectionAction.READ -> advanceAutoHistorySync(snapshot)
@@ -573,11 +584,16 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             autoHistoryReadStarted = true
-            if (autoHistoryManual) _historyManualSync.value = HistoryManualSyncPhase.READING
+            if (autoHistoryManual) {
+                _historyManualSync.value = HistoryManualSyncPhase.READING
+                startManualHistoryRead(address, snapshot.connectionGeneration)
+                return
+            }
             client.readHistory(null)
             if (!state.value.historyLoading) finishAutoHistorySync(false)
             return
         }
+        if (autoHistoryManual) return
         if (!autoHistoryReadStarted || autoHistoryFinish != null) return
         val completed = (snapshot.historyLastUpdatedMillis ?: 0L) >= autoHistoryStartMillis &&
             !snapshot.historyLoading
@@ -598,8 +614,47 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun startManualHistoryRead(address: String, connectionGeneration: Long) {
+        val scope = manualHistoryScope ?: run { finishAutoHistorySync(false); return }
+        val session = historySessionGeneration
+        val reader = object : HistorySyncReader {
+            override val state = client.state
+            override fun startRead(read: HistorySyncRead): Boolean {
+                val current = state.value
+                if (session != historySessionGeneration || !autoHistoryAddress.equals(address, true) ||
+                    !preferredAddress.equals(address, true) || !current.connected ||
+                    !current.deviceAddress.equals(address, true) || current.connectionGeneration != connectionGeneration) return false
+                return when (read) {
+                    HistorySyncRead.DEVICE_INFO -> client.readFirmware()
+                    HistorySyncRead.HISTORY -> client.readHistory(null, enrichStartDetails = false)
+                    HistorySyncRead.LATEST_START -> client.readCrankTest(enrichHistory = true)
+                }
+            }
+        }
+        // Assign before starting: synchronous send failures can finish the job
+        // immediately and must not leave a stale job reference on the session.
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val successful = try {
+                runHistorySync(scope, address, connectionGeneration, reader)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                false
+            }
+            if (session == historySessionGeneration && autoHistoryAddress.equals(address, true)) {
+                manualHistoryReadJob = null
+                finishAutoHistorySync(successful)
+            }
+        }
+        manualHistoryReadJob = job
+        job.start()
+    }
+
     private fun finishAutoHistorySync(successful: Boolean) {
         val address = autoHistoryAddress ?: return
+        historySessionGeneration += 1
+        manualHistoryReadJob?.cancel()
+        manualHistoryReadJob = null
         val owned = autoHistoryOwnsConnection
         val wasManual = autoHistoryManual
         if (wasManual) {
@@ -611,12 +666,17 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         autoHistoryOwnsConnection = false
         autoHistoryReadStarted = false
         autoHistoryManual = false
+        manualHistoryScope = null
         autoHistoryTimer?.cancel()
         autoHistoryTimer = null
         autoHistoryFinish?.cancel()
         autoHistoryFinish = null
+        // A failed manual read may still own queued BLE work even when GATT
+        // predated this session. Close it before releasing the shared lease.
+        val closeFailedManual = wasManual && !successful && state.value.deviceAddress.equals(address, true)
+        if (closeFailedManual) disconnect()
         HistorySyncPreferences.completeAttempt(getApplication(), address, successful)
-        if (owned && state.value.deviceAddress.equals(address, true)) {
+        if (!closeFailedManual && owned && state.value.deviceAddress.equals(address, true)) {
             if (uiVisible && state.value.connected && NotificationSettings.load(getApplication()).insufficientChargingEnabled &&
                 settingsPage == SettingsPage.NONE && !state.value.chargeSessionActive) {
                 startAlarmProbe(address)
@@ -654,6 +714,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startSettingsConnectionIfNeeded() {
+        if (historySessionInProgress()) return
         if (!uiVisible || settingsPage == SettingsPage.NONE || settingsConnectionAttempted || preferredAddress == null) return
         if (state.value.connected || state.value.connecting) return
         settingsConnectionAttempted = true
@@ -662,6 +723,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun refreshSettingsIfNeeded(snapshot: BatteryMonitorState) {
+        if (historySessionInProgress()) return
         if (!uiVisible || settingsPage == SettingsPage.NONE || !snapshot.connected || !snapshot.deviceAddress.equals(preferredAddress, ignoreCase = true)) return
         if (settingsReadGeneration == snapshot.connectionGeneration || _batterySaveInProgress.value) return
         if (snapshot.historyLoading || snapshot.crankLoading || snapshot.chargeSessionActive || snapshot.chargePhase != 0 || snapshot.firmwareLoading || snapshot.batteryConfigLoading) return
@@ -673,21 +735,21 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         if (accepted) settingsReadGeneration = snapshot.connectionGeneration
     }
 
-    fun readHistory(maxPoints: Int? = null) = client.readHistory(maxPoints)
-    fun readFirmware() = client.readFirmware()
-    fun readBatteryConfig() = client.readBatteryConfig()
-    fun setBatteryType(type: Int, customType: Int = 1) = client.setBatteryType(type, customType)
-    fun saveSocCurve(values: List<Float>) = client.saveSocCurve(values)
-    fun readCrankTest() = client.readCrankTest()
-    fun prepareChargeTest() = client.prepareChargeTest(preferredAddress, preferredBluetoothName ?: preferredDisplayName)
-    fun startChargeTest() = client.startChargeTest()
-    fun continueChargeTest() = client.continueChargeTest()
+    fun readHistory(maxPoints: Int? = null) { if (!historySessionInProgress()) client.readHistory(maxPoints) }
+    fun readFirmware() { if (!historySessionInProgress()) client.readFirmware() }
+    fun readBatteryConfig() { if (!historySessionInProgress()) client.readBatteryConfig() }
+    fun setBatteryType(type: Int, customType: Int = 1) { if (!historySessionInProgress()) client.setBatteryType(type, customType) }
+    fun saveSocCurve(values: List<Float>) { if (!historySessionInProgress()) client.saveSocCurve(values) }
+    fun readCrankTest() { if (!historySessionInProgress()) client.readCrankTest() }
+    fun prepareChargeTest() { if (!historySessionInProgress()) client.prepareChargeTest(preferredAddress, preferredBluetoothName ?: preferredDisplayName) }
+    fun startChargeTest() { if (!historySessionInProgress()) client.startChargeTest() }
+    fun continueChargeTest() { if (!historySessionInProgress()) client.continueChargeTest() }
     fun cancelChargeTest() = client.cancelChargeTest()
     fun resetChargeTest() = client.resetChargeTest()
 
     /** Apply the user's draft in order and report success only after device readback. */
     fun saveBatteryParameters(type: Int, customMode: Int, curve: List<Float>?) {
-        if (_batterySaveInProgress.value) return
+        if (_batterySaveInProgress.value || historySessionInProgress()) return
         val before = state.value
         val address = preferredAddress
         val custom = if (type == 3) customMode else 1
@@ -1029,6 +1091,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        uiVisible = false
+        if (autoHistoryAddress != null) finishAutoHistorySync(false)
         cancelBatterySave()
         backgroundPrefs.unregisterOnSharedPreferenceChangeListener(backgroundListener)
         getApplication<Application>().unregisterReceiver(bluetoothReceiver)

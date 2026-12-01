@@ -95,8 +95,12 @@ data class BatteryMonitorState(
     val historyReceivedBytes: Int = 0,
     val historyRawBytes: Int = 0,
     val historyLastUpdatedMillis: Long? = null,
+    // Advance only after a successful device read is committed, never on a cache reload.
+    val historyResultRevision: Long = 0L,
     val historyFromCache: Boolean = false,
     val crankTest: CrankTestInfo? = null,
+    // Identical E6 data may be read again; rawHex is not a completion token.
+    val crankResultRevision: Long = 0L,
     val crankLoading: Boolean = false,
     val crankReceivedBytes: Int = 0,
     val crankStageText: String = "Bereit",
@@ -133,18 +137,27 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var discoveryScanGeneration = 0
     private val discoverySeenAddresses = linkedSetOf<String>()
     private var historyMode = false
+    private var historyRequestStartedElapsedNanos: Long? = null
+    private var historyRequestConnectionGeneration: Long? = null
     private var pendingHistoryRequest: Int? = null
+    private var historyCountRequestGeneration = 0L
+    private var historyCountRequestedElapsedNanos: Long? = null
     private var pendingHistoryAfterBatteryConfig: Int? = null
+    private var enrichHistoryStartDetails = true
     private val historyBuffer = ByteArrayOutputStream()
     private var crankMode = false
     private var crankGeneration = 0
     private var crankForHistoryEnrichment = false
+    private var crankRequestStartedElapsedNanos: Long? = null
+    private var crankRequestConnectionGeneration: Long? = null
     private var historyStatusBeforeCrankEnrichment: String? = null
     private val crankBuffer = ByteArrayOutputStream()
     private var socCurvePart1: ByteArray? = null
     private var socCurvePart2: ByteArray? = null
     private var batteryConfigGeneration = 0L
+    private var batteryConfigStartedElapsedNanos: Long? = null
     private var firmwareRequestGeneration = 0L
+    private var firmwareRequestStartedElapsedNanos: Long? = null
     private var retriedBatteryTypeRead = false
     private var expectedBatteryType: Pair<Int, Int>? = null
     private var expectedSocCurve: List<Float>? = null
@@ -474,22 +487,24 @@ class BatteryMonitorBleClient(private val context: Context) {
         )
     }
 
-    fun readFirmware() {
-        if (!canStartOperation()) return
+    fun readFirmware(): Boolean {
+        if (!canStartOperation()) return false
         val request = ++firmwareRequestGeneration
+        firmwareRequestStartedElapsedNanos = SystemClock.elapsedRealtimeNanos()
         val connection = _state.value.connectionGeneration
         deviceInfoReadPending = true
         awaitingInfoHistoryCount = false
         _state.value = _state.value.copy(firmwareLoading = true, firmwareFresh = false, firmwareError = null)
         if (!send(Bm2Protocol.cmdVersion)) {
             failFirmware("Geräteinformationen konnten nicht angefordert werden")
-            return
+            return false
         }
         handler.postDelayed({
             if (_state.value.connectionGeneration == connection && firmwareRequestGeneration == request && _state.value.firmwareLoading) {
                 failFirmware("Keine vollständige Antwort auf die Geräteabfrage")
             }
         }, SETTINGS_TIMEOUT_MS)
+        return true
     }
 
     fun readFirmwareIfNeeded(force: Boolean = false): Boolean {
@@ -559,6 +574,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     private fun beginBatteryConfig(status: String) {
+        batteryConfigStartedElapsedNanos = SystemClock.elapsedRealtimeNanos()
         retriedBatteryTypeRead = false
         socCurvePart1 = null
         socCurvePart2 = null
@@ -579,7 +595,9 @@ class BatteryMonitorBleClient(private val context: Context) {
     private fun failBatteryConfig(message: String) {
         val historyWasPending = pendingHistoryAfterBatteryConfig != null
         pendingHistoryAfterBatteryConfig = null
+        if (historyWasPending) enrichHistoryStartDetails = true
         batteryConfigGeneration += 1
+        batteryConfigStartedElapsedNanos = null
         awaitingBatteryReadback = false
         awaitingCurveReadback = false
         expectedBatteryType = null
@@ -598,16 +616,22 @@ class BatteryMonitorBleClient(private val context: Context) {
         deviceInfoReadPending = false
         awaitingInfoHistoryCount = false
         firmwareRequestGeneration += 1
+        firmwareRequestStartedElapsedNanos = null
+        historyCountRequestedElapsedNanos = null
+        historyCountRequestGeneration += 1
         _state.value = _state.value.copy(firmwareLoading = false, firmwareFresh = false, firmwareError = message)
     }
 
-    fun readHistory(maxPoints: Int? = null) {
-        if (!canStartOperation()) return
+    fun readHistory(maxPoints: Int? = null, enrichStartDetails: Boolean = true): Boolean {
+        if (!canStartOperation()) return false
 
         // History SOC must be reproducible. Always read the current E8/E9
         // configuration first and only continue with E7/E3 after the full
         // 11-point voltage/SOC curve has been confirmed.
         pendingHistoryAfterBatteryConfig = maxPoints ?: ALL_HISTORY
+        enrichHistoryStartDetails = enrichStartDetails
+        historyRequestStartedElapsedNanos = null
+        historyRequestConnectionGeneration = null
         beginBatteryConfig("Lese E8/E9 für History-SOC …")
         awaitingBatteryReadback = true
         _state.value = _state.value.copy(
@@ -616,21 +640,31 @@ class BatteryMonitorBleClient(private val context: Context) {
         )
         if (!send(Bm2Protocol.cmdBatteryType)) {
             failBatteryConfig("Batteriekennlinie konnte nicht angefordert werden")
+            return false
         }
+        return true
     }
 
     private fun startHistoryCountRequest(requested: Int) {
         pendingHistoryRequest = requested
         val connection = _state.value.connectionGeneration
+        val request = ++historyCountRequestGeneration
+        historyCountRequestedElapsedNanos = SystemClock.elapsedRealtimeNanos()
         _state.value = _state.value.copy(historyCount = null, statusText = "Lese History-Anzahl …")
         if (!send(Bm2Protocol.cmdHistoryCount)) {
             pendingHistoryRequest = null
+            historyCountRequestedElapsedNanos = null
+            historyCountRequestGeneration += 1
+            enrichHistoryStartDetails = true
             _state.value = _state.value.copy(historyLoading = false, statusText = "History-Anzahl konnte nicht angefordert werden")
             return
         }
         handler.postDelayed({
-            if (_state.value.connectionGeneration == connection && pendingHistoryRequest != null) {
+            if (_state.value.connectionGeneration == connection && historyCountRequestGeneration == request && pendingHistoryRequest != null) {
                 pendingHistoryRequest = null
+                historyCountRequestedElapsedNanos = null
+                historyCountRequestGeneration += 1
+                enrichHistoryStartDetails = true
                 _state.value = _state.value.copy(historyLoading = false, statusText = "Keine Antwort auf die History-Anzahl")
             }
         }, SETTINGS_TIMEOUT_MS)
@@ -648,20 +682,26 @@ class BatteryMonitorBleClient(private val context: Context) {
         startHistoryCountRequest(requested)
     }
 
-    fun readCrankTest() {
-        if (!canStartOperation()) return
-        crankForHistoryEnrichment = false
-        historyStatusBeforeCrankEnrichment = null
+    fun readCrankTest(enrichHistory: Boolean = false): Boolean {
+        if (!canStartOperation()) return false
+        crankForHistoryEnrichment = enrichHistory
+        historyStatusBeforeCrankEnrichment = if (enrichHistory) _state.value.statusText else null
         crankMode = true; crankGeneration += 1
+        crankRequestStartedElapsedNanos = SystemClock.elapsedRealtimeNanos()
+        crankRequestConnectionGeneration = _state.value.connectionGeneration
         val generation = crankGeneration
         crankBuffer.reset()
         _state.value = _state.value.copy(crankLoading = true, crankTest = null, crankReceivedBytes = 0, crankStageText = "Anfrage gesendet", crankEstimatedAgeSeconds = null, statusText = "Lese letzten Startvorgang …")
-        send(Bm2Protocol.cmdCrankTest)
+        if (!send(Bm2Protocol.cmdCrankTest)) {
+            abortCrank("Startvorgang konnte nicht angefordert werden")
+            return false
+        }
         handler.postDelayed({
             if (!crankMode || generation != crankGeneration) return@postDelayed
             val parsed = parseCrankFlexible(crankBuffer.toByteArray())
             if (parsed != null) finishCrank(parsed) else abortCrank("Keine gültige Starttest-Antwort innerhalb von 3 s")
         }, CRANK_TIMEOUT_MS)
+        return true
     }
 
     /**
@@ -951,13 +991,15 @@ class BatteryMonitorBleClient(private val context: Context) {
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
             val bytes = value.copyOf()
             val receivedAt = System.currentTimeMillis()
-            dispatchGatt(g) { if (c.uuid == NOTIFY_UUID) handleNotification(bytes, receivedAt) }
+            val observedElapsedNanos = SystemClock.elapsedRealtimeNanos()
+            dispatchGatt(g) { if (c.uuid == NOTIFY_UUID) handleNotification(bytes, receivedAt, observedElapsedNanos) }
         }
         @Deprecated("Deprecated in Android API")
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
             @Suppress("DEPRECATION") val bytes = c.value?.copyOf() ?: return
             val receivedAt = System.currentTimeMillis()
-            dispatchGatt(g) { if (c.uuid == NOTIFY_UUID) handleNotification(bytes, receivedAt) }
+            val observedElapsedNanos = SystemClock.elapsedRealtimeNanos()
+            dispatchGatt(g) { if (c.uuid == NOTIFY_UUID) handleNotification(bytes, receivedAt, observedElapsedNanos) }
         }
     }
 
@@ -976,7 +1018,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         )
     }
 
-    private fun handleNotification(encrypted: ByteArray, receivedAtMillis: Long) {
+    private fun handleNotification(encrypted: ByteArray, receivedAtMillis: Long, observedElapsedNanos: Long) {
         val plain = runCatching { Bm2Protocol.decrypt(encrypted) }.getOrNull() ?: return
         _state.value = _state.value.copy(lastSeenAtMillis = maxOf(_state.value.lastSeenAtMillis ?: 0L, receivedAtMillis))
         Bm2Protocol.parseLive(plain)?.takeIf { it.soc in 0..100 && it.voltage.isFinite() }?.let {
@@ -997,7 +1039,11 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
 
         if (crankMode || plain.indexOfSequence(CRANK_START) >= 0) {
-            if (!crankMode) { crankMode = true; crankGeneration += 1; crankBuffer.reset() }
+            // A queued response observed before this request, or an unsolicited
+            // E6 reply, must not become the completion of a different sync.
+            val startedAt = crankRequestStartedElapsedNanos
+            if (!crankMode || startedAt == null || observedElapsedNanos < startedAt ||
+                crankRequestConnectionGeneration != _state.value.connectionGeneration) return
             crankBuffer.write(plain)
             val received = crankBuffer.size()
             _state.value = _state.value.copy(crankLoading = true, crankReceivedBytes = received, crankStageText = "Antwort empfangen · $received Byte")
@@ -1033,16 +1079,21 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
 
         Bm2Protocol.parseFirmwareVersion(plain)?.let {
-            if (deviceInfoReadPending && _state.value.firmwareLoading) {
+            val requestedAt = firmwareRequestStartedElapsedNanos
+            if (deviceInfoReadPending && _state.value.firmwareLoading && requestedAt != null && observedElapsedNanos >= requestedAt) {
                 _state.value = _state.value.copy(firmware = it, firmwareReceivedAtMillis = receivedAtMillis)
                 persistFirmware(it, receivedAtMillis)
                 awaitingInfoHistoryCount = true
+                historyCountRequestedElapsedNanos = SystemClock.elapsedRealtimeNanos()
+                historyCountRequestGeneration += 1
                 if (!send(Bm2Protocol.cmdHistoryCount)) failFirmware("History-Anzahl konnte nicht angefordert werden")
             }
             return
         }
         Bm2Protocol.parseBatteryType(plain)?.let { typeInfo ->
             if (!awaitingBatteryReadback || !_state.value.batteryConfigLoading) return
+            val requestedAt = batteryConfigStartedElapsedNanos ?: return
+            if (observedElapsedNanos < requestedAt) return
             awaitingBatteryReadback = false
             if (typeInfo.typeNormalized !in 1..3 || (typeInfo.typeNormalized == 3 && typeInfo.customTypeNormalized !in 1..2)) {
                 failBatteryConfig("BM2 lieferte einen unbekannten Batterietyp")
@@ -1081,6 +1132,8 @@ class BatteryMonitorBleClient(private val context: Context) {
         val e9Part = Bm2Protocol.socCurvePartNumber(plain)
         if (e9Part != null) {
             if (!awaitingCurveReadback || !_state.value.batteryConfigLoading) return
+            val requestedAt = batteryConfigStartedElapsedNanos ?: return
+            if (observedElapsedNanos < requestedAt) return
             if (e9Part == 1) socCurvePart1 = plain.copyOf() else socCurvePart2 = plain.copyOf()
             val part1 = socCurvePart1
             val part2 = socCurvePart2
@@ -1115,10 +1168,16 @@ class BatteryMonitorBleClient(private val context: Context) {
             return
         }
         Bm2Protocol.parseHistoryCount(plain)?.let { count ->
+            val requestedAt = historyCountRequestedElapsedNanos ?: return
+            if (observedElapsedNanos < requestedAt ||
+                (pendingHistoryRequest == null && !(deviceInfoReadPending && awaitingInfoHistoryCount))) return
+            historyCountRequestedElapsedNanos = null
+            historyCountRequestGeneration += 1
             _state.value = _state.value.copy(historyCount = count)
             if (deviceInfoReadPending && awaitingInfoHistoryCount && _state.value.firmwareLoading) {
                 deviceInfoReadPending = false
                 awaitingInfoHistoryCount = false
+                firmwareRequestStartedElapsedNanos = null
                 _state.value = _state.value.copy(firmwareLoading = false, firmwareFresh = true, firmwareError = null)
             }
             val pending = pendingHistoryRequest
@@ -1134,7 +1193,9 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
 
         if (historyMode || plain.indexOfSequence(HISTORY_START) >= 0) {
-            if (!historyMode) { historyMode = true; historyBuffer.reset() }
+            val startedAt = historyRequestStartedElapsedNanos
+            if (!historyMode || startedAt == null || observedElapsedNanos < startedAt ||
+                historyRequestConnectionGeneration != _state.value.connectionGeneration) return
             historyBuffer.write(plain)
             val received = historyBuffer.size()
             _state.value = _state.value.copy(historyLoading = true, historyReceivedBytes = received, statusText = "History: $received Byte empfangen")
@@ -1144,11 +1205,14 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
 
     private fun finishCrank(parsed: CrankTestInfo) {
+        if (!crankMode || crankRequestConnectionGeneration != _state.value.connectionGeneration) return
         val enrichment = crankForHistoryEnrichment
         val previousHistoryStatus = historyStatusBeforeCrankEnrichment
         crankMode = false
         crankGeneration += 1
         crankForHistoryEnrichment = false
+        crankRequestStartedElapsedNanos = null
+        crankRequestConnectionGeneration = null
         historyStatusBeforeCrankEnrichment = null
         crankBuffer.reset()
 
@@ -1172,6 +1236,7 @@ class BatteryMonitorBleClient(private val context: Context) {
 
         _state.value = _state.value.copy(
             crankTest = parsed,
+            crankResultRevision = _state.value.crankResultRevision + 1,
             storedHistory = enrichedHistory ?: _state.value.storedHistory,
             crankLoading = false,
             crankStageText = "Starttest gelesen",
@@ -1190,6 +1255,8 @@ class BatteryMonitorBleClient(private val context: Context) {
         crankMode = false
         crankGeneration += 1
         crankForHistoryEnrichment = false
+        crankRequestStartedElapsedNanos = null
+        crankRequestConnectionGeneration = null
         historyStatusBeforeCrankEnrichment = null
         crankBuffer.reset()
         _state.value = _state.value.copy(
@@ -1207,6 +1274,8 @@ class BatteryMonitorBleClient(private val context: Context) {
         historyStatusBeforeCrankEnrichment = _state.value.statusText
         crankMode = true
         crankGeneration += 1
+        crankRequestStartedElapsedNanos = SystemClock.elapsedRealtimeNanos()
+        crankRequestConnectionGeneration = _state.value.connectionGeneration
         val generation = crankGeneration
         crankBuffer.reset()
         _state.value = _state.value.copy(
@@ -1242,11 +1311,15 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     private fun requestHistory(count: Int) {
         val safe = count.coerceIn(1, 0xFFFFFF); historyMode = true; historyBuffer.reset()
+        historyRequestStartedElapsedNanos = SystemClock.elapsedRealtimeNanos()
+        historyRequestConnectionGeneration = _state.value.connectionGeneration
         _state.value = _state.value.copy(historyLoading = true, historyRequestedCount = safe, historyReceivedBytes = 0, statusText = "Lese $safe History-Punkte …")
-        send(Bm2Protocol.historyRequest(safe))
+        if (!send(Bm2Protocol.historyRequest(safe))) abortHistory("History konnte nicht angefordert werden")
     }
 
     private fun finishHistory(raw: ByteArray) {
+        if (!historyMode || historyRequestConnectionGeneration != _state.value.connectionGeneration) return
+        val includeStartDetails = enrichHistoryStartDetails
         val parsed = Bm2Protocol.parseHistoryTransfer(raw) ?: run {
             abortHistory("History-Antwort unvollständig")
             return
@@ -1297,6 +1370,9 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
 
         historyMode = false
+        historyRequestStartedElapsedNanos = null
+        historyRequestConnectionGeneration = null
+        enrichHistoryStartDetails = true
         historyBuffer.reset()
         val status = when {
             merge.resetDetected -> "History gespeichert · neuer Gerätespeicher erkannt · +${merge.inserted}"
@@ -1310,15 +1386,19 @@ class BatteryMonitorBleClient(private val context: Context) {
             historyReceivedBytes = raw.size,
             historyRawBytes = raw.size,
             historyLastUpdatedMillis = now,
+            historyResultRevision = _state.value.historyResultRevision + 1,
             historyFromCache = false,
             statusText = status,
         )
-        if (parsed.samples.any { it.eventType == 2 }) {
+        if (includeStartDetails && parsed.samples.any { it.eventType == 2 }) {
             requestLatestStartDetailsForHistory()
         }
     }
 
     private fun recordEmptyHistorySync(deviceCount: Int) {
+        historyRequestStartedElapsedNanos = null
+        historyRequestConnectionGeneration = null
+        enrichHistoryStartDetails = true
         val current = _state.value
         val address = current.deviceAddress ?: return
         val curve = current.socCurve?.voltages?.takeIf {
@@ -1343,15 +1423,20 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
         HistorySyncPreferences.recordSuccessfulRead(context, address, now)
         _state.value = _state.value.copy(
+            history = emptyList(),
             storedHistory = merge.points,
             historyLoading = false,
             historyLastUpdatedMillis = now,
+            historyResultRevision = _state.value.historyResultRevision + 1,
             statusText = "Keine History-Punkte im BM2 · lokale History bleibt erhalten",
         )
     }
 
     private fun abortHistory(message: String) {
         historyMode = false
+        historyRequestStartedElapsedNanos = null
+        historyRequestConnectionGeneration = null
+        enrichHistoryStartDetails = true
         historyBuffer.reset()
         _state.value = _state.value.copy(historyLoading = false, statusText = message)
     }
@@ -1625,16 +1710,25 @@ class BatteryMonitorBleClient(private val context: Context) {
     }
     private fun resetModes() {
         historyMode = false
+        historyRequestStartedElapsedNanos = null
+        historyRequestConnectionGeneration = null
         pendingHistoryRequest = null
+        historyCountRequestedElapsedNanos = null
+        historyCountRequestGeneration += 1
         pendingHistoryAfterBatteryConfig = null
+        enrichHistoryStartDetails = true
         historyBuffer.reset()
         crankMode = false
         crankGeneration += 1
         crankForHistoryEnrichment = false
+        crankRequestStartedElapsedNanos = null
+        crankRequestConnectionGeneration = null
         historyStatusBeforeCrankEnrichment = null
         crankBuffer.reset()
         batteryConfigGeneration += 1
+        batteryConfigStartedElapsedNanos = null
         firmwareRequestGeneration += 1
+        firmwareRequestStartedElapsedNanos = null
         chargeGeneration += 1
         deviceInfoReadPending = false
         awaitingInfoHistoryCount = false
