@@ -78,7 +78,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -171,15 +170,7 @@ internal fun HistoryChartScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             HistoryCurveChips(german, showVoltage, showSoc, { showVoltage = !showVoltage }, { showSoc = !showSoc })
-            Text(
-                visible.size.toString() + " " + tr("Messwerte", "samples"),
-                modifier = Modifier.weight(1f),
-                color = Color.Gray,
-                fontSize = 12.sp,
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Spacer(Modifier.weight(1f))
             HistoryFullscreenButton(german) {
                 openHistory(context, address, german, startDay, days, showVoltage, showSoc, curve)
             }
