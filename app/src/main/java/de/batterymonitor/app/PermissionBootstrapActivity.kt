@@ -21,7 +21,8 @@ import de.batterymonitor.app.background.BackgroundBleMonitor
  *
  * See https://developer.android.com/develop/sensors-and-location/location/permissions/background
  * and AOSP Bluetooth ScanController.registerPiAndStartScan / Utils.checkCallerHasFineLocation.
- * Battery Monitor does not request GPS coordinates or record location data.
+ * GPS/network coordinates are read and stored only by the optional parking
+ * feature. Disabling "Parkplatz speichern" stops capture and deletes its data.
  */
 class PermissionBootstrapActivity : ComponentActivity() {
     private var mainStarted = false
@@ -112,8 +113,10 @@ class PermissionBootstrapActivity : ComponentActivity() {
     private fun showBackgroundExplanation() {
         stage = "explanation"
         val explanation = "Damit Battery Monitor bekannte Module auch bei geschlossener App erkennt, " +
-            "benötigt die Bluetooth-Suche die Standortfreigabe auch im Hintergrund. " +
-            "Die App liest keine GPS-Position und speichert keine Standortdaten."
+            "benötigt die Bluetooth-Suche die Standortfreigabe auch im Hintergrund.\n\n" +
+            "Die App nutzt GPS-Positionsdaten ausschließlich zum Speichern des Parkplatzes. " +
+            "Du kannst diese Funktion im Menü unter „Parkplatz speichern“ ausschalten. " +
+            "Dabei wird die gespeicherte Position gelöscht."
         val message = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             explanation + "\n\nWähle in den App-Einstellungen unter Berechtigungen → Standort die Option „" +
                 packageManager.backgroundPermissionOptionLabel + "“."

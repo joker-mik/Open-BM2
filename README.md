@@ -28,7 +28,18 @@ The Android manifest deliberately contains **no `android.permission.INTERNET` pe
 
 ## Build
 
-GitHub Actions runs the `Android CI` workflow on every push to `main`. A successful run publishes the debug APK as the artifact `BatteryMonitor-debug`.
+GitHub Actions runs the `Android CI` workflow on every push to `main` or `dev`.
+A successful run publishes `BatteryMonitor-dev.apk` as the artifact
+`BatteryMonitor-dev`. This debug build is labelled **Battery Monitor Dev** and
+uses the separate application ID `de.batterymonitor.app.dev`, so it can be
+installed alongside the stable app. It has its own permissions, selected
+device and stored history. Only one installation should synchronise with the
+same BM2 at a time. CI also uploads the unit-test XML results.
+
+Stable in-place updates continue to use the main-only `Signed Android update
+APK` workflow and the existing `de.batterymonitor.app` application ID. See
+[the signing notes](docs/INSTALL_UPDATES_SIGNING.md). The development APK uses
+a CI debug key and is not an update for the stable installation.
 
 Locally, use Android Studio with JDK 17 and Android SDK 36. The CI currently uses Android Gradle Plugin 9.4 and Gradle 9.6.
 

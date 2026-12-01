@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.ui.semantics.contentDescription
@@ -57,6 +58,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -93,6 +95,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -219,6 +222,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                     }
                     DrawerEntry(R.drawable.ic_language, tr("Sprache", "Language")) { drawerPage = DrawerPage.LANGUAGE; scope.launch { drawer.close() } }
                     DrawerEntry(R.drawable.ic_nav_history, tr("Aktualisierung History", "History updates")) { drawerPage = DrawerPage.HISTORY_UPDATE; scope.launch { drawer.close() } }
+                    ParkingLocationToggle(german)
                     DrawerEntry(R.drawable.ic_database, tr("Datenexport", "Data export")) { drawerPage = DrawerPage.EXPORT; scope.launch { drawer.close() } }
                     DrawerEntry(R.drawable.ic_license, tr("Lizenz", "License")) { drawerPage = DrawerPage.LICENSE; scope.launch { drawer.close() } }
                     Spacer(Modifier.height(12.dp))
@@ -372,6 +376,37 @@ private fun DrawerEntry(icon: Int, text: String, onClick: () -> Unit) {
     ) {
         Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(24.dp))
         Text(text)
+    }
+}
+
+@Composable
+private fun ParkingLocationToggle(german: Boolean) {
+    val context = LocalContext.current
+    val enabled by remember(context) { ParkingLocation.enabled(context) }
+        .collectAsState(initial = ParkingLocation.isEnabled(context))
+    Row(
+        Modifier.fillMaxWidth()
+            .toggleable(
+                value = enabled,
+                role = Role.Switch,
+                onValueChange = { ParkingLocation.setEnabled(context, it) },
+            )
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(painterResource(R.drawable.ic_parking), contentDescription = null, modifier = Modifier.size(24.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (german) "Parkplatz speichern" else "Save parking location")
+            Text(
+                if (german) "Beim Ausschalten wird die gespeicherte Position gelöscht."
+                else "Turning this off deletes the saved location.",
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = Color.LightGray,
+            )
+        }
+        Switch(checked = enabled, onCheckedChange = null)
     }
 }
 
