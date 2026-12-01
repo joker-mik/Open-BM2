@@ -879,18 +879,16 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.isSuccess
 
-    fun exportChargeCsv(uri: Uri): Boolean {
+    fun exportChargeCsv(uri: Uri): Boolean = runCatching {
         val snapshot = state.value
-        val result = snapshot.chargeTest ?: return false
-        val measuredAt = snapshot.chargeTestRecordedAtMillis ?: return false
-        val address = preferredAddress ?: return false
-        if (!snapshot.deviceAddress.equals(address, ignoreCase = true)) return false
-        return runCatching {
-            openWriter(uri).use { writer ->
-                writer.write(chargeTestCsv(address, measuredAt, result))
-            }
-        }.isSuccess
-    }
+        val address = preferredAddress
+        val result = snapshot.chargeTest.takeIf {
+            address != null && snapshot.deviceAddress.equals(address, ignoreCase = true)
+        }
+        openWriter(uri).use { writer ->
+            writer.write(chargeTestCsv(address, snapshot.chargeTestRecordedAtMillis, result))
+        }
+    }.isSuccess
 
     fun exportTripsCsv(uri: Uri): Boolean = runCatching {
         openWriter(uri).use { writer ->

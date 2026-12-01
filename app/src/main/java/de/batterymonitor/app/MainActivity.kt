@@ -503,12 +503,8 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
                     Button(onClick = { trips.launch("batterymonitor-fahrten.csv") }, modifier = Modifier.fillMaxWidth()) { Text(tr("Fahrten exportieren", "Export trips")) }
                     Button(
                         onClick = { charge.launch("batterymonitor-ladetest.csv") },
-                        enabled = hasChargeResult,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(tr("Letzten Ladetest exportieren", "Export last charging test")) }
-                    if (!hasChargeResult) {
-                        Text(tr("Noch kein abgeschlossener Ladetest vorhanden.", "No completed charging test available yet."), color = Color.LightGray, fontSize = 12.sp)
-                    }
                 }
             }
         }

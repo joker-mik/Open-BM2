@@ -46,11 +46,12 @@ internal fun chargePrecheckNeedsWarning(
     return nowMillis - liveReceivedAtMillis !in 0L..CHARGE_PRECHECK_MAX_AGE_MILLIS
 }
 
-/** One row for the most recent completed test of the selected device. */
-internal fun chargeTestCsv(address: String, measuredAtMillis: Long, result: ChargeTestInfo): String {
-    val evaluation = evaluateChargeVoltages(result.idleVoltage, result.highVoltage)
+/** Always include the header, plus one row when a complete recorded test is available. */
+internal fun chargeTestCsv(address: String?, measuredAtMillis: Long?, result: ChargeTestInfo?): String {
     return buildString {
         appendLine("measured_at_ms,device_address,idle_voltage_v,high_rpm_voltage_v,status,idle_rating,high_rpm_rating,overall_rating,raw_hex")
+        if (address == null || measuredAtMillis == null || result == null) return@buildString
+        val evaluation = evaluateChargeVoltages(result.idleVoltage, result.highVoltage)
         appendLine(
             String.format(
                 Locale.US,

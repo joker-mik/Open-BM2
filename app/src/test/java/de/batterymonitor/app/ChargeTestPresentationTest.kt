@@ -55,4 +55,16 @@ class ChargeTestPresentationTest {
         assertTrue(csv.contains(",13.10,13.30,1,NORMAL,LOW,LOW,FE"))
     }
 
+    @Test fun csvWithoutCompletedResultContainsOnlyHeader() {
+        val expected = "measured_at_ms,device_address,idle_voltage_v,high_rpm_voltage_v,status,idle_rating,high_rpm_rating,overall_rating,raw_hex\n"
+        assertEquals(expected, chargeTestCsv("AA:BB:CC:DD:EE:FF", 1_700_000_000_000L, null))
+    }
+
+    @Test fun csvWithoutCompleteMetadataContainsOnlyHeader() {
+        val expected = "measured_at_ms,device_address,idle_voltage_v,high_rpm_voltage_v,status,idle_rating,high_rpm_rating,overall_rating,raw_hex\n"
+        val result = ChargeTestInfo(1, 13.1f, 13.3f, "FE")
+        assertEquals(expected, chargeTestCsv("AA:BB:CC:DD:EE:FF", null, result))
+        assertEquals(expected, chargeTestCsv(null, 1_700_000_000_000L, result))
+    }
+
 }
