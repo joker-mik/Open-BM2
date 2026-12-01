@@ -57,7 +57,7 @@ class CrankTransferTest {
         }
         val packets = encryptedPackets(crankBytes(points))
         val continuation = Bm2Protocol.decrypt(packets[1])
-        assertEquals("F5004004004B04B04B04B04B04B04B04", Bm2Protocol.toHex(continuation))
+        assertEquals("f5004004004b04b04b04b04b04b04b04", Bm2Protocol.toHex(continuation))
         // This was accepted as 0.04 V / SOC 4 by handleNotification's old gate.
         val falseLive = Bm2Protocol.parseLive(continuation)
         assertNotNull(falseLive)
