@@ -110,7 +110,7 @@ class HistoryAutoSyncService : Service() {
                         // Allow E6 enrichment started immediately after the SQLite merge.
                         delay(300L)
                         if (ble.state.value.crankLoading) {
-                            withTimeoutOrNull(6_000L) { ble.state.first { !it.crankLoading } }
+                            withTimeoutOrNull(20_000L) { ble.state.first { !it.crankLoading } }
                         }
                     }
                 }

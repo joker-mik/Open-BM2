@@ -185,4 +185,27 @@ class HistorySyncFlowTest {
         assertEquals(fullReads + HistorySyncRead.HISTORY, reader.started)
         assertEquals(1, reader.started.count { it == HistorySyncRead.LATEST_START })
     }
+
+    @Test
+    fun standaloneCrankReadWaitsForANewCompleteResultEvenWhenAnOlderCurveStaysVisible() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistoryReads(listOf(HistorySyncRead.LATEST_START), address, generation, reader)
+        }
+        reader.state.value = reader.state.value.copy(crankTest = lastStart)
+        yield()
+        assertFalse(result.isCompleted)
+        assertEquals(listOf(HistorySyncRead.LATEST_START), reader.started)
+        reader.completeStart()
+        assertTrue(result.await())
+    }
+
+    @Test
+    fun standaloneCrankTimeoutCannotPromoteTheRetainedOldCurveToSuccess() = runBlocking {
+        val reader = FakeReader()
+        reader.onStart = { reader.state.value = reader.state.value.copy(crankTest = lastStart) }
+        assertFalse(runHistoryReads(listOf(HistorySyncRead.LATEST_START), address, generation, reader, timeoutMillis = 100L))
+        assertEquals(lastStart, reader.state.value.crankTest)
+        assertEquals(listOf(HistorySyncRead.LATEST_START), reader.started)
+    }
 }

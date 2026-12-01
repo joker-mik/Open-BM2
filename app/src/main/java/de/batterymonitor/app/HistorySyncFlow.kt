@@ -20,12 +20,26 @@ internal suspend fun runHistorySync(
     connectionGeneration: Long,
     reader: HistorySyncReader,
     timeoutMillis: Long = 240_000L,
-): Boolean = withTimeoutOrNull(timeoutMillis) {
-    val expectedGeneration = connectionGeneration
-    val reads = when (scope) {
+): Boolean = runHistoryReads(
+    reads = when (scope) {
         HistorySyncScope.HISTORY_ONLY -> listOf(HistorySyncRead.HISTORY)
         HistorySyncScope.ALL_DATA -> listOf(HistorySyncRead.DEVICE_INFO, HistorySyncRead.HISTORY, HistorySyncRead.LATEST_START)
-    }
+    },
+    address = address,
+    connectionGeneration = connectionGeneration,
+    reader = reader,
+    timeoutMillis = timeoutMillis,
+)
+
+/** Also used by the start-curve tab so a retry has the same fresh-result and timeout contract. */
+internal suspend fun runHistoryReads(
+    reads: List<HistorySyncRead>,
+    address: String,
+    connectionGeneration: Long,
+    reader: HistorySyncReader,
+    timeoutMillis: Long = 240_000L,
+): Boolean = withTimeoutOrNull(timeoutMillis) {
+    val expectedGeneration = connectionGeneration
     fun BatteryMonitorState.sameConnection() = connected &&
         deviceAddress.equals(address, ignoreCase = true) && this.connectionGeneration == expectedGeneration
 

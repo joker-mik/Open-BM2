@@ -714,18 +714,34 @@ private fun CrankHelpButton(german: Boolean, modifier: Modifier = Modifier) {
 private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val all by vm.crankHistory.collectAsState()
+    val readPhase by vm.crankReadPhase.collectAsState()
     val stored = all.filter { it.deviceAddress.equals(vm.preferredAddress, ignoreCase = true) }.take(5)
     val pager = rememberPagerState(pageCount = { stored.size.coerceAtLeast(1) })
-    LaunchedEffect(vm.preferredAddress) { if (!state.connected && !state.connecting) vm.connectPreferred() }
-    LaunchedEffect(state.connected, state.connectionGeneration) {
-        if (state.connected && state.deviceAddress.equals(vm.preferredAddress, true)) vm.readCrankTest()
+    DisposableEffect(vm, vm.preferredAddress) {
+        vm.onCrankScreenOpened()
+        onDispose { vm.onCrankScreenClosed() }
     }
     Column(Modifier.fillMaxSize().padding(pad).background(AppBlack).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (state.crankLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (readPhase in listOf(CrankReadPhase.WAITING, CrankReadPhase.CONNECTING, CrankReadPhase.READING) || state.crankLoading) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        val readStatus = when (readPhase) {
+            CrankReadPhase.WAITING -> if (german) "Warte auf laufenden Abruf …" else "Waiting for the current operation …"
+            CrankReadPhase.CONNECTING -> if (german) "Verbinde mit BM2 …" else "Connecting to BM2 …"
+            CrankReadPhase.READING -> if (german) "Lese Startkurve …" else "Reading the cranking curve …"
+            CrankReadPhase.ERROR -> if (german) "Startkurve konnte nicht geladen werden. Bitte BM2 und Bluetooth-Verbindung prüfen." else "Could not read the cranking curve. Check the BM2 and Bluetooth connection."
+            else -> null
+        }
+        readStatus?.let {
+            Text(it, color = if (readPhase == CrankReadPhase.ERROR) MaterialTheme.colorScheme.error else Color.LightGray, fontSize = 12.sp)
+        }
+        if (readPhase == CrankReadPhase.ERROR) {
+            TextButton(onClick = vm::readCrankTest) { Text(if (german) "Erneut versuchen" else "Try again") }
+        }
         if (stored.isEmpty()) {
             CrankHelpButton(german, Modifier.align(Alignment.End))
-            Text(if (german) "Noch keine Startkurven gespeichert. Beim Öffnen wird der letzte Start vom BM2 gelesen." else "No starts saved yet. The last start is read when opening this tab.", color = Color.LightGray)
+            Text(if (german) "Noch keine Startkurven gespeichert." else "No cranking curves saved yet.", color = Color.LightGray)
         } else {
             HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { index ->
                 val item = stored[index]
