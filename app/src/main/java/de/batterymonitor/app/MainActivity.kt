@@ -435,7 +435,7 @@ private fun SettingsScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pa
                         Text(state.firmware?.let { "Firmware ${it.version} · E5/GATT" } ?: tr("Firmware noch nicht gelesen", "Firmware not read yet"))
                         Button(onClick = vm::readFirmware) { Text(tr("Firmware lesen", "Read firmware")) }
                     } else Text(tr("Firmware: Verbindung erforderlich", "Firmware: connection required"), color = Color.Gray)
-                    Text("History: ${state.history.size}")
+                    Text("History: ${state.storedHistory.size}")
                     state.historyLastUpdatedMillis?.let { Text("${tr("Stand", "Updated")} ${formatDate(it)}", color = Color.LightGray) }
                 }
             }
@@ -491,8 +491,8 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
         if (uri != null) Toast.makeText(context, if (vm.exportChargeCsv(uri)) tr("Ladetest exportiert", "Charging test exported") else tr("Export fehlgeschlagen", "Export failed"), Toast.LENGTH_SHORT).show()
     }
     val crankHistory by vm.crankHistory.collectAsState()
-    val chargeState by vm.state.collectAsState()
-    val hasChargeResult = chargeState.chargeTest != null && chargeState.chargeTestRecordedAtMillis != null
+    val exportState by vm.state.collectAsState()
+    val hasChargeResult = exportState.chargeTest != null && exportState.chargeTestRecordedAtMillis != null
     LazyColumn(Modifier.fillMaxSize().padding(pad).background(AppBlack), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -512,7 +512,7 @@ private fun ExportScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean) 
             Card(colors = CardDefaults.cardColors(containerColor = Panel2)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tr("Lokale Daten", "Local data"), fontWeight = FontWeight.Bold)
-                    Text("History: ${vm.state.value.history.size}")
+                    Text("History: ${exportState.storedHistory.size}")
                     Text("${tr("Startvorgänge", "Crank tests")}: ${crankHistory.size} / 5")
                     Text("${tr("Fahrten", "Trips")}: ${vm.trips().size}")
                     Text(tr("Letzter Ladetest: ", "Last charging test: ") + (if (hasChargeResult) tr("gespeichert", "saved") else tr("nicht vorhanden", "not available")))
