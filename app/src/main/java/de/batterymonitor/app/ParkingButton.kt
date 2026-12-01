@@ -33,6 +33,10 @@ import java.util.Locale
 @Composable
 internal fun ParkingButton(address: String?, german: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val enabled by remember(context) { ParkingLocation.enabled(context) }
+        .collectAsState(initial = ParkingLocation.isEnabled(context))
+    if (!enabled) return
+
     val label = if (german) "Parkplatz anzeigen" else "Show parking location"
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         IconButton(modifier = Modifier.semantics { contentDescription = label }, onClick = {
