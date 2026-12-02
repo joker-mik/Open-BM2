@@ -12,6 +12,25 @@ data class DisplayMeasurement(
     val source: MeasurementSource,
 )
 
+/**
+ * The saved start value and rating come from the BLE advertisement, NOT E6
+ * or the last locally cached curve. The receipt time is not the engine-start
+ * time; firmware may continue advertising an older stored start register.
+ */
+data class DisplayBroadcastStart(
+    val voltage: Float,
+    val rating: Int,
+    val receivedAtMillis: Long,
+)
+
+fun BatteryMonitorState.broadcastSavedStart(address: String?): DisplayBroadcastStart? {
+    if (address.isNullOrBlank() || !advertisementAddress.equals(address, ignoreCase = true)) return null
+    val adv = advertisement ?: return null
+    val receivedAt = advertisementReceivedAtMillis?.takeIf { it > 0L } ?: return null
+    if (!adv.savedCrankVoltage.isFinite() || adv.savedCrankVoltage <= 0f || adv.savedCrankVoltage > 20f) return null
+    return DisplayBroadcastStart(adv.savedCrankVoltage, adv.crankStatus, receivedAt)
+}
+
 /** A transport change is not a measurement. Always show the newest received sample. */
 fun BatteryMonitorState.latestMeasurement(address: String? = deviceAddress ?: advertisementAddress): DisplayMeasurement? {
     if (address == null) return null

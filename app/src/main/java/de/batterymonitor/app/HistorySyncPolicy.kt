@@ -28,6 +28,7 @@ internal enum class HistoryManualSyncPhase {
     CONNECTING,
     READING,
     SUCCESS,
+    PARTIAL,
     ERROR,
 }
 

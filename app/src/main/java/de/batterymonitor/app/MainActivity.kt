@@ -540,18 +540,14 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
     val updatedAt = measurement?.receivedAtMillis
     val batteryType = state.latestBatteryType(preferred) ?: vm.preferredBatteryType
     val voltagePoints by vm.voltageTrends.collectAsState()
-    val crankHistory by vm.crankHistory.collectAsState()
 
-    // Broadcast byte 11/12 can be a stale saved register value (e.g. 13.26 V);
-    // it is not proof of the last completed cranking event. Prefer the actual
-    // E6 start-test result, read through GATT and persisted per device.
-    val gattCrank = state.crankTest?.takeIf { state.deviceAddress.equals(preferred, ignoreCase = true) }
-    val storedCrank = crankHistory.firstOrNull { it.deviceAddress.equals(preferred, ignoreCase = true) }
-    val lastCrankVoltage = gattCrank?.crankVoltage ?: storedCrank?.crankVoltage
-    val lastCrankStatus = gattCrank?.status ?: storedCrank?.status
-    val lastCrankText = if (lastCrankVoltage != null && lastCrankVoltage > 0f) {
-        "${lastCrankStatus?.let { crankRatingName(it, german) } ?: "–"} (%.2f V)".format(Locale.US, lastCrankVoltage)
-    } else tr("– (Startvorgang zum Auslesen öffnen)", "– (open Cranking to read)")
+    // This deliberately uses *only* the BM2 broadcast (bytes 11..13).
+    // E6 cache data may describe a different, older start and must not silently
+    // replace the advertised register value on the overview screen.
+    val broadcastStart = state.broadcastSavedStart(preferred)
+    val lastCrankText = broadcastStart?.let {
+        "${crankRatingName(it.rating, german)} (%.2f V)".format(Locale.US, it.voltage)
+    } ?: tr("– (noch kein Startwert im Broadcast)", "– (no start value in broadcast)")
 
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Column(
@@ -573,7 +569,15 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
             fontWeight = FontWeight.Bold,
             color = status?.let(::statusColor) ?: Color.LightGray,
         )
-        Text("${tr("Letzter Start", "Last start")}: $lastCrankText")
+        Text("${tr("BM2-Startwert (Broadcast)", "BM2 saved start (broadcast)")}: $lastCrankText", fontSize = 15.sp)
+        broadcastStart?.let {
+            Text(
+                "${tr("Broadcast empfangen", "Broadcast received")}: ${formatDate(it.receivedAtMillis)} · " +
+                    tr("Startzeit unbekannt", "Start time unknown"),
+                color = Color.LightGray,
+                fontSize = 11.sp,
+            )
+        }
         Box(Modifier.fillMaxWidth().then(if (landscape) Modifier.height(220.dp) else Modifier.weight(1f))) {
             VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
         }
@@ -741,7 +745,16 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
             state.crankFailureDetail?.let { detail ->
                 Text(detail, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
             }
-            TextButton(onClick = vm::readCrankTest) { Text(if (german) "Erneut versuchen" else "Try again") }
+        }
+        if (readPhase !in listOf(CrankReadPhase.WAITING, CrankReadPhase.CONNECTING, CrankReadPhase.READING) && !state.crankLoading) {
+            TextButton(onClick = vm::readCrankTest) {
+                Text(
+                    when (readPhase) {
+                        CrankReadPhase.ERROR -> if (german) "Erneut versuchen" else "Try again"
+                        else -> if (german) "Startkurve vom BM2 abrufen" else "Read cranking curve from BM2"
+                    },
+                )
+            }
         }
         if (stored.isEmpty()) {
             CrankHelpButton(german, Modifier.align(Alignment.End))

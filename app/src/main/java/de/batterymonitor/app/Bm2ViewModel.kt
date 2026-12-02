@@ -656,8 +656,13 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         // Assign before starting: synchronous send failures can finish the job
         // immediately and must not leave a stale job reference on the session.
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            var startUnavailable = false
             val successful = try {
-                runHistorySync(scope, address, connectionGeneration, reader)
+                runHistorySync(
+                    scope, address, connectionGeneration, reader,
+                    allowMissingLatestStart = scope == HistorySyncScope.ALL_DATA,
+                    onMissingLatestStart = { startUnavailable = true },
+                )
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -665,14 +670,14 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (session == historySessionGeneration && autoHistoryAddress.equals(address, true)) {
                 manualHistoryReadJob = null
-                finishAutoHistorySync(successful)
+                finishAutoHistorySync(successful, startUnavailable = successful && startUnavailable)
             }
         }
         manualHistoryReadJob = job
         job.start()
     }
 
-    private fun finishAutoHistorySync(successful: Boolean) {
+    private fun finishAutoHistorySync(successful: Boolean, startUnavailable: Boolean = false) {
         val address = autoHistoryAddress ?: return
         val connectionGeneration = autoHistoryConnectionGeneration
         historySessionGeneration += 1
@@ -696,8 +701,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         if (connectionGeneration != null) releasePassiveConnection(address, connectionGeneration)
         HistorySyncPreferences.completeAttempt(getApplication(), address, successful)
         if (wasManual) {
-            _historyManualSync.value =
-                if (successful) HistoryManualSyncPhase.SUCCESS else HistoryManualSyncPhase.ERROR
+            _historyManualSync.value = when {
+                !successful -> HistoryManualSyncPhase.ERROR
+                startUnavailable -> HistoryManualSyncPhase.PARTIAL
+                else -> HistoryManualSyncPhase.SUCCESS
+            }
         }
         _historySyncSessionActive.value = false
         resumeSettingsAfterPassiveRead()
@@ -735,8 +743,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun onCrankScreenOpened() {
         if (crankScreenOpen) return
         crankScreenOpen = true
+        // Opening the tab displays local history. An E6 request consumes radio
+        // time and may have no result after an earlier read; only an explicit
+        // user action starts another read.
         _crankReadPhase.value = CrankReadPhase.IDLE
-        startCrankRead()
     }
 
     fun onCrankScreenClosed() {

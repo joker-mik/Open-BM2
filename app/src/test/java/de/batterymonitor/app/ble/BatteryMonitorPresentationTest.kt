@@ -142,6 +142,38 @@ class BatteryMonitorPresentationTest {
     }
 
     @Test
+    fun overviewUsesSelectedBm2BroadcastStartNotAnOldGattCurve() {
+        val state = BatteryMonitorState().forDevice(address, "Opel")
+            .withAdvertisement(address, advertisement().copy(savedCrankVoltage = 8.62f, crankStatus = 2), 5_000L)
+            .copy(connected = true,
+                crankTest = de.batterymonitor.app.protocol.CrankTestInfo(
+                    1, 10.1f, 1, listOf(10.1f, 11f), 10.1f, "old"),
+            )
+        val shown = state.broadcastSavedStart(address)
+        assertNotNull(shown)
+        assertEquals(8.62f, shown!!.voltage, 0.001f)
+        assertEquals(2, shown.rating)
+        assertEquals(5_000L, shown.receivedAtMillis)
+        assertNull(state.broadcastSavedStart(otherAddress))
+        assertEquals(shown, state.withoutConnection("closed").broadcastSavedStart(address))
+    }
+
+    @Test
+    fun overviewHasNoBroadcastStartRatherThanDisplayingStaleGattData() {
+        val cachedOnly = BatteryMonitorState().forDevice(address).copy(
+            crankTest = de.batterymonitor.app.protocol.CrankTestInfo(
+                1, 11.1f, 1, listOf(11.1f, 12f), 11.1f, "cached"),
+        )
+        assertNull(cachedOnly.broadcastSavedStart(address))
+        val noSavedStart = cachedOnly.withAdvertisement(
+            address, advertisement().copy(savedCrankVoltage = 0f), 10_000L,
+        )
+        assertNull(noSavedStart.broadcastSavedStart(address))
+        assertNull(noSavedStart.withAdvertisement(otherAddress, advertisement(), 11_000L)
+            .broadcastSavedStart(otherAddress))
+    }
+
+    @Test
     fun onlyCustomBatteriesCompareTheCustomMode() {
         val readback = BatteryTypeInfo(2, 2, 2, 2, "readback")
         assertTrue(readback.matchesSelection(2, 1))

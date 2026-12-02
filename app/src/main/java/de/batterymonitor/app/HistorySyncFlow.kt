@@ -20,6 +20,8 @@ internal suspend fun runHistorySync(
     connectionGeneration: Long,
     reader: HistorySyncReader,
     timeoutMillis: Long = 240_000L,
+    allowMissingLatestStart: Boolean = false,
+    onMissingLatestStart: (() -> Unit)? = null,
 ): Boolean = runHistoryReads(
     reads = when (scope) {
         HistorySyncScope.HISTORY_ONLY -> listOf(HistorySyncRead.HISTORY)
@@ -29,6 +31,8 @@ internal suspend fun runHistorySync(
     connectionGeneration = connectionGeneration,
     reader = reader,
     timeoutMillis = timeoutMillis,
+    allowMissingLatestStart = allowMissingLatestStart,
+    onMissingLatestStart = onMissingLatestStart,
 )
 
 /** Also used by the start-curve tab so a retry has the same fresh-result and timeout contract. */
@@ -38,6 +42,8 @@ internal suspend fun runHistoryReads(
     connectionGeneration: Long,
     reader: HistorySyncReader,
     timeoutMillis: Long = 240_000L,
+    allowMissingLatestStart: Boolean = false,
+    onMissingLatestStart: (() -> Unit)? = null,
 ): Boolean = withTimeoutOrNull(timeoutMillis) {
     val expectedGeneration = connectionGeneration
     fun BatteryMonitorState.sameConnection() = connected &&
@@ -68,7 +74,17 @@ internal suspend fun runHistoryReads(
             HistorySyncRead.LATEST_START -> freshCrankFromThisConnection &&
                 (!finished.crankLoading || !finished.connected)
         }
-        if (!successful) return@withTimeoutOrNull false
+        if (!successful) {
+            // Device-info + History have already completed. Missing E6 details
+            // should be reported as PARTIAL, not erase that successful sync.
+            // Never ignore a connection loss or promote an old cached curve.
+            if (read == HistorySyncRead.LATEST_START && allowMissingLatestStart &&
+                finished.sameConnection() && !finished.crankLoading && finished.crankFailureDetail != null) {
+                onMissingLatestStart?.invoke()
+                continue
+            }
+            return@withTimeoutOrNull false
+        }
     }
     true
 } ?: false

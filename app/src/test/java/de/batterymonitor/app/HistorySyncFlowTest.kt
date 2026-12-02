@@ -110,6 +110,54 @@ class HistorySyncFlowTest {
     }
 
     @Test
+    fun missingE6IsPartialWhenInfoAndHistorySucceededButNeverClaimsFreshCurve() = runBlocking {
+        val reader = FakeReader()
+        var noStart = false
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistorySync(
+                HistorySyncScope.ALL_DATA, address, generation, reader,
+                allowMissingLatestStart = true,
+                onMissingLatestStart = { noStart = true },
+            )
+        }
+        reader.completeInfo()
+        yield()
+        reader.completeHistory()
+        yield()
+        assertEquals(listOf(HistorySyncRead.DEVICE_INFO, HistorySyncRead.HISTORY, HistorySyncRead.LATEST_START), reader.started)
+        reader.state.value = reader.state.value.copy(
+            crankLoading = false,
+            crankFailureDetail = "E6: Keine Antwort (0 Byte)",
+            crankTest = lastStart,
+        )
+        assertTrue(result.await())
+        assertTrue(noStart)
+        assertEquals(4L, reader.state.value.crankResultRevision)
+    }
+
+    @Test
+    fun lossOfGattDuringOptionalE6RemainsARealSyncError() = runBlocking {
+        val reader = FakeReader()
+        var noStart = false
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistorySync(
+                HistorySyncScope.ALL_DATA, address, generation, reader,
+                allowMissingLatestStart = true,
+                onMissingLatestStart = { noStart = true },
+            )
+        }
+        reader.completeInfo()
+        yield()
+        reader.completeHistory()
+        yield()
+        reader.state.value = reader.state.value.copy(connected = false,
+            crankLoading = false, crankFailureDetail = "connection lost",
+            connectionGeneration = generation + 1)
+        assertFalse(result.await())
+        assertFalse(noStart)
+    }
+
+    @Test
     fun historyFailureOrCacheRefreshDoesNotAdvanceToStartRead() = runBlocking {
         val reader = FakeReader()
         val result = async(start = CoroutineStart.UNDISPATCHED) {
