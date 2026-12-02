@@ -559,6 +559,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         autoHistoryReadStarted = false
         autoHistoryManual = manual
         manualHistoryScope = manualScope
+        if (manual && manualScope == HistorySyncScope.ALL_DATA) client.clearCrankFailure()
         autoHistoryStartMillis = System.currentTimeMillis()
         if (manual) {
             _historyManualSync.value = if (snapshot.connected) {
@@ -756,6 +757,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val initial = state.value
         val previousRevision = initial.crankResultRevision.takeIf { initial.deviceAddress.equals(address, true) } ?: 0L
         val request = ++crankReadGeneration
+        client.clearCrankFailure()
         crankReadAddress = address
         crankReadConnectionGeneration = null
         _crankReadPhase.value = CrankReadPhase.WAITING

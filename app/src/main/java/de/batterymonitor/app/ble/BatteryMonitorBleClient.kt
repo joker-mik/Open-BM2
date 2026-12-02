@@ -107,6 +107,7 @@ data class BatteryMonitorState(
     val crankLoading: Boolean = false,
     val crankReceivedBytes: Int = 0,
     val crankStageText: String = "Bereit",
+    val crankFailureDetail: String? = null,
     val crankEstimatedAgeSeconds: Float? = null,
     val chargeTest: ChargeTestInfo? = null,
     val chargeTestRecordedAtMillis: Long? = null,
@@ -683,6 +684,10 @@ class BatteryMonitorBleClient(private val context: Context) {
         startHistoryCountRequest(requested)
     }
 
+    fun clearCrankFailure() {
+        _state.value = _state.value.copy(crankFailureDetail = null)
+    }
+
     fun readCrankTest(enrichHistory: Boolean = false): Boolean {
         if (!canStartOperation()) return false
         crankForHistoryEnrichment = enrichHistory
@@ -697,7 +702,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
         // Keep the last confirmed curve visible. Only a new complete response
         // advances crankResultRevision, so it cannot make this read succeed.
-        _state.value = _state.value.copy(crankLoading = true, crankReceivedBytes = 0, crankStageText = "Anfrage gesendet", statusText = "Lese letzten Startvorgang …")
+        _state.value = _state.value.copy(crankLoading = true, crankReceivedBytes = 0, crankStageText = "Anfrage gesendet", crankFailureDetail = null, statusText = "Lese letzten Startvorgang …")
         if (crankTransfer === transfer) scheduleCrankTimeout(transfer)
         return true
     }
@@ -711,10 +716,17 @@ class BatteryMonitorBleClient(private val context: Context) {
             when (val settled = transfer.settled(now)) {
                 is CrankTransfer.Update.Complete -> finishCrank(transfer, settled.result)
                 is CrankTransfer.Update.Failed -> abortCrank(settled.message)
-                else -> if (transfer.timeOut(now)) {
-                    abortCrank("Starttest-Antwort unvollständig oder Zeitlimit erreicht")
-                } else {
-                    scheduleCrankTimeout(transfer)
+                else -> {
+                    val bytes = transfer.receivedBytes
+                    if (transfer.timeOut(now)) {
+                        abortCrank(if (bytes == 0) {
+                            "E6: Keine Antwort vom BM2 (0 Byte empfangen)"
+                        } else {
+                            "E6: Startkurve unvollständig ($bytes Byte empfangen)"
+                        })
+                    } else {
+                        scheduleCrankTimeout(transfer)
+                    }
                 }
             }
         }
@@ -1272,6 +1284,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             crankLoading = false,
             crankReceivedBytes = receivedBytes,
             crankStageText = "Starttest gelesen",
+            crankFailureDetail = null,
             crankEstimatedAgeSeconds = age,
             statusText = if (enrichment) {
                 previousHistoryStatus ?: _state.value.statusText
@@ -1290,6 +1303,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         _state.value = _state.value.copy(
             crankLoading = false,
             crankStageText = if (enrichment) "Keine passende E6-Startbewertung gelesen" else message,
+            crankFailureDetail = message,
             statusText = if (enrichment) previousHistoryStatus ?: _state.value.statusText else message,
         )
     }

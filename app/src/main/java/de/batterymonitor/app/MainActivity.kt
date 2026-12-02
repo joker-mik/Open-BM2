@@ -737,6 +737,9 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
             Text(it, color = if (readPhase == CrankReadPhase.ERROR) MaterialTheme.colorScheme.error else Color.LightGray, fontSize = 12.sp)
         }
         if (readPhase == CrankReadPhase.ERROR) {
+            state.crankFailureDetail?.let { detail ->
+                Text(detail, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+            }
             TextButton(onClick = vm::readCrankTest) { Text(if (german) "Erneut versuchen" else "Try again") }
         }
         if (stored.isEmpty()) {

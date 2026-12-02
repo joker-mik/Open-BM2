@@ -191,11 +191,55 @@ class CrankTransferTest {
     }
 
     @Test
+    fun `F5 with unknown activity and status does not pollute E6 or extend its deadline`() {
+        val points = List(20) { 0x4F6 }
+        val chunks = encryptedPackets(crankBytes(points))
+        val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
+        assertEquals(CrankTransfer.Update.Progress, receive(transfer, chunks[0], START_MS + 100))
+        val before = transfer.receivedBytes
+        val live = Bm2Protocol.encrypt(hex("F5 4F 40 64 00 10 00 20 09 A5 11 22 33 44 55 66"))
+        val update = receive(transfer, live, START_MS + 350)
+        assertTrue(update is CrankTransfer.Update.Live)
+        assertEquals(12.68f, (update as CrankTransfer.Update.Live).sample.voltage, 0.001f)
+        assertEquals(before, transfer.receivedBytes)
+        assertEquals(CrankTransfer.Update.Progress, receive(transfer, chunks[1], START_MS + 600))
+        val result = receive(transfer, chunks[2], START_MS + 800)
+        assertTrue(result is CrankTransfer.Update.Complete)
+        assertEquals(points.map { it / 100f }, (result as CrankTransfer.Update.Complete).result.curve)
+    }
+
+    @Test
+    fun `coalesced live and crank blocks preserve the E6 payload`() {
+        val points = List(20) { 0x4F6 }
+        val chunks = encryptedPackets(crankBytes(points))
+        val live = Bm2Protocol.encrypt(hex("F5 4F 40 64 00 10 00 20 0A A5 11 22 33 44 55 66"))
+        val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
+        assertEquals(CrankTransfer.Update.Progress, receive(transfer, live + chunks[0], START_MS + 100))
+        assertEquals(16, transfer.receivedBytes)
+        assertEquals(CrankTransfer.Update.Progress, receive(transfer, chunks[1], START_MS + 200))
+        val result = receive(transfer, chunks[2], START_MS + 300)
+        assertTrue(result is CrankTransfer.Update.Complete)
+        assertEquals(points.map { it / 100f }, (result as CrankTransfer.Update.Complete).result.curve)
+    }
+
+    @Test
+    fun `missing E6 header fails promptly even with continuous live traffic`() {
+        val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
+        val live = Bm2Protocol.encrypt(hex("F5 4F 40 64 00 10 00 20 09 A5 11 22 33 44 55 66"))
+        for (elapsed in 1_000L..5_000L step 1_000L) {
+            assertTrue(receive(transfer, live, START_MS + elapsed) is CrankTransfer.Update.Live)
+        }
+        assertEquals(0, transfer.receivedBytes)
+        assertFalse(transfer.timeOut(nanos(START_MS + 5_999)))
+        assertTrue(transfer.timeOut(nanos(START_MS + CrankTransfer.FIRST_RESPONSE_TIMEOUT_MS)))
+    }
+
+    @Test
     fun `no response expires once at the bounded request deadline`() {
         val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
-        assertEquals(1L, transfer.remainingMillis(nanos(START_MS + 14_999)))
-        assertFalse(transfer.timeOut(nanos(START_MS + 14_999)))
-        assertTrue(transfer.timeOut(nanos(START_MS + 15_000)))
+        assertEquals(1L, transfer.remainingMillis(nanos(START_MS + CrankTransfer.FIRST_RESPONSE_TIMEOUT_MS - 1)))
+        assertFalse(transfer.timeOut(nanos(START_MS + CrankTransfer.FIRST_RESPONSE_TIMEOUT_MS - 1)))
+        assertTrue(transfer.timeOut(nanos(START_MS + CrankTransfer.FIRST_RESPONSE_TIMEOUT_MS)))
         assertFalse(transfer.timeOut(nanos(START_MS + 16_000)))
         val packet = encryptedPackets(crankBytes(listOf(0x4F6, 0x380))).single()
         assertEquals(CrankTransfer.Update.Ignored, receive(transfer, packet, START_MS + 16_000))
@@ -229,10 +273,10 @@ class CrankTransferTest {
         val replacement = CrankTransfer(CONNECTION + 1, nanos(START_MS + 2_000))
         assertEquals(CrankTransfer.Update.Ignored, receive(old, packet, START_MS + 2_100))
         assertFalse(old.timeOut(nanos(START_MS + 15_000)))
-        assertEquals(2_000L, replacement.remainingMillis(nanos(START_MS + 15_000)))
+        assertEquals(5_000L, replacement.remainingMillis(nanos(START_MS + 3_000)))
         assertEquals(CrankTransfer.Update.Ignored, receive(replacement, packet, START_MS + 1_900, CONNECTION + 1))
         assertEquals(CrankTransfer.Update.Ignored, receive(replacement, packet, START_MS + 2_100, CONNECTION))
-        assertTrue(receive(replacement, packet, START_MS + 15_001, CONNECTION + 1) is CrankTransfer.Update.Complete)
+        assertTrue(receive(replacement, packet, START_MS + 2_200, CONNECTION + 1) is CrankTransfer.Update.Complete)
     }
 
     @Test

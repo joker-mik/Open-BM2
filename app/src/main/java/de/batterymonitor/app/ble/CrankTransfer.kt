@@ -39,12 +39,35 @@ internal class CrankTransfer(
         }
         if (plain.isEmpty()) return Update.Ignored
 
-        // F5 may be interleaved with E6. A packed curve fragment may also begin
-        // with F5, so a prefix alone is insufficient. Padding bytes 9..15 have
-        // no confirmed meaning and must not be required to be zero.
+        // A notification may carry several independently encrypted 16-byte
+        // blocks. Classify each block before appending anything to the E6
+        // stream, so an interleaved F5 never delays the E6 quiet timer.
+        if (plain.size > 16 && plain.size % 16 == 0) {
+            var progress = false
+            var latestLive: Update.Live? = null
+            for (offset in plain.indices step 16) {
+                when (val update = receiveBlock(plain.copyOfRange(offset, offset + 16), observedElapsedNanos)) {
+                    is Update.Complete, is Update.Failed -> return update
+                    Update.Progress -> progress = true
+                    is Update.Live -> latestLive = update
+                    Update.Ignored -> Unit
+                }
+            }
+            return if (progress) Update.Progress else latestLive ?: Update.Ignored
+        }
+        return receiveBlock(plain, observedElapsedNanos)
+    }
+
+    private fun receiveBlock(plain: ByteArray, observedElapsedNanos: Long): Update {
+        // Canonical BM2 documentation says F5 has only nine logical bytes.
+        // Status / activity values outside the known examples are still raw
+        // data, not proof this is an E6 fragment. Use plausible voltage and
+        // SOC instead of requiring a particular status/activity combination.
+        // An E6 packed fragment can also begin with F5, so prefix alone is not
+        // sufficient: e.g. f5004004... is only 0.04 V, not a live sample.
         if (plain.size == 16) {
             Bm2Protocol.parseLive(plain)?.takeIf {
-                it.soc in 0..100 && it.status in 1..4 && it.activityFlag in 0..1
+                it.voltage.isFinite() && it.voltage in 4f..18f && it.soc in 0..100
             }?.let { return Update.Live(it) }
         }
 
@@ -151,7 +174,8 @@ internal class CrankTransfer(
 
     fun remainingMillis(nowElapsedNanos: Long): Long {
         if (!active) return 0L
-        val absoluteDeadline = requestedAtElapsedNanos + TOTAL_TIMEOUT_MS * NANOS_PER_MILLI
+        val maxWait = if (buffer.size() == 0) FIRST_RESPONSE_TIMEOUT_MS else TOTAL_TIMEOUT_MS
+        val absoluteDeadline = requestedAtElapsedNanos + maxWait * NANOS_PER_MILLI
         val progressDeadline = lastProgressElapsedNanos?.let { it + INACTIVITY_TIMEOUT_MS * NANOS_PER_MILLI }
         val quietDeadline = lastProgressElapsedNanos?.let { it + SETTLE_WINDOW_MS * NANOS_PER_MILLI }
             ?.takeIf { buffer.size() >= MIN_FLEXIBLE_BYTES }
@@ -173,7 +197,8 @@ internal class CrankTransfer(
     /** Returns true only for the one active request whose deadline has expired. */
     fun timeOut(nowElapsedNanos: Long): Boolean {
         if (!active) return false
-        val absoluteExpired = nowElapsedNanos - requestedAtElapsedNanos >= TOTAL_TIMEOUT_MS * NANOS_PER_MILLI
+        val maxWait = if (buffer.size() == 0) FIRST_RESPONSE_TIMEOUT_MS else TOTAL_TIMEOUT_MS
+        val absoluteExpired = nowElapsedNanos - requestedAtElapsedNanos >= maxWait * NANOS_PER_MILLI
         val inactivityExpired = lastProgressElapsedNanos?.let {
             nowElapsedNanos - it >= INACTIVITY_TIMEOUT_MS * NANOS_PER_MILLI
         } == true
@@ -186,6 +211,7 @@ internal class CrankTransfer(
         // The RE reader already allows 15 s for a complete stored E6 transfer.
         // Bound both the whole request and a transfer that stops making progress.
         internal const val TOTAL_TIMEOUT_MS = 15_000L
+        internal const val FIRST_RESPONSE_TIMEOUT_MS = 6_000L
         internal const val INACTIVITY_TIMEOUT_MS = 5_000L
         private const val MAX_TRANSFER_BYTES = 128 * 1024
         internal const val SETTLE_WINDOW_MS = 1_200L

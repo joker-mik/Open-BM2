@@ -84,17 +84,24 @@ internal fun HistorySyncControl(
                     lineHeight = 16.sp,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                HistoryManualSyncPhase.ERROR -> Text(
-                    tr("Synchronisierung fehlgeschlagen. ", "Sync failed. ") +
-                        (blockerMessage ?: tr(
-                            "Bitte BM2 und Bluetooth-Verbindung prüfen und erneut versuchen.",
-                            "Check the BM2 and Bluetooth connection, then try again.",
-                        )),
-                    color = MaterialTheme.colorScheme.error,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
+                HistoryManualSyncPhase.ERROR -> {
+                    Text(
+                        tr("Synchronisierung fehlgeschlagen. ", "Sync failed. ") +
+                            (blockerMessage ?: tr(
+                                "Bitte BM2 und Bluetooth-Verbindung prüfen und erneut versuchen.",
+                                "Check the BM2 and Bluetooth connection, then try again.",
+                            )),
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    if (scope == HistorySyncScope.ALL_DATA) {
+                        state.crankFailureDetail?.let { detail ->
+                            Text(detail, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                        }
+                    }
+                }
                 else -> Unit
             }
             if (blockerMessage != null && manualPhase != HistoryManualSyncPhase.ERROR) {
