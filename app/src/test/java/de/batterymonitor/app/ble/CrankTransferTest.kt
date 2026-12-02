@@ -145,7 +145,7 @@ class CrankTransferTest {
     }
 
     @Test
-    fun \`legacy variable length curve with nonzero trailing bytes is accepted\`() {
+    fun `legacy variable length curve with nonzero trailing bytes is accepted`() {
         // The older flexible reader ignored non-curve suffix values instead of
         // insisting the entire tail contained only AES zero padding.
         val points = List(80) { if (it in 20..40) 0x380 else 0x4F6 }
@@ -164,7 +164,7 @@ class CrankTransferTest {
     }
 
     @Test
-    fun \`short single packet legacy curve can complete without a marker trailer\`() {
+    fun `short single packet legacy curve can complete without a marker trailer`() {
         val points = listOf(0x4F6, 0x4B0, 0x380, 0x390, 0x4B0, 0x4F6)
         val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
         assertEquals(CrankTransfer.Update.Progress, receive(transfer,
@@ -175,7 +175,7 @@ class CrankTransferTest {
     }
 
     @Test
-    fun \`E6 header after unrelated prefix can still start a transfer\`() {
+    fun `E6 header after unrelated prefix can still start a transfer`() {
         val points = List(12) { if (it % 2 == 0) 0x4F6 else 0x380 }
         val raw = hex("AA BB") + crankBytesWithoutTrailer(points)
         val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
@@ -191,7 +191,7 @@ class CrankTransferTest {
     }
 
     @Test
-    fun \`no response expires once at the bounded request deadline\`() {
+    fun `no response expires once at the bounded request deadline`() {
         val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
         assertEquals(1L, transfer.remainingMillis(nanos(START_MS + 14_999)))
         assertFalse(transfer.timeOut(nanos(START_MS + 14_999)))
