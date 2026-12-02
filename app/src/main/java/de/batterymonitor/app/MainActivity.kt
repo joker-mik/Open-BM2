@@ -731,31 +731,8 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
         if (readPhase in listOf(CrankReadPhase.WAITING, CrankReadPhase.CONNECTING, CrankReadPhase.READING) || state.crankLoading) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
-        val readStatus = when (readPhase) {
-            CrankReadPhase.WAITING -> if (german) "Warte auf laufenden Abruf …" else "Waiting for the current operation …"
-            CrankReadPhase.CONNECTING -> if (german) "Verbinde mit BM2 …" else "Connecting to BM2 …"
-            CrankReadPhase.READING -> if (german) "Lese Startkurve …" else "Reading the cranking curve …"
-            CrankReadPhase.ERROR -> if (german) "Startkurve konnte nicht geladen werden. Bitte BM2 und Bluetooth-Verbindung prüfen." else "Could not read the cranking curve. Check the BM2 and Bluetooth connection."
-            else -> null
-        }
-        readStatus?.let {
-            Text(it, color = if (readPhase == CrankReadPhase.ERROR) MaterialTheme.colorScheme.error else Color.LightGray, fontSize = 12.sp)
-        }
-        if (readPhase == CrankReadPhase.ERROR) {
-            state.crankFailureDetail?.let { detail ->
-                Text(detail, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-            }
-        }
-        if (readPhase !in listOf(CrankReadPhase.WAITING, CrankReadPhase.CONNECTING, CrankReadPhase.READING) && !state.crankLoading) {
-            TextButton(onClick = vm::readCrankTest) {
-                Text(
-                    when (readPhase) {
-                        CrankReadPhase.ERROR -> if (german) "Erneut versuchen" else "Try again"
-                        else -> if (german) "Startkurve vom BM2 abrufen" else "Read cranking curve from BM2"
-                    },
-                )
-            }
-        }
+        // Opening this tab never starts a GATT request. Missing E6 results
+        // are normal: retain and display locally saved curves without errors.
         if (stored.isEmpty()) {
             CrankHelpButton(german, Modifier.align(Alignment.End))
             Text(if (german) "Noch keine Startkurven gespeichert." else "No cranking curves saved yet.", color = Color.LightGray)

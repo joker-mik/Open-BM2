@@ -20,6 +20,7 @@ import de.batterymonitor.app.background.BackgroundBleMonitor
 import de.batterymonitor.app.background.BackgroundScanReceiver
 import de.batterymonitor.app.background.HistorySyncConfiguration
 import de.batterymonitor.app.background.HistorySyncPreferences
+import de.batterymonitor.app.background.CrankAutoReadPreferences
 import de.batterymonitor.app.ble.BatteryMonitorBleClient
 import de.batterymonitor.app.ble.BatteryMonitorState
 import de.batterymonitor.app.ble.ScanDevice
@@ -63,7 +64,6 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private val client = BatteryMonitorBleClient(application)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Application.MODE_PRIVATE)
     private val knownDeviceStore = KnownDeviceStore(prefs)
-    private val crankPrefs = application.getSharedPreferences(CRANK_PREFS, Application.MODE_PRIVATE)
     private val backgroundPrefs = application.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)
     @Volatile private var uiVisible = false
     private enum class SettingsPage { NONE, DEVICE_INFO, BATTERY }
@@ -123,6 +123,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private val backgroundListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == BackgroundScanReceiver.KEY_SNAPSHOT_REVISION || key == "time") publishBackgroundSnapshot()
         if (key == BackgroundScanReceiver.KEY_HISTORY_SYNC_REVISION) client.refreshStoredHistory()
+        if (key == BackgroundScanReceiver.KEY_CRANK_HISTORY_REVISION) {
+            _crankHistory.value = CrankStore.load(getApplication())
+        }
     }
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
@@ -189,6 +192,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 connectedBefore = s.connected
                 advanceAutoHistorySync(s)
                 refreshSettingsIfNeeded(s)
+                if (autoHistoryAddress != null && s.crankLoading &&
+                    s.deviceAddress.equals(preferredAddress, true)) {
+                    preferredAddress?.let { CrankAutoReadPreferences.markAttemptStarted(getApplication(), it) }
+                }
                 if (settingsPage == SettingsPage.DEVICE_INFO && settingsConnectionOwned &&
                     settingsReadGeneration == s.connectionGeneration && s.connected &&
                     !state.value.firmwareLoading && (s.firmwareFresh || s.firmwareError != null)) {
@@ -232,7 +239,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 ) {
                     val adv = s.advertisement
                     BackgroundScanReceiver.storeSnapshot(application, requireNotNull(s.advertisementAddress), adv, s.advertisementReceivedAtMillis)
-                    considerAutoHistorySync(s, requireNotNull(s.advertisementAddress), adv.status, s.advertisementReceivedAtMillis)
+                    val advAddress = requireNotNull(s.advertisementAddress)
+                    CrankAutoReadPreferences.observe(getApplication(), advAddress, adv.status,
+                        s.advertisementReceivedAtMillis)
+                    considerAutoHistorySync(s, advAddress, adv.status, s.advertisementReceivedAtMillis)
+                    maybeStartAutomaticCrankRead()
                     if (isRecentMeasurement(s.advertisementReceivedAtMillis)) {
                         considerAlarmProbe(requireNotNull(s.advertisementAddress), adv.status)
                         BackgroundAlertEvaluator.evaluateBroadcast(
@@ -374,7 +385,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         } else if (preferredAddress != null && !state.value.connected && !state.value.connecting) {
             client.startScan(preferredAddress, force = enteringForeground, knownAddresses = knownAddresses())
         }
-        if (enteringForeground && crankScreenOpen && _crankReadPhase.value == CrankReadPhase.IDLE) startCrankRead()
+        maybeStartAutomaticCrankRead()
     }
 
     fun onUiStopped() {
@@ -649,19 +660,19 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 return when (read) {
                     HistorySyncRead.DEVICE_INFO -> client.readFirmware()
                     HistorySyncRead.HISTORY -> client.readHistory(null, enrichStartDetails = false)
-                    HistorySyncRead.LATEST_START -> client.readCrankTest(enrichHistory = true)
+                    HistorySyncRead.LATEST_START -> client.readCrankTest(enrichHistory = true).also {
+                        if (it) CrankAutoReadPreferences.markAttemptStarted(getApplication(), address)
+                    }
                 }
             }
         }
         // Assign before starting: synchronous send failures can finish the job
         // immediately and must not leave a stale job reference on the session.
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
-            var startUnavailable = false
             val successful = try {
                 runHistorySync(
                     scope, address, connectionGeneration, reader,
                     allowMissingLatestStart = scope == HistorySyncScope.ALL_DATA,
-                    onMissingLatestStart = { startUnavailable = true },
                 )
             } catch (error: CancellationException) {
                 throw error
@@ -670,14 +681,14 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (session == historySessionGeneration && autoHistoryAddress.equals(address, true)) {
                 manualHistoryReadJob = null
-                finishAutoHistorySync(successful, startUnavailable = successful && startUnavailable)
+                finishAutoHistorySync(successful)
             }
         }
         manualHistoryReadJob = job
         job.start()
     }
 
-    private fun finishAutoHistorySync(successful: Boolean, startUnavailable: Boolean = false) {
+    private fun finishAutoHistorySync(successful: Boolean) {
         val address = autoHistoryAddress ?: return
         val connectionGeneration = autoHistoryConnectionGeneration
         historySessionGeneration += 1
@@ -701,14 +712,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         if (connectionGeneration != null) releasePassiveConnection(address, connectionGeneration)
         HistorySyncPreferences.completeAttempt(getApplication(), address, successful)
         if (wasManual) {
-            _historyManualSync.value = when {
-                !successful -> HistoryManualSyncPhase.ERROR
-                startUnavailable -> HistoryManualSyncPhase.PARTIAL
-                else -> HistoryManualSyncPhase.SUCCESS
-            }
+            _historyManualSync.value = if (successful) HistoryManualSyncPhase.SUCCESS else HistoryManualSyncPhase.ERROR
         }
         _historySyncSessionActive.value = false
         resumeSettingsAfterPassiveRead()
+        maybeStartAutomaticCrankRead()
     }
 
     /** Release the finished reader's transport before advertising that it is idle. */
@@ -741,17 +749,28 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onCrankScreenOpened() {
-        if (crankScreenOpen) return
         crankScreenOpen = true
-        // Opening the tab displays local history. An E6 request consumes radio
-        // time and may have no result after an earlier read; only an explicit
-        // user action starts another read.
-        _crankReadPhase.value = CrankReadPhase.IDLE
     }
 
     fun onCrankScreenClosed() {
+        // A motor-run-triggered E6 read belongs to the monitoring session, not
+        // the currently selected tab. Navigation must not cancel it.
         crankScreenOpen = false
-        cancelCrankRead()
+    }
+
+    private fun maybeStartAutomaticCrankRead() {
+        val address = preferredAddress ?: return
+        if (!uiVisible || !CrankAutoReadPreferences.isPending(getApplication(), address) ||
+            crankReadAddress != null || crankReadJob != null || crankReadBlocked()) return
+        val availability = state.value.historySyncAvailability(
+            address, System.currentTimeMillis(),
+            sessionActive = historySessionInProgress(),
+        )
+        if (!availability.canStart ||
+            availability.connectionAction == HistorySyncConnectionAction.WAIT_FOR_CONNECTION) return
+        if (CrankAutoReadPreferences.markAttemptStarted(getApplication(), address)) {
+            startCrankRead()
+        }
     }
 
     private fun crankReadBlocked(): Boolean {
@@ -762,8 +781,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startCrankRead() {
-        if (!crankScreenOpen || !uiVisible || crankReadAddress != null) return
-        val address = preferredAddress ?: run { _crankReadPhase.value = CrankReadPhase.ERROR; return }
+        if (!uiVisible || crankReadAddress != null) return
+        val address = preferredAddress ?: return
         val initial = state.value
         val previousRevision = initial.crankResultRevision.takeIf { initial.deviceAddress.equals(address, true) } ?: 0L
         val request = ++crankReadGeneration
@@ -774,12 +793,12 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             var successful = false
             try {
-                val ready = kotlinx.coroutines.withTimeoutOrNull(240_000L) {
+                val ready = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
                     while (crankReadBlocked()) {
-                        if (!crankScreenOpen || !uiVisible || !preferredAddress.equals(address, true)) return@withTimeoutOrNull false
+                        if (!uiVisible || !preferredAddress.equals(address, true)) return@withTimeoutOrNull false
                         delay(250L)
                     }
-                    crankScreenOpen && uiVisible && preferredAddress.equals(address, true)
+                    uiVisible && preferredAddress.equals(address, true)
                 } == true
                 if (ready) {
                     // ALL_DATA may have fetched this record while the tab was
@@ -819,7 +838,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         if (!pending.deviceAddress.equals(address, true)) return false
         crankReadConnectionGeneration = generation
         val connected = awaitPassiveGattConnection(state, address, generation) ?: return false
-        if (request != crankReadGeneration || !crankScreenOpen || !preferredAddress.equals(address, true)) return false
+        if (request != crankReadGeneration || !uiVisible || !preferredAddress.equals(address, true)) return false
         _crankReadPhase.value = CrankReadPhase.READING
         val reader = object : HistorySyncReader {
             override val state = client.state
@@ -845,7 +864,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         if (address != null && generation != null) releasePassiveConnection(address, generation)
         crankReadAddress = null
         crankReadConnectionGeneration = null
-        _crankReadPhase.value = if (successful) CrankReadPhase.SUCCESS else CrankReadPhase.ERROR
+        _crankReadPhase.value = if (successful) CrankReadPhase.SUCCESS else CrankReadPhase.IDLE
         resumeSettingsAfterPassiveRead()
     }
 
@@ -932,7 +951,6 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun readBatteryConfig() { if (!historySessionInProgress()) client.readBatteryConfig() }
     fun setBatteryType(type: Int, customType: Int = 1) { if (!historySessionInProgress()) client.setBatteryType(type, customType) }
     fun saveSocCurve(values: List<Float>) { if (!historySessionInProgress()) client.saveSocCurve(values) }
-    fun readCrankTest() = startCrankRead()
     fun prepareChargeTest() { if (!historySessionInProgress()) client.prepareChargeTest(preferredAddress, preferredBluetoothName ?: preferredDisplayName) }
     fun startChargeTest() { if (!historySessionInProgress()) client.startChargeTest() }
     fun continueChargeTest() { if (!historySessionInProgress()) client.continueChargeTest() }
@@ -1157,7 +1175,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     }.isSuccess
 
     fun clearCrankHistory() {
-        crankPrefs.edit().clear().apply()
+        CrankStore.clear(getApplication())
         _crankHistory.value = emptyList()
     }
 
@@ -1169,66 +1187,12 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private fun openWriter(uri: Uri) = requireNotNull(getApplication<Application>().contentResolver.openOutputStream(uri, "w")).bufferedWriter(Charsets.UTF_8)
 
     private fun saveCrank(info: CrankTestInfo) {
-        val old = _crankHistory.value
-        if (old.any { it.rawHex == info.rawHex && it.deviceAddress.equals(preferredAddress, ignoreCase = true) }) return
-        val item = StoredCrankTest(
-            fetchedAtMillis = System.currentTimeMillis(),
-            deviceAddress = preferredAddress,
-            block = info.block,
-            crankVoltage = info.crankVoltage,
-            status = info.status,
-            curve = info.curve,
-            curveMinimum = info.curveMinimum,
-            rawHex = info.rawHex,
-        )
-        val updated = (listOf(item) + old).groupBy { it.deviceAddress?.uppercase(Locale.ROOT) }.values.flatMap { it.take(5) }.sortedByDescending { it.fetchedAtMillis }
-        persistCrankHistory(updated)
-        _crankHistory.value = updated
+        val address = preferredAddress ?: return
+        if (_crankHistory.value.any { it.rawHex == info.rawHex && it.deviceAddress.equals(address, true) }) return
+        _crankHistory.value = CrankStore.save(getApplication(), address, info)
     }
 
-    private fun loadCrankHistory(): List<StoredCrankTest> = runCatching {
-        val text = crankPrefs.getString(KEY_CRANK_ITEMS, null) ?: return@runCatching emptyList()
-        val array = JSONArray(text)
-        buildList {
-            for (i in 0 until array.length()) {
-                val o = array.getJSONObject(i)
-                val ca = o.optJSONArray("curve") ?: JSONArray()
-                val curve = buildList { for (j in 0 until ca.length()) add(ca.optDouble(j).toFloat()) }
-                add(
-                    StoredCrankTest(
-                        fetchedAtMillis = o.optLong("fetchedAtMillis"),
-                        deviceAddress = o.optString("deviceAddress").takeIf { it.isNotBlank() },
-                        block = o.optInt("block"),
-                        crankVoltage = o.optDouble("crankVoltage").toFloat(),
-                        status = o.optInt("status"),
-                        curve = curve,
-                        curveMinimum = if (o.isNull("curveMinimum")) null else o.optDouble("curveMinimum").toFloat(),
-                        rawHex = o.optString("rawHex"),
-                    ),
-                )
-            }
-        }
-    }.getOrDefault(emptyList())
-
-    private fun persistCrankHistory(items: List<StoredCrankTest>) {
-        val array = JSONArray()
-        items.forEach { item ->
-            val curve = JSONArray()
-            item.curve.forEach { curve.put(it.toDouble()) }
-            array.put(
-                JSONObject()
-                    .put("fetchedAtMillis", item.fetchedAtMillis)
-                    .put("deviceAddress", item.deviceAddress.orEmpty())
-                    .put("block", item.block)
-                    .put("crankVoltage", item.crankVoltage.toDouble())
-                    .put("status", item.status)
-                    .put("curve", curve)
-                    .put("curveMinimum", item.curveMinimum?.toDouble() ?: JSONObject.NULL)
-                    .put("rawHex", item.rawHex),
-            )
-        }
-        crankPrefs.edit().putString(KEY_CRANK_ITEMS, array.toString()).apply()
-    }
+    private fun loadCrankHistory(): List<StoredCrankTest> = CrankStore.load(getApplication())
 
     private fun savePreferredDevice(address: String, bluetoothName: String) {
         val oldAddress = preferredAddress
@@ -1304,8 +1268,6 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         const val LANGUAGE_DE = "de"
         const val LANGUAGE_EN = "en"
         private const val PREFS_NAME = "batterymonitor_user"
-        private const val CRANK_PREFS = "batterymonitor_crank_history"
-        private const val KEY_CRANK_ITEMS = "items_json"
         private const val KEY_DEVICE_ADDRESS = "preferred_device_address"
         private const val KEY_DEVICE_BT_NAME = "preferred_device_bt_name"
         private const val KEY_DEVICE_DISPLAY_NAME = "preferred_device_display_name"

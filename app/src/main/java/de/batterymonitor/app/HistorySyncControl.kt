@@ -84,19 +84,6 @@ internal fun HistorySyncControl(
                     lineHeight = 16.sp,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                HistoryManualSyncPhase.PARTIAL -> {
-                    Text(
-                        tr("Geräteinfo und History synchronisiert. Die Startkurve konnte nicht neu gelesen werden.",
-                            "Device info and history synced. The cranking curve could not be retrieved."),
-                        color = Color(0xFFFFB14A),
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                    state.crankFailureDetail?.let { detail ->
-                        Text(detail, color = Color(0xFFFFB14A), fontSize = 12.sp)
-                    }
-                }
                 HistoryManualSyncPhase.ERROR -> {
                     Text(
                         tr("Synchronisierung fehlgeschlagen. ", "Sync failed. ") +
@@ -109,11 +96,6 @@ internal fun HistorySyncControl(
                         lineHeight = 16.sp,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
-                    if (scope == HistorySyncScope.ALL_DATA) {
-                        state.crankFailureDetail?.let { detail ->
-                            Text(detail, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                        }
-                    }
                 }
                 else -> Unit
             }

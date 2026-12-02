@@ -719,11 +719,9 @@ class BatteryMonitorBleClient(private val context: Context) {
                 else -> {
                     val bytes = transfer.receivedBytes
                     if (transfer.timeOut(now)) {
-                        abortCrank(if (bytes == 0) {
-                            "E6: Keine Antwort vom BM2 (0 Byte empfangen)"
-                        } else {
-                            "E6: Startkurve unvollständig ($bytes Byte empfangen)"
-                        })
+                        // This BM2 may have already handed out its last E6
+                        // curve. A silent or stalled reply is not a user error.
+                        finishCrankWithoutNewData(bytes)
                     } else {
                         scheduleCrankTimeout(transfer)
                     }
@@ -1291,6 +1289,23 @@ class BatteryMonitorBleClient(private val context: Context) {
             } else {
                 "Starttest gelesen"
             },
+        )
+    }
+
+    /** No new E6 packets is an empty result, not a failed sync or lost cache. */
+    private fun finishCrankWithoutNewData(receivedBytes: Int) {
+        val previousHistoryStatus = historyStatusBeforeCrankEnrichment
+        val enrichment = crankForHistoryEnrichment
+        clearCrankTransfer()
+        crankForHistoryEnrichment = false
+        historyStatusBeforeCrankEnrichment = null
+        _state.value = _state.value.copy(
+            crankLoading = false,
+            crankReceivedBytes = receivedBytes,
+            crankStageText = "Keine neue Startkurve",
+            crankFailureDetail = null,
+            statusText = if (enrichment) previousHistoryStatus ?: _state.value.statusText
+                else "Keine neue Startkurve verfügbar",
         )
     }
 
