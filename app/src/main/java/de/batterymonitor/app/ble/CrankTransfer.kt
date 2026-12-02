@@ -121,8 +121,11 @@ internal class CrankTransfer(
         val progressDeadline = lastProgressElapsedNanos?.let { it + INACTIVITY_TIMEOUT_MS * NANOS_PER_MILLI }
         val quietDeadline = lastProgressElapsedNanos?.let { it + SETTLE_WINDOW_MS * NANOS_PER_MILLI }
             ?.takeIf { buffer.size() >= MIN_FLEXIBLE_BYTES }
+        // After the quiet-window callback has already run, schedule the next
+        // meaningful deadline rather than a 1 ms retry loop for invalid data.
+        val nextQuietDeadline = quietDeadline?.takeIf { it > nowElapsedNanos }
         val deadline = minOf(absoluteDeadline, progressDeadline ?: absoluteDeadline,
-            quietDeadline ?: absoluteDeadline)
+            nextQuietDeadline ?: absoluteDeadline)
         val nanos = (deadline - nowElapsedNanos).coerceAtLeast(0L)
         return (nanos + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI
     }
