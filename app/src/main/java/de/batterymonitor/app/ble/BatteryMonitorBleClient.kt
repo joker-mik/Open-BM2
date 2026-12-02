@@ -101,6 +101,9 @@ data class BatteryMonitorState(
     val crankTest: CrankTestInfo? = null,
     // Identical E6 data may be read again; rawHex is not a completion token.
     val crankResultRevision: Long = 0L,
+    // Preserve the source GATT session when the BM2 disconnects immediately
+    // after delivering the last E6 notification.
+    val crankResultConnectionGeneration: Long? = null,
     val crankLoading: Boolean = false,
     val crankReceivedBytes: Int = 0,
     val crankStageText: String = "Bereit",
@@ -1259,6 +1262,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         _state.value = _state.value.copy(
             crankTest = parsed,
             crankResultRevision = _state.value.crankResultRevision + 1,
+            crankResultConnectionGeneration = transfer.connectionGeneration,
             storedHistory = enrichedHistory ?: _state.value.storedHistory,
             crankLoading = false,
             crankReceivedBytes = receivedBytes,

@@ -60,7 +60,12 @@ internal class CrankTransfer(
 
         // parseCrankTest requires the explicit FFFEFE trailer. A quiet period
         // or a parseable header is never evidence of a complete curve.
-        val parsed = Bm2Protocol.parseCrankTest(buffer.toByteArray())
+        val raw = buffer.toByteArray()
+        // The OEM documentation confirms 356 samples for captured V9 transfers,
+        // but an FFFEFE marker is not established for every E6 firmware variant.
+        // Exactly 356 packed samples plus AES zero padding also prove completion.
+        // In particular, never accept a short fragment merely because it paused.
+        val parsed = Bm2Protocol.parseCrankTest(raw) ?: parseCompleteV9WithoutTrailer(raw)
         if (parsed != null) {
             active = false
             if (parsed.crankVoltage <= 0f || parsed.curve.isEmpty()) {
@@ -69,6 +74,20 @@ internal class CrankTransfer(
             return Update.Complete(parsed)
         }
         return Update.Progress
+    }
+
+    private fun parseCompleteV9WithoutTrailer(raw: ByteArray): CrankTestInfo? {
+        // Six bytes F4FF + block + saved voltage/status, then exactly
+        // 356 packed 12-bit samples, encrypted in 16-byte AES blocks.
+        val contentLength = CRANK_HEADER_BYTES + V9_POINTS * 3 / 2
+        val paddedLength = ((contentLength + 15) / 16) * 16
+        if (raw.size != paddedLength || raw[0] != 0xf4.toByte() || raw[1] != 0xff.toByte()) return null
+        if (raw.copyOfRange(contentLength, paddedLength).any { it != 0.toByte() }) return null
+        val reconstructed = raw.copyOfRange(0, contentLength) + byteArrayOf(0xff.toByte(), 0xfe.toByte(), 0xfe.toByte())
+        return Bm2Protocol.parseCrankTest(reconstructed)?.takeIf {
+            it.curve.size == V9_POINTS && it.crankVoltage in 4f..18f &&
+                it.curve.all { point -> point.isFinite() && point in 4f..18f }
+        }?.copy(rawHex = Bm2Protocol.toHex(raw))
     }
 
     fun remainingMillis(nowElapsedNanos: Long): Long {
@@ -98,6 +117,8 @@ internal class CrankTransfer(
         internal const val TOTAL_TIMEOUT_MS = 15_000L
         internal const val INACTIVITY_TIMEOUT_MS = 5_000L
         private const val MAX_TRANSFER_BYTES = 128 * 1024
+        private const val CRANK_HEADER_BYTES = 6
+        private const val V9_POINTS = 356
         private const val NANOS_PER_MILLI = 1_000_000L
     }
 }

@@ -53,11 +53,20 @@ internal suspend fun runHistoryReads(
                 HistorySyncRead.LATEST_START -> !snapshot.crankLoading
             }
         }
-        if (!finished.sameConnection()) return@withTimeoutOrNull false
+        // A BM2 can close GATT immediately after the final E6 packet.
+        // StateFlow may then deliver only the disconnected state to this
+        // collector. A tagged fresh result still proves that this read worked;
+        // a retained curve or one from a different connection never does.
+        val freshCrankFromThisConnection = finished.crankResultRevision > before.crankResultRevision &&
+            finished.crankTest != null && finished.deviceAddress.equals(address, ignoreCase = true) &&
+            finished.crankResultConnectionGeneration == expectedGeneration
         val successful = when (read) {
-            HistorySyncRead.DEVICE_INFO -> finished.firmwareFresh && finished.firmware != null && finished.firmwareError == null
-            HistorySyncRead.HISTORY -> finished.historyResultRevision > before.historyResultRevision
-            HistorySyncRead.LATEST_START -> finished.crankResultRevision > before.crankResultRevision && finished.crankTest != null
+            HistorySyncRead.DEVICE_INFO -> finished.sameConnection() &&
+                finished.firmwareFresh && finished.firmware != null && finished.firmwareError == null
+            HistorySyncRead.HISTORY -> finished.sameConnection() &&
+                finished.historyResultRevision > before.historyResultRevision
+            HistorySyncRead.LATEST_START -> freshCrankFromThisConnection &&
+                (!finished.crankLoading || !finished.connected)
         }
         if (!successful) return@withTimeoutOrNull false
     }

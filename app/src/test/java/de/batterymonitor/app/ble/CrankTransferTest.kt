@@ -104,6 +104,34 @@ class CrankTransferTest {
     }
 
     @Test
+    fun `v9 fixed size curve without trailer completes only with all356 samples and zero padding`() {
+        val points = List(356) { if (it in 70..115) 0x380 else 0x4F6 }
+        val raw = crankBytesWithoutTrailer(points)
+        val packets = encryptedPackets(raw)
+        assertEquals(34, packets.size)
+        val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
+        packets.dropLast(1).forEachIndexed { index, p ->
+            assertEquals(CrankTransfer.Update.Progress, receive(transfer, p, START_MS + 100 + index * 30L))
+        }
+        assertFalse(transfer.timeOut(nanos(START_MS + 3_000)))
+        val finalResult = receive(transfer, packets.last(), START_MS + 4_000)
+        assertTrue(finalResult is CrankTransfer.Update.Complete)
+        val parsed = (finalResult as CrankTransfer.Update.Complete).result
+        assertEquals(points.map { it / 100f }, parsed.curve)
+        assertEquals(Bm2Protocol.toHex(raw) + "00000000", parsed.rawHex)
+    }
+
+    @Test
+    fun `incomplete trailerless curve is never published even after a quiet interval`() {
+        val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
+        encryptedPackets(crankBytesWithoutTrailer(List(120) { 0x4F6 })).forEachIndexed { i, p ->
+            assertEquals(CrankTransfer.Update.Progress, receive(transfer, p, START_MS + 100 + i * 30L))
+        }
+        assertFalse(transfer.timeOut(nanos(START_MS + 1_500)))
+        assertTrue(transfer.timeOut(nanos(START_MS + 15_000)))
+    }
+
+    @Test
     fun `no response expires once at the bounded request deadline`() {
         val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
         assertEquals(1L, transfer.remainingMillis(nanos(START_MS + 14_999)))
@@ -164,6 +192,11 @@ class CrankTransferTest {
     private fun crankBytes(points: List<Int>): ByteArray {
         require(points.size % 2 == 0)
         return hex("F4FF00013802" + points.joinToString("") { it.toString(16).padStart(3, '0') } + "FFFEFE")
+    }
+
+    private fun crankBytesWithoutTrailer(points: List<Int>): ByteArray {
+        require(points.size % 2 == 0)
+        return hex("F4FF00013802" + points.joinToString("") { it.toString(16).padStart(3, '0') })
     }
 
     private fun encryptedPackets(raw: ByteArray): List<ByteArray> = raw.toList().chunked(16).map {

@@ -24,6 +24,7 @@ class HistorySyncFlowTest {
             connected = true, deviceAddress = address, connectionGeneration = generation,
             history = listOf(startEvent), historyLastUpdatedMillis = 1_000L, historyResultRevision = 3L,
             crankTest = lastStart, crankResultRevision = 4L,
+            crankResultConnectionGeneration = generation,
         ))
         val started = mutableListOf<HistorySyncRead>()
         var reject: HistorySyncRead? = null
@@ -54,7 +55,8 @@ class HistorySyncFlowTest {
 
         fun completeStart() {
             state.value = state.value.copy(crankLoading = false, crankTest = lastStart,
-                crankResultRevision = state.value.crankResultRevision + 1)
+                crankResultRevision = state.value.crankResultRevision + 1,
+                crankResultConnectionGeneration = generation)
         }
     }
 
@@ -198,6 +200,31 @@ class HistorySyncFlowTest {
         assertEquals(listOf(HistorySyncRead.LATEST_START), reader.started)
         reader.completeStart()
         assertTrue(result.await())
+    }
+
+    @Test
+    fun freshE6ReplyStillCountsWhenConnectionDropsBeforeCollectorResumes() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistoryReads(listOf(HistorySyncRead.LATEST_START), address, generation, reader)
+        }
+        reader.completeStart()
+        reader.state.value = reader.state.value.copy(connected = false, connectionGeneration = generation + 1)
+        assertTrue("The E6 result belongs to the original connection", result.await())
+    }
+
+    @Test
+    fun oldOrOtherSessionCrankMustNotTurnAConnectionLossIntoSuccess() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistoryReads(listOf(HistorySyncRead.LATEST_START), address, generation, reader)
+        }
+        reader.state.value = reader.state.value.copy(
+            crankLoading = false, connected = false, connectionGeneration = generation + 1,
+            crankResultRevision = reader.state.value.crankResultRevision + 1,
+            crankResultConnectionGeneration = generation + 99,
+        )
+        assertFalse(result.await())
     }
 
     @Test
