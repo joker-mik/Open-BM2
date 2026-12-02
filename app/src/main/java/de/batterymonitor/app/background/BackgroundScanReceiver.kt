@@ -59,6 +59,7 @@ class BackgroundScanReceiver : BroadcastReceiver() {
             // the selected monitor. A delayed batch must not raise a fresh alarm.
             if (!address.equals(preferred, ignoreCase = true) || now - observedAt > MAX_ALERT_DELAY_MS) continue
             if (ParkingLocation.observe(context, address, adv.status, observedAt)) parkedAt = observedAt
+            CrankAutoReadPreferences.observe(context, address, adv.status, observedAt)
             // The existing passive broadcast/alert path remains active in every
             // mode. Auto GATT is exclusively for the selected device and only
             // from fresh, ordered observations; foreground UI owns its own path.
@@ -79,6 +80,13 @@ class BackgroundScanReceiver : BroadcastReceiver() {
                     if (Build.VERSION.SDK_INT >= 31) ChargingProbeJob.schedule(context, address)
                     else HistoryAutoSyncService.start(context, address, probe = true, history = false)
                 }
+                if (reason == null && !probe && !HistorySyncPreferences.isActive(context, address) &&
+                    !HistoryAutoSyncService.alarmOnlyPending &&
+                    CrankAutoReadPreferences.isPending(context, address) &&
+                    CrankAutoReadPreferences.markAttemptStarted(context, address)) {
+                    if (!HistoryAutoSyncService.start(context, address, crankOnly = true))
+                        CrankAutoReadPreferences.restorePending(context, address)
+                }
             }
             BackgroundAlertEvaluator.evaluate(context, adv.voltage, adv.soc, adv.status, adv.savedCrankVoltage, adv.crankStatus, observedAt)
         }
@@ -92,6 +100,7 @@ class BackgroundScanReceiver : BroadcastReceiver() {
         const val PREFS = "batterymonitor_background"
         const val KEY_SNAPSHOT_REVISION = "snapshot_revision"
         const val KEY_HISTORY_SYNC_REVISION = "history_sync_revision"
+        const val KEY_CRANK_HISTORY_REVISION = "crank_history_revision"
         // Notification freshness policy, not an assumed BM2 advertising interval.
         private const val MAX_ALERT_DELAY_MS = 30_000L
 

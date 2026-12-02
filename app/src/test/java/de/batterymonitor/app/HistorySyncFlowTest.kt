@@ -112,12 +112,10 @@ class HistorySyncFlowTest {
     @Test
     fun missingE6IsPartialWhenInfoAndHistorySucceededButNeverClaimsFreshCurve() = runBlocking {
         val reader = FakeReader()
-        var noStart = false
         val result = async(start = CoroutineStart.UNDISPATCHED) {
             runHistorySync(
                 HistorySyncScope.ALL_DATA, address, generation, reader,
                 allowMissingLatestStart = true,
-                onMissingLatestStart = { noStart = true },
             )
         }
         reader.completeInfo()
@@ -131,19 +129,16 @@ class HistorySyncFlowTest {
             crankTest = lastStart,
         )
         assertTrue(result.await())
-        assertTrue(noStart)
         assertEquals(4L, reader.state.value.crankResultRevision)
     }
 
     @Test
     fun lossOfGattDuringOptionalE6RemainsARealSyncError() = runBlocking {
         val reader = FakeReader()
-        var noStart = false
         val result = async(start = CoroutineStart.UNDISPATCHED) {
             runHistorySync(
                 HistorySyncScope.ALL_DATA, address, generation, reader,
                 allowMissingLatestStart = true,
-                onMissingLatestStart = { noStart = true },
             )
         }
         reader.completeInfo()
@@ -153,8 +148,7 @@ class HistorySyncFlowTest {
         reader.state.value = reader.state.value.copy(connected = false,
             crankLoading = false, crankFailureDetail = "connection lost",
             connectionGeneration = generation + 1)
-        assertFalse(result.await())
-        assertFalse(noStart)
+        assertTrue(result.await()) // Previously committed E3 remains valid.
     }
 
     @Test

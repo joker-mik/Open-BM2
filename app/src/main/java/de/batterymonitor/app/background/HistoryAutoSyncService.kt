@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.util.Log
 import de.batterymonitor.app.ble.BatteryMonitorBleClient
 import de.batterymonitor.app.ble.BatteryMonitorState
+import de.batterymonitor.app.CrankStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,12 +50,15 @@ class HistoryAutoSyncService : Service() {
             return START_NOT_STICKY
         }
         val history = intent?.action == ACTION_SYNC
+        val crankOnly = intent?.action == ACTION_CRANK
         val probe = intent?.getBooleanExtra(EXTRA_PROBE, false) == true && NotificationSettings.load(this).insufficientChargingEnabled
         val selected = getSharedPreferences("batterymonitor_user", MODE_PRIVATE)
             .getString("preferred_device_address", null)
         if (!address.equals(selected, true) ||
             (history && (HistorySyncPreferences.configuration(this).mode == de.batterymonitor.app.HistorySyncMode.NEVER ||
-                !HistorySyncPreferences.isActive(this, address))) || (!history && (!probe || BackgroundBleMonitor.isUiVisible()))
+                !HistorySyncPreferences.isActive(this, address))) ||
+            (!history && !crankOnly && (!probe || BackgroundBleMonitor.isUiVisible())) ||
+            (crankOnly && BackgroundBleMonitor.isUiVisible())
         ) {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -94,7 +98,7 @@ class HistoryAutoSyncService : Service() {
                 } else null
                 if (connected && history) {
                     val started = System.currentTimeMillis()
-                    ble.readHistory()
+                    ble.readHistory(null, enrichStartDetails = false)
                     val finished: BatteryMonitorState? = withTimeoutOrNull(HISTORY_TIMEOUT_MS) {
                         ble.state.first { s ->
                             (s.historyLastUpdatedMillis ?: 0L) >= started && !s.historyLoading ||
@@ -106,11 +110,16 @@ class HistoryAutoSyncService : Service() {
                     }
                     success = finished?.connected == true &&
                         (finished.historyLastUpdatedMillis ?: 0L) >= started
-                    if (success) {
-                        // Allow E6 enrichment started immediately after the SQLite merge.
-                        delay(300L)
-                        if (ble.state.value.crankLoading) {
-                            withTimeoutOrNull(20_000L) { ble.state.first { !it.crankLoading } }
+                }
+                if (connected && ((history && success) || crankOnly) && ble.state.value.connected) {
+                    val revision = ble.state.value.crankResultRevision
+                    if (ble.readCrankTest(enrichHistory = history)) {
+                        if (history) CrankAutoReadPreferences.markAttemptStarted(this@HistoryAutoSyncService, address)
+                        val finished = withTimeoutOrNull(20_000L) {
+                            ble.state.first { !it.crankLoading || !it.connected }
+                        } ?: ble.state.value
+                        if (finished.crankResultRevision > revision && finished.deviceAddress.equals(address, true)) {
+                            finished.crankTest?.let { CrankStore.save(this@HistoryAutoSyncService, address, it) }
                         }
                     }
                 }
@@ -172,6 +181,7 @@ class HistoryAutoSyncService : Service() {
         private const val EXTRA_PROBE = "check_charging"
         private const val ACTION_PROBE = "de.batterymonitor.app.CHECK_CHARGING"
         const val ACTION_SYNC = "de.batterymonitor.app.AUTO_HISTORY_SYNC"
+        const val ACTION_CRANK = "de.batterymonitor.app.AUTO_CRANK_READ"
         const val ACTION_CANCEL = "de.batterymonitor.app.CANCEL_AUTO_HISTORY_SYNC"
         const val EXTRA_ADDRESS = "device_address"
         private const val CHANNEL_ID = "history_auto_sync"
@@ -185,11 +195,12 @@ class HistoryAutoSyncService : Service() {
          * foreground service in background; Android can still deny the request.
          * The receiver handles that denial without claiming a successful sync.
          */
-        fun start(context: Context, address: String, probe: Boolean = false, history: Boolean = true): Boolean = try {
+        fun start(context: Context, address: String, probe: Boolean = false, history: Boolean = true,
+                  crankOnly: Boolean = false): Boolean = try {
             if (!history) alarmOnlyPending = true
             if (probe) ChargeAlarmLog.record(context, address, "Hintergrund", "GATT-Prüfung angefordert")
             val command = Intent(context, HistoryAutoSyncService::class.java)
-                .setAction(if (history) ACTION_SYNC else ACTION_PROBE)
+                .setAction(if (crankOnly) ACTION_CRANK else if (history) ACTION_SYNC else ACTION_PROBE)
                 .putExtra(EXTRA_PROBE, probe)
                 .putExtra(EXTRA_ADDRESS, address)
             androidx.core.content.ContextCompat.startForegroundService(context, command)
