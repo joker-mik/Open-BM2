@@ -68,7 +68,7 @@ class HistoryAutoSyncService : Service() {
         // Must be foreground promptly after startForegroundService. The service
         // declares connectedDevice in the manifest and requires Bluetooth permission.
         try {
-            startForeground(NOTIFICATION_ID, notification(history))
+            startForeground(NOTIFICATION_ID, notification(history, crankOnly))
         } catch (error: RuntimeException) {
             Log.w(TAG, "Cannot start history foreground service", error)
             if (history) HistorySyncPreferences.completeAttempt(this, address, false)
@@ -157,7 +157,7 @@ class HistoryAutoSyncService : Service() {
         }
     }
 
-    private fun notification(history: Boolean): Notification {
+    private fun notification(history: Boolean, crankOnly: Boolean): Notification {
         val open = PendingIntent.getActivity(
             this, 0,
             Intent(this, de.batterymonitor.app.MainActivity::class.java),
@@ -168,8 +168,16 @@ class HistoryAutoSyncService : Service() {
             .setContentTitle("Battery Monitor")
             .setContentText(
                 if (java.util.Locale.getDefault().language.equals("de", true)) {
-                    if (history) "History wird über Bluetooth aktualisiert" else "Ladespannung wird über Bluetooth geprüft"
-                } else if (history) "Updating history via Bluetooth" else "Checking charging voltage via Bluetooth",
+                    when {
+                        history -> "History wird über Bluetooth aktualisiert"
+                        crankOnly -> "Startkurve wird vom BM2 gelesen"
+                        else -> "Ladespannung wird über Bluetooth geprüft"
+                    }
+                } else when {
+                    history -> "Updating history via Bluetooth"
+                    crankOnly -> "Reading the BM2 cranking curve"
+                    else -> "Checking charging voltage via Bluetooth"
+                },
             )
             .setOngoing(true)
             .setContentIntent(open)
@@ -197,7 +205,7 @@ class HistoryAutoSyncService : Service() {
          */
         fun start(context: Context, address: String, probe: Boolean = false, history: Boolean = true,
                   crankOnly: Boolean = false): Boolean = try {
-            if (!history) alarmOnlyPending = true
+            if (!history && !crankOnly) alarmOnlyPending = true
             if (probe) ChargeAlarmLog.record(context, address, "Hintergrund", "GATT-Prüfung angefordert")
             val command = Intent(context, HistoryAutoSyncService::class.java)
                 .setAction(if (crankOnly) ACTION_CRANK else if (history) ACTION_SYNC else ACTION_PROBE)
@@ -207,7 +215,8 @@ class HistoryAutoSyncService : Service() {
             true
         } catch (error: RuntimeException) {
             Log.w(TAG, "Android rejected background history sync", error)
-            if (history) HistorySyncPreferences.completeAttempt(context, address, false) else alarmOnlyPending = false
+            if (history && !crankOnly) HistorySyncPreferences.completeAttempt(context, address, false)
+            if (!history && !crankOnly) alarmOnlyPending = false
             if (probe) ChargeAlarmLog.record(context, address, "Hintergrund", "Android lehnt Dienststart ab", error.javaClass.simpleName)
             if (probe && Build.VERSION.SDK_INT >= 31) ChargingProbeJob.schedule(context, address) else false
         }

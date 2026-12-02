@@ -84,7 +84,7 @@ class BackgroundScanReceiver : BroadcastReceiver() {
                     !HistoryAutoSyncService.alarmOnlyPending &&
                     CrankAutoReadPreferences.isPending(context, address) &&
                     CrankAutoReadPreferences.markAttemptStarted(context, address)) {
-                    if (!HistoryAutoSyncService.start(context, address, crankOnly = true))
+                    if (!HistoryAutoSyncService.start(context, address, history = false, crankOnly = true))
                         CrankAutoReadPreferences.restorePending(context, address)
                 }
             }
