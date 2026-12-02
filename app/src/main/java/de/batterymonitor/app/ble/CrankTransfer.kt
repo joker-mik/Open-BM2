@@ -5,7 +5,7 @@ import de.batterymonitor.app.protocol.CrankTestInfo
 import de.batterymonitor.app.protocol.LiveData
 import java.io.ByteArrayOutputStream
 
-/** One E6 request, from the accepted write until a complete F4FF ... FFFEFE reply. */
+/** One E6 request: explicit trailer when present, otherwise plausibility plus settled transfer. */
 internal class CrankTransfer(
     val connectionGeneration: Long,
     private val requestedAtElapsedNanos: Long,
@@ -58,43 +58,71 @@ internal class CrankTransfer(
         buffer.write(plain)
         lastProgressElapsedNanos = maxOf(lastProgressElapsedNanos ?: requestedAtElapsedNanos, observedElapsedNanos)
 
-        // parseCrankTest requires the explicit FFFEFE trailer. A quiet period
-        // or a parseable header is never evidence of a complete curve.
-        val raw = buffer.toByteArray()
-        // The OEM documentation confirms 356 samples for captured V9 transfers,
-        // but an FFFEFE marker is not established for every E6 firmware variant.
-        // Exactly 356 packed samples plus AES zero padding also prove completion.
-        // In particular, never accept a short fragment merely because it paused.
-        val parsed = Bm2Protocol.parseCrankTest(raw) ?: parseCompleteV9WithoutTrailer(raw)
-        if (parsed != null) {
-            active = false
-            if (parsed.crankVoltage <= 0f || parsed.curve.isEmpty()) {
-                return Update.Failed("Keine gültige Startkurve in der E6-Antwort")
-            }
-            return Update.Complete(parsed)
-        }
+        // An explicit trailer completes immediately. For firmware variants
+        // that omit it, completion is inferred only after a bounded quiet
+        // window and plausibility validation. 356 observed samples are NOT
+        // a required length; a smaller genuine curve must remain supported.
+        Bm2Protocol.parseCrankTest(buffer.toByteArray())?.let { return complete(it) }
         return Update.Progress
     }
 
-    private fun parseCompleteV9WithoutTrailer(raw: ByteArray): CrankTestInfo? {
-        // Six bytes F4FF + block + saved voltage/status, then exactly
-        // 356 packed 12-bit samples, encrypted in 16-byte AES blocks.
-        val contentLength = CRANK_HEADER_BYTES + V9_POINTS * 3 / 2
-        val paddedLength = ((contentLength + 15) / 16) * 16
-        if (raw.size != paddedLength || raw[0] != 0xf4.toByte() || raw[1] != 0xff.toByte()) return null
-        if (raw.copyOfRange(contentLength, paddedLength).any { it != 0.toByte() }) return null
-        val reconstructed = raw.copyOfRange(0, contentLength) + byteArrayOf(0xff.toByte(), 0xfe.toByte(), 0xfe.toByte())
-        return Bm2Protocol.parseCrankTest(reconstructed)?.takeIf {
-            it.curve.size == V9_POINTS && it.crankVoltage in 4f..18f &&
-                it.curve.all { point -> point.isFinite() && point in 4f..18f }
-        }?.copy(rawHex = Bm2Protocol.toHex(raw))
+    private fun complete(parsed: CrankTestInfo): Update {
+        active = false
+        return if (parsed.crankVoltage in 4f..18f &&
+            parsed.curve.isNotEmpty() &&
+            parsed.curve.all { it.isFinite() && it in 4f..18f }) {
+            Update.Complete(parsed)
+        } else Update.Failed("Keine plausible Startkurve in der E6-Antwort")
+    }
+
+    /**
+     * Called by the GATT timer. An E6 response may not carry FFFEFE, and
+     * historical BM2 builds successfully read variable-length curves.
+     * A quiet period is an inference, not proof; do not manufacture a curve
+     * from a header alone or a single encrypted block.
+     */
+    fun settled(nowElapsedNanos: Long): Update? {
+        if (!active || buffer.size() < MIN_FLEXIBLE_BYTES) return null
+        val last = lastProgressElapsedNanos ?: return null
+        if (nowElapsedNanos - last < SETTLE_WINDOW_MS * NANOS_PER_MILLI) return null
+        val raw = buffer.toByteArray()
+        if (raw.size % 16 != 0 || raw[0] != 0xf4.toByte() || raw[1] != 0xff.toByte()) return null
+        val h = Bm2Protocol.toHex(raw)
+        if (h.length < 24) return null
+        val crankRaw = h.substring(8, 11).toIntOrNull(16) ?: return null
+        val status = h.substring(11, 12).toIntOrNull(16) ?: return null
+        if (crankRaw !in 400..1800 || status !in 0..3) return null
+        val curve = ArrayList<Float>()
+        var pos = 12
+        while (pos + 3 <= h.length) {
+            val value = h.substring(pos, pos + 3).toIntOrNull(16) ?: break
+            if (value !in 400..1800) break // AES zero padding or invalid tail
+            curve += value / 100f
+            pos += 3
+        }
+        if (curve.size < MIN_FLEXIBLE_POINTS || curve.size > MAX_POINTS) return null
+        // Ensure any remainder is only zero padding. Arbitrary truncated
+        // tails must not be silently turned into a successful read.
+        val tail = h.substring(pos)
+        if (tail.any { it != '0' }) return null
+        return complete(CrankTestInfo(
+            block = h.substring(4, 8).toInt(16),
+            crankVoltage = crankRaw / 100f,
+            status = status,
+            curve = curve,
+            curveMinimum = curve.minOrNull(),
+            rawHex = Bm2Protocol.toHex(raw),
+        ))
     }
 
     fun remainingMillis(nowElapsedNanos: Long): Long {
         if (!active) return 0L
         val absoluteDeadline = requestedAtElapsedNanos + TOTAL_TIMEOUT_MS * NANOS_PER_MILLI
         val progressDeadline = lastProgressElapsedNanos?.let { it + INACTIVITY_TIMEOUT_MS * NANOS_PER_MILLI }
-        val deadline = minOf(absoluteDeadline, progressDeadline ?: absoluteDeadline)
+        val quietDeadline = lastProgressElapsedNanos?.let { it + SETTLE_WINDOW_MS * NANOS_PER_MILLI }
+            ?.takeIf { buffer.size() >= MIN_FLEXIBLE_BYTES }
+        val deadline = minOf(absoluteDeadline, progressDeadline ?: absoluteDeadline,
+            quietDeadline ?: absoluteDeadline)
         val nanos = (deadline - nowElapsedNanos).coerceAtLeast(0L)
         return (nanos + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI
     }
@@ -106,7 +134,12 @@ internal class CrankTransfer(
 
     /** Returns true only for the one active request whose deadline has expired. */
     fun timeOut(nowElapsedNanos: Long): Boolean {
-        if (!active || remainingMillis(nowElapsedNanos) > 0L) return false
+        if (!active) return false
+        val absoluteExpired = nowElapsedNanos - requestedAtElapsedNanos >= TOTAL_TIMEOUT_MS * NANOS_PER_MILLI
+        val inactivityExpired = lastProgressElapsedNanos?.let {
+            nowElapsedNanos - it >= INACTIVITY_TIMEOUT_MS * NANOS_PER_MILLI
+        } == true
+        if (!absoluteExpired && !inactivityExpired) return false
         cancel()
         return true
     }
@@ -117,8 +150,10 @@ internal class CrankTransfer(
         internal const val TOTAL_TIMEOUT_MS = 15_000L
         internal const val INACTIVITY_TIMEOUT_MS = 5_000L
         private const val MAX_TRANSFER_BYTES = 128 * 1024
-        private const val CRANK_HEADER_BYTES = 6
-        private const val V9_POINTS = 356
+        internal const val SETTLE_WINDOW_MS = 2_000L
+        private const val MIN_FLEXIBLE_BYTES = 32
+        private const val MIN_FLEXIBLE_POINTS = 5
+        private const val MAX_POINTS = 356
         private const val NANOS_PER_MILLI = 1_000_000L
     }
 }

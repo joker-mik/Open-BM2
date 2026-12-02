@@ -707,10 +707,15 @@ class BatteryMonitorBleClient(private val context: Context) {
         val timeout = Runnable {
             // A timer belonging to an older read must never abort a new one.
             if (crankTransfer !== transfer) return@Runnable
-            if (transfer.timeOut(SystemClock.elapsedRealtimeNanos())) {
-                abortCrank("Starttest-Antwort unvollständig oder Zeitlimit erreicht")
-            } else {
-                scheduleCrankTimeout(transfer)
+            val now = SystemClock.elapsedRealtimeNanos()
+            when (val settled = transfer.settled(now)) {
+                is CrankTransfer.Update.Complete -> finishCrank(transfer, settled.result)
+                is CrankTransfer.Update.Failed -> abortCrank(settled.message)
+                else -> if (transfer.timeOut(now)) {
+                    abortCrank("Starttest-Antwort unvollständig oder Zeitlimit erreicht")
+                } else {
+                    scheduleCrankTimeout(transfer)
+                }
             }
         }
         crankTimeout = timeout

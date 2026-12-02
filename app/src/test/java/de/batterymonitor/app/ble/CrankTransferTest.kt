@@ -104,30 +104,43 @@ class CrankTransferTest {
     }
 
     @Test
-    fun `v9 fixed size curve without trailer completes only with all356 samples and zero padding`() {
+    fun `v9 length without trailer remains supported but requires quiet interval`() {
         val points = List(356) { if (it in 70..115) 0x380 else 0x4F6 }
         val raw = crankBytesWithoutTrailer(points)
         val packets = encryptedPackets(raw)
         assertEquals(34, packets.size)
         val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
-        packets.dropLast(1).forEachIndexed { index, p ->
+        packets.forEachIndexed { index, p ->
             assertEquals(CrankTransfer.Update.Progress, receive(transfer, p, START_MS + 100 + index * 30L))
         }
-        assertFalse(transfer.timeOut(nanos(START_MS + 3_000)))
-        val finalResult = receive(transfer, packets.last(), START_MS + 4_000)
+        val lastAt = START_MS + 100 + packets.lastIndex * 30L
+        assertEquals(null, transfer.settled(nanos(lastAt + CrankTransfer.SETTLE_WINDOW_MS - 1)))
+        val finalResult = transfer.settled(nanos(lastAt + CrankTransfer.SETTLE_WINDOW_MS))
         assertTrue(finalResult is CrankTransfer.Update.Complete)
         val parsed = (finalResult as CrankTransfer.Update.Complete).result
         assertEquals(points.map { it / 100f }, parsed.curve)
-        assertEquals(Bm2Protocol.toHex(raw) + "00000000", parsed.rawHex)
     }
 
     @Test
-    fun `incomplete trailerless curve is never published even after a quiet interval`() {
+    fun `short curve with clean AES padding can complete without a trailer`() {
         val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
-        encryptedPackets(crankBytesWithoutTrailer(List(120) { 0x4F6 })).forEachIndexed { i, p ->
+        val packets = encryptedPackets(crankBytesWithoutTrailer(List(120) { 0x4F6 }))
+        packets.forEachIndexed { i, p ->
             assertEquals(CrankTransfer.Update.Progress, receive(transfer, p, START_MS + 100 + i * 30L))
         }
-        assertFalse(transfer.timeOut(nanos(START_MS + 1_500)))
+        val lastAt = START_MS + 100 + packets.lastIndex * 30L
+        assertEquals(null, transfer.settled(nanos(lastAt + 500)))
+        val result = transfer.settled(nanos(lastAt + CrankTransfer.SETTLE_WINDOW_MS))
+        assertTrue(result is CrankTransfer.Update.Complete)
+        assertEquals(120, (result as CrankTransfer.Update.Complete).result.curve.size)
+    }
+
+    @Test
+    fun `header-only and non-zero trailing garbage do not complete from quiet`() {
+        val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
+        assertEquals(CrankTransfer.Update.Progress, receive(transfer,
+            Bm2Protocol.encrypt(hex("F4FF0001380200000000000000000000")), START_MS + 100))
+        assertEquals(null, transfer.settled(nanos(START_MS + 5_000)))
         assertTrue(transfer.timeOut(nanos(START_MS + 15_000)))
     }
 
