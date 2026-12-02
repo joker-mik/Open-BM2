@@ -105,6 +105,7 @@ import de.batterymonitor.app.ble.MeasurementSource
 import de.batterymonitor.app.ble.ScanDevice
 import de.batterymonitor.app.ble.latestBatteryType
 import de.batterymonitor.app.ble.latestMeasurement
+import de.batterymonitor.app.ble.broadcastSavedStart
 import de.batterymonitor.app.ble.BROADCAST_INDICATOR_MS
 import de.batterymonitor.app.ble.hasRecentAdvertisement
 import de.batterymonitor.app.ble.hasActiveGattConnection
