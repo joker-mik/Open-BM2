@@ -10,8 +10,8 @@ android {
         applicationId = "de.batterymonitor.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 88
-        versionName = "0.5.0-alpha69"
+        versionCode = 89
+        versionName = "0.5.0-alpha70"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {

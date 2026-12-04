@@ -570,15 +570,8 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
             color = status?.let(::statusColor) ?: Color.LightGray,
         )
         Text("${tr("BM2-Startwert", "BM2 saved start")}: $lastCrankText", fontSize = 15.sp)
-        broadcastStart?.let {
-            Text(
-                "${tr("Broadcast empfangen", "Broadcast received")}: ${formatDate(it.receivedAtMillis)} · " +
-                    tr("Startzeit unbekannt", "Start time unknown"),
-                color = Color.LightGray,
-                fontSize = 11.sp,
-            )
-        }
-        Box(Modifier.fillMaxWidth().then(if (landscape) Modifier.height(220.dp) else Modifier.weight(1f))) {
+        // Portrait uses all remaining space, including the removed broadcast details.
+        Box(Modifier.fillMaxWidth().then(if (landscape) Modifier.height(260.dp) else Modifier.weight(1f))) {
             VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
         }
     }
