@@ -26,7 +26,9 @@ class CrankTransferTest {
         }
         val result = receive(transfer, packets.last(), START_MS + 3_500 + packets.lastIndex * 200)
         assertTrue(result is CrankTransfer.Update.Complete)
-        val parsed = (result as CrankTransfer.Update.Complete).result
+        val completed = result as CrankTransfer.Update.Complete
+        assertTrue(completed.endMarkerConfirmed)
+        val parsed = completed.result
         assertEquals(points.map { it / 100f }, parsed.curve)
         assertEquals(8.96f, parsed.crankVoltage, 0.001f)
         assertEquals(Bm2Protocol.toHex(raw), parsed.rawHex)
@@ -117,7 +119,9 @@ class CrankTransferTest {
         assertEquals(null, transfer.settled(nanos(lastAt + CrankTransfer.SETTLE_WINDOW_MS - 1)))
         val finalResult = transfer.settled(nanos(lastAt + CrankTransfer.SETTLE_WINDOW_MS))
         assertTrue(finalResult is CrankTransfer.Update.Complete)
-        val parsed = (finalResult as CrankTransfer.Update.Complete).result
+        val completed = finalResult as CrankTransfer.Update.Complete
+        assertFalse(completed.endMarkerConfirmed)
+        val parsed = completed.result
         assertEquals(points.map { it / 100f }, parsed.curve)
     }
 
@@ -232,6 +236,24 @@ class CrankTransferTest {
         assertEquals(0, transfer.receivedBytes)
         assertFalse(transfer.timeOut(nanos(START_MS + 5_999)))
         assertTrue(transfer.timeOut(nanos(START_MS + CrankTransfer.FIRST_RESPONSE_TIMEOUT_MS)))
+    }
+
+    @Test
+    fun `fresh live packet at empty E6 deadline is a normal empty result`() {
+        val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
+        assertEquals(CrankTransfer.Update.Empty, receive(transfer, livePacket(1),
+            START_MS + CrankTransfer.FIRST_RESPONSE_TIMEOUT_MS))
+        assertEquals(null, transfer.deadlineUpdate(nanos(START_MS + 20_000)))
+    }
+
+    @Test
+    fun `a brief pause cannot settle a markerless partial curve`() {
+        val points = List(356) { 0x4F6 }
+        val chunks = encryptedPackets(crankBytes(points))
+        val transfer = CrankTransfer(CONNECTION, nanos(START_MS))
+        assertEquals(CrankTransfer.Update.Progress, receive(transfer, chunks[0], START_MS + 100))
+        assertEquals(null, transfer.deadlineUpdate(nanos(START_MS + 1_301)))
+        assertEquals(CrankTransfer.Update.Progress, receive(transfer, chunks[1], START_MS + 1_500))
     }
 
     @Test

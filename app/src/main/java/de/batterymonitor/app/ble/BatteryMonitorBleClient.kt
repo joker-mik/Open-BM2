@@ -720,20 +720,11 @@ class BatteryMonitorBleClient(private val context: Context) {
             // A timer belonging to an older read must never abort a new one.
             if (crankTransfer !== transfer) return@Runnable
             val now = SystemClock.elapsedRealtimeNanos()
-            when (val settled = transfer.settled(now)) {
-                is CrankTransfer.Update.Complete -> finishCrank(transfer, settled.result)
-                is CrankTransfer.Update.Failed -> abortCrank(settled.message)
-                else -> {
-                    val bytes = transfer.receivedBytes
-                    if (transfer.timeOut(now)) {
-                        // An already delivered E6 curve may not be sent again.
-                        // Silence is normal; a partial transfer is not a new curve.
-                        if (bytes == 0) finishCrankWithoutNewData(bytes)
-                        else abortCrank("Startkurve unvollständig ($bytes Byte)")
-                    } else {
-                        scheduleCrankTimeout(transfer)
-                    }
-                }
+            when (val outcome = transfer.deadlineUpdate(now)) {
+                is CrankTransfer.Update.Complete -> finishCrank(transfer, outcome)
+                is CrankTransfer.Update.Failed -> abortCrank(outcome.message)
+                CrankTransfer.Update.Empty -> finishCrankWithoutNewData(0)
+                else -> scheduleCrankTimeout(transfer)
             }
         }
         crankTimeout = timeout
@@ -1076,7 +1067,11 @@ class BatteryMonitorBleClient(private val context: Context) {
                     return
                 }
                 is CrankTransfer.Update.Complete -> {
-                    finishCrank(transfer, update.result)
+                    finishCrank(transfer, update)
+                    return
+                }
+                CrankTransfer.Update.Empty -> {
+                    finishCrankWithoutNewData(0)
                     return
                 }
                 is CrankTransfer.Update.Failed -> {
@@ -1256,8 +1251,9 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
     }
 
-    private fun finishCrank(transfer: CrankTransfer, parsed: CrankTestInfo) {
+    private fun finishCrank(transfer: CrankTransfer, outcome: CrankTransfer.Update.Complete) {
         if (crankTransfer !== transfer || transfer.connectionGeneration != _state.value.connectionGeneration) return
+        val parsed = outcome.result
         val enrichment = crankForHistoryEnrichment
         val previousHistoryStatus = historyStatusBeforeCrankEnrichment
         val receivedBytes = transfer.receivedBytes
@@ -1271,6 +1267,11 @@ class BatteryMonitorBleClient(private val context: Context) {
             abortCrank("Startkurve konnte lokal nicht gespeichert werden")
             return
         }
+        // Preserve the compatible markerless result, but explicitly record
+        // that its completeness was inferred from inactivity, not verified.
+        logGatt("E6 gespeichert", if (outcome.endMarkerConfirmed)
+            "Endmarker empfangen · ${parsed.curve.size} Punkte"
+            else "Kein Endmarker · Abschluss aus Empfangspause abgeleitet · ${parsed.curve.size} Punkte")
         CrankAutoReadPreferences.completeRead(context, address, crankPendingRevision)
         clearCrankTransfer()
         crankForHistoryEnrichment = false
@@ -1300,7 +1301,8 @@ class BatteryMonitorBleClient(private val context: Context) {
             storedHistory = enrichedHistory ?: _state.value.storedHistory,
             crankLoading = false,
             crankReceivedBytes = receivedBytes,
-            crankStageText = "Starttest gelesen",
+            crankStageText = if (outcome.endMarkerConfirmed) "Starttest gelesen"
+                else "Starttest gelesen (Endmarker fehlt)",
             crankFailureDetail = null,
             crankEstimatedAgeSeconds = age,
             statusText = if (enrichment) {

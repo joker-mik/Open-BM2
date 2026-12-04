@@ -3,10 +3,10 @@ package de.batterymonitor.app.background
 import android.content.Context
 import android.content.SharedPreferences
 import de.batterymonitor.app.StoredHistoryPoint
+import de.batterymonitor.app.ble.BROADCAST_INDICATOR_MS
 import de.batterymonitor.app.protocol.ReAdvertisement
 import kotlin.math.roundToInt
 
-internal const val CRANK_RETRY_MS = 60_000L
 internal const val CRANK_LEASE_MS = 90_000L
 
 /** Compare the saved start register, NOT live charging status or live voltage. */
@@ -29,19 +29,22 @@ internal data class CrankReadQueue(
     val leaseId: Long = 0L,
     val leaseUntilMillis: Long = 0L,
 ) {
-    fun enqueue() = copy(revision = revision + 1, pending = true, lastAttemptMillis = 0L)
+    fun enqueue() = copy(revision = revision + 1, pending = true)
 
     fun active(nowMillis: Long): Boolean =
         leaseId > 0L && leaseUntilMillis - nowMillis in 1L..CRANK_LEASE_MS
 
-    fun reserve(nowMillis: Long): CrankReadQueue? {
-        if (!pending || active(nowMillis) ||
-            lastAttemptMillis > 0L && nowMillis - lastAttemptMillis in 0L until CRANK_RETRY_MS) return null
+    /** Retry on the next fresh advertisement, not on a fixed timer or a cached packet. */
+    fun reserve(nowMillis: Long, observedAtMillis: Long): CrankReadQueue? {
+        if (!pending || active(nowMillis) || observedAtMillis <= lastAttemptMillis ||
+            observedAtMillis <= 0L || nowMillis - observedAtMillis !in 0L..BROADCAST_INDICATOR_MS) return null
         return copy(leaseId = leaseId + 1, leaseUntilMillis = nowMillis + CRANK_LEASE_MS,
             lastAttemptMillis = nowMillis)
     }
 
-    fun release(id: Long) = if (leaseId == id) copy(leaseUntilMillis = 0L) else this
+    fun release(id: Long, nowMillis: Long) = if (leaseId == id && leaseUntilMillis > 0L)
+        copy(leaseUntilMillis = 0L, lastAttemptMillis = maxOf(lastAttemptMillis, nowMillis))
+        else this
 
     fun acknowledge(attemptRevision: Long) =
         if (revision == attemptRevision) copy(pending = false) else this
@@ -102,7 +105,7 @@ internal object CrankAutoReadPreferences {
     @Synchronized
     fun reserve(context: Context, address: String): Long? {
         val p = BackgroundScanReceiver.devicePreferences(context, address)
-        val next = queue(p).reserve(System.currentTimeMillis()) ?: return null
+        val next = queue(p).reserve(System.currentTimeMillis(), p.getLong(OBSERVED, 0L)) ?: return null
         return next.leaseId.takeIf { p.edit().write(next).commit() }
     }
 
@@ -116,7 +119,7 @@ internal object CrankAutoReadPreferences {
     fun release(context: Context, address: String, id: Long) {
         val p = BackgroundScanReceiver.devicePreferences(context, address)
         val q = queue(p)
-        if (q.leaseId == id) p.edit().write(q.release(id)).apply()
+        if (q.leaseId == id) p.edit().write(q.release(id, System.currentTimeMillis())).apply()
     }
 
     /** Called at the actual E6 request, including requests sharing a History GATT session. */

@@ -21,7 +21,8 @@ internal class CrankTransfer(
         data object Ignored : Update
         data class Live(val sample: LiveData) : Update
         data object Progress : Update
-        data class Complete(val result: CrankTestInfo) : Update
+        data class Complete(val result: CrankTestInfo, val endMarkerConfirmed: Boolean = true) : Update
+        data object Empty : Update
         data class Failed(val message: String) : Update
     }
 
@@ -34,9 +35,7 @@ internal class CrankTransfer(
         if (!active || generation != connectionGeneration || observedElapsedNanos < requestedAtElapsedNanos) {
             return Update.Ignored
         }
-        if (timeOut(observedElapsedNanos)) {
-            return Update.Failed("Starttest-Antwort unvollständig oder Zeitlimit erreicht")
-        }
+        deadlineUpdate(observedElapsedNanos)?.let { return it }
         if (plain.isEmpty()) return Update.Ignored
 
         // A notification may carry several independently encrypted 16-byte
@@ -47,7 +46,7 @@ internal class CrankTransfer(
             var latestLive: Update.Live? = null
             for (offset in plain.indices step 16) {
                 when (val update = receiveBlock(plain.copyOfRange(offset, offset + 16), observedElapsedNanos)) {
-                    is Update.Complete, is Update.Failed -> return update
+                    is Update.Complete, is Update.Failed, Update.Empty -> return update
                     Update.Progress -> progress = true
                     is Update.Live -> latestLive = update
                     Update.Ignored -> Unit
@@ -95,9 +94,9 @@ internal class CrankTransfer(
         buffer.write(payload)
         lastProgressElapsedNanos = maxOf(lastProgressElapsedNanos ?: requestedAtElapsedNanos, observedElapsedNanos)
 
-        // The trailer is definitive. Otherwise the older receiver decoded a
-        // variable-length curve once data stopped arriving. Do not equate 356
-        // samples with the required length or demand an all-zero trailing nibble.
+        // A trailer confirms the stream terminator, not an independently
+        // verified packet count. Legacy markerless curves are accepted only
+        // after the full inactivity window and tagged as inferred completion.
         val raw = buffer.toByteArray()
         val withTrailer = Bm2Protocol.parseCrankTest(raw)
         if (withTrailer != null) {
@@ -162,14 +161,25 @@ internal class CrankTransfer(
         }.getOrNull()
     }
 
-    /** In the absence of FFFEFE, commit only after a bounded receive pause. */
+    /** Legacy inference, not proof of completeness. Never accept after a brief pause. */
     fun settled(nowElapsedNanos: Long): Update? {
         if (!active || buffer.size() < MIN_FLEXIBLE_BYTES) return null
         val last = lastProgressElapsedNanos ?: return null
         if (nowElapsedNanos - last < SETTLE_WINDOW_MS * NANOS_PER_MILLI) return null
+        if (last + SETTLE_WINDOW_MS * NANOS_PER_MILLI >
+            requestedAtElapsedNanos + TOTAL_TIMEOUT_MS * NANOS_PER_MILLI) return null
         val parsed = parseLegacyFlexible(buffer.toByteArray()) ?: return null
         active = false
-        return Update.Complete(parsed)
+        return Update.Complete(parsed, endMarkerConfirmed = false)
+    }
+
+    /** The notification path and timer must classify an expired request identically. */
+    fun deadlineUpdate(nowElapsedNanos: Long): Update? {
+        settled(nowElapsedNanos)?.let { return it }
+        val hasResponse = receivedBytes > 0 || pendingHeaderF4
+        if (!timeOut(nowElapsedNanos)) return null
+        return if (hasResponse) Update.Failed("Starttest-Antwort unvollständig oder Zeitlimit erreicht")
+        else Update.Empty
     }
 
     fun remainingMillis(nowElapsedNanos: Long): Long {
@@ -214,7 +224,7 @@ internal class CrankTransfer(
         internal const val FIRST_RESPONSE_TIMEOUT_MS = 6_000L
         internal const val INACTIVITY_TIMEOUT_MS = 5_000L
         private const val MAX_TRANSFER_BYTES = 128 * 1024
-        internal const val SETTLE_WINDOW_MS = 1_200L
+        internal const val SETTLE_WINDOW_MS = INACTIVITY_TIMEOUT_MS
         private const val MIN_FLEXIBLE_BYTES = 16
         private const val MIN_FLEXIBLE_POINTS = 2
         private const val NANOS_PER_MILLI = 1_000_000L
