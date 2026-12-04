@@ -50,7 +50,8 @@ class HistorySyncFlowTest {
         fun completeHistory(empty: Boolean = false) {
             state.value = state.value.copy(historyLoading = false, batteryConfigLoading = false,
                 history = if (empty) emptyList() else listOf(startEvent),
-                historyLastUpdatedMillis = 2_000L, historyResultRevision = state.value.historyResultRevision + 1)
+                historyLastUpdatedMillis = 2_000L, historyResultRevision = state.value.historyResultRevision + 1,
+                historyResultConnectionGeneration = generation)
         }
 
         fun completeStart() {
@@ -110,7 +111,7 @@ class HistorySyncFlowTest {
     }
 
     @Test
-    fun missingE6IsPartialWhenInfoAndHistorySucceededButNeverClaimsFreshCurve() = runBlocking {
+    fun alreadyDeliveredE6IsNormalWhenInfoAndHistorySucceededButNeverClaimsFreshCurve() = runBlocking {
         val reader = FakeReader()
         val result = async(start = CoroutineStart.UNDISPATCHED) {
             runHistorySync(
@@ -125,7 +126,9 @@ class HistorySyncFlowTest {
         assertEquals(listOf(HistorySyncRead.DEVICE_INFO, HistorySyncRead.HISTORY, HistorySyncRead.LATEST_START), reader.started)
         reader.state.value = reader.state.value.copy(
             crankLoading = false,
-            crankFailureDetail = "E6: Keine Antwort (0 Byte)",
+            crankFailureDetail = null,
+            crankReceivedBytes = 0,
+            crankStageText = "Keine neue Startkurve",
             crankTest = lastStart,
         )
         assertTrue(result.await())
@@ -133,7 +136,7 @@ class HistorySyncFlowTest {
     }
 
     @Test
-    fun lossOfGattDuringOptionalE6RemainsARealSyncError() = runBlocking {
+    fun lossOfGattDuringOptionalE6PreservesSuccessfulHistorySync() = runBlocking {
         val reader = FakeReader()
         val result = async(start = CoroutineStart.UNDISPATCHED) {
             runHistorySync(
@@ -149,6 +152,43 @@ class HistorySyncFlowTest {
             crankLoading = false, crankFailureDetail = "connection lost",
             connectionGeneration = generation + 1)
         assertTrue(result.await()) // Previously committed E3 remains valid.
+    }
+
+    @Test
+    fun disconnectImmediatelyAfterCommittedHistoryStillCompletesFullSync() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistorySync(HistorySyncScope.ALL_DATA, address, generation, reader,
+                allowMissingLatestStart = true)
+        }
+        reader.completeInfo()
+        yield()
+        reader.completeHistory()
+        // StateFlow may conflate the committed and disconnected states.
+        reader.state.value = reader.state.value.copy(connected = false,
+            connectionGeneration = generation + 1)
+        assertTrue(result.await())
+        assertEquals(listOf(HistorySyncRead.DEVICE_INFO, HistorySyncRead.HISTORY), reader.started)
+        assertEquals(4L, reader.state.value.crankResultRevision)
+    }
+
+    @Test
+    fun disconnectBeforeHistoryCommitOrWithWrongGenerationStillFails() = runBlocking {
+        for (committedOnWrongConnection in listOf(false, true)) {
+            val reader = FakeReader()
+            val result = async(start = CoroutineStart.UNDISPATCHED) {
+                runHistorySync(HistorySyncScope.ALL_DATA, address, generation, reader,
+                    allowMissingLatestStart = true)
+            }
+            reader.completeInfo()
+            yield()
+            if (committedOnWrongConnection) reader.completeHistory()
+            reader.state.value = reader.state.value.copy(connected = false, historyLoading = false,
+                batteryConfigLoading = false, connectionGeneration = generation + 1,
+                historyResultConnectionGeneration = generation + 1)
+            assertFalse(result.await())
+            assertEquals(listOf(HistorySyncRead.DEVICE_INFO, HistorySyncRead.HISTORY), reader.started)
+        }
     }
 
     @Test

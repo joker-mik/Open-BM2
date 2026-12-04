@@ -453,6 +453,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot = state.value
         val availability = historySyncAvailability(snapshot, System.currentTimeMillis())
         if (address == null || !availability.canStart) {
+            // A tap racing with a normal GATT-to-advertising handover is not a failed sync.
+            if (availability.blocker == HistorySyncBlocker.AWAITING_BROADCAST) return
             if (autoHistoryAddress == null) _historyManualSync.value = HistoryManualSyncPhase.ERROR
             return
         }
@@ -600,6 +602,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun advanceAutoHistorySync(snapshot: BatteryMonitorState) {
         val address = autoHistoryAddress ?: return
+        // Once started, the manual reader owns the result (including a disconnect).
+        // Do not cancel it before it can inspect a committed E3 or the optional E6
+        // result. Device selection changes explicitly cancel the session separately.
+        if (autoHistoryManual && autoHistoryReadStarted) return
         if (!snapshot.deviceAddress.equals(address, true)) {
             finishAutoHistorySync(false)
             return

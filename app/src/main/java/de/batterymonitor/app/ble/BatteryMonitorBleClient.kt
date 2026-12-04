@@ -97,6 +97,8 @@ data class BatteryMonitorState(
     val historyLastUpdatedMillis: Long? = null,
     // Advance only after a successful device read is committed, never on a cache reload.
     val historyResultRevision: Long = 0L,
+    // Preserve the source of a committed E3/E7 result across GATT teardown.
+    val historyResultConnectionGeneration: Long? = null,
     val historyFromCache: Boolean = false,
     val crankTest: CrankTestInfo? = null,
     // Identical E6 data may be read again; rawHex is not a completion token.
@@ -719,9 +721,10 @@ class BatteryMonitorBleClient(private val context: Context) {
                 else -> {
                     val bytes = transfer.receivedBytes
                     if (transfer.timeOut(now)) {
-                        // This BM2 may have already handed out its last E6
-                        // curve. A silent or stalled reply is not a user error.
-                        finishCrankWithoutNewData(bytes)
+                        // An already delivered E6 curve may not be sent again.
+                        // Silence is normal; a partial transfer is not a new curve.
+                        if (bytes == 0) finishCrankWithoutNewData(bytes)
+                        else abortCrank("Startkurve unvollständig ($bytes Byte)")
                     } else {
                         scheduleCrankTimeout(transfer)
                     }
@@ -1406,6 +1409,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             historyRawBytes = raw.size,
             historyLastUpdatedMillis = now,
             historyResultRevision = _state.value.historyResultRevision + 1,
+            historyResultConnectionGeneration = _state.value.connectionGeneration,
             historyFromCache = false,
             statusText = status,
         )
@@ -1447,6 +1451,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             historyLoading = false,
             historyLastUpdatedMillis = now,
             historyResultRevision = _state.value.historyResultRevision + 1,
+            historyResultConnectionGeneration = _state.value.connectionGeneration,
             statusText = "Keine History-Punkte im BM2 · lokale History bleibt erhalten",
         )
     }

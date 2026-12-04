@@ -71,8 +71,11 @@ internal suspend fun runHistoryReads(
         val successful = when (read) {
             HistorySyncRead.DEVICE_INFO -> finished.sameConnection() &&
                 finished.firmwareFresh && finished.firmware != null && finished.firmwareError == null
-            HistorySyncRead.HISTORY -> finished.sameConnection() &&
-                finished.historyResultRevision > before.historyResultRevision
+            // A committed history result is still valid if GATT closes before
+            // StateFlow resumes the collector. Reject old or other-session data.
+            HistorySyncRead.HISTORY -> finished.deviceAddress.equals(address, ignoreCase = true) &&
+                finished.historyResultRevision > before.historyResultRevision &&
+                finished.historyResultConnectionGeneration == expectedGeneration
             HistorySyncRead.LATEST_START -> freshCrankFromThisConnection &&
                 (!finished.crankLoading || !finished.connected)
         }

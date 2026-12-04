@@ -569,7 +569,7 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
             fontWeight = FontWeight.Bold,
             color = status?.let(::statusColor) ?: Color.LightGray,
         )
-        Text("${tr("BM2-Startwert (Broadcast)", "BM2 saved start (broadcast)")}: $lastCrankText", fontSize = 15.sp)
+        Text("${tr("BM2-Startwert", "BM2 saved start")}: $lastCrankText", fontSize = 15.sp)
         broadcastStart?.let {
             Text(
                 "${tr("Broadcast empfangen", "Broadcast received")}: ${formatDate(it.receivedAtMillis)} · " +

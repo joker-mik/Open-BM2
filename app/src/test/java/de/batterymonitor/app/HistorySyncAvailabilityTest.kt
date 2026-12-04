@@ -40,6 +40,30 @@ class HistorySyncAvailabilityTest {
         assertEquals(HistorySyncConnectionAction.WAIT_FOR_CONNECTION, pending.connectionAction)
     }
 
+    @Test fun closedGattWaitsForFreshAdvertisingWithoutAnOutOfRangeWarning() {
+        val closing = nearby.copy(disconnectedAtByAddress = mapOf(address to now))
+        val awaiting = closing.historySyncAvailability(address.lowercase(), now)
+        assertFalse(awaiting.canStart)
+        assertEquals(HistorySyncBlocker.AWAITING_BROADCAST, awaiting.blocker)
+        assertEquals(HistorySyncBlocker.AWAITING_BROADCAST,
+            closing.historySyncAvailability(address, now + HISTORY_BROADCAST_HANDOVER_MS - 1).blocker)
+        val advertisingAgain = closing.copy(advertisementReceivedAtMillis = now + 1L)
+            .historySyncAvailability(address, now + 1L)
+        assertTrue(advertisingAgain.canStart)
+        assertEquals(HistorySyncConnectionAction.CONNECT, advertisingAgain.connectionAction)
+        assertEquals(HistorySyncBlocker.OUT_OF_RANGE,
+            closing.historySyncAvailability(address, now + HISTORY_BROADCAST_HANDOVER_MS).blocker)
+    }
+
+    @Test fun handoverDoesNotHideBluetoothProblemsOrApplyToOtherDevices() {
+        val closing = nearby.copy(disconnectedAtByAddress = mapOf(address to now))
+        assertEquals(HistorySyncBlocker.BLUETOOTH_UNAVAILABLE,
+            closing.copy(bluetoothAvailable = false).historySyncAvailability(address, now).blocker)
+        assertEquals(HistorySyncBlocker.OUT_OF_RANGE,
+            closing.historySyncAvailability("AA:BB:CC:DD:EE:02", now).blocker)
+        assertTrue(closing.copy(connected = true).historySyncAvailability(address, now).canStart)
+    }
+
     @Test fun activeLocalOrBackgroundSessionBlocksAnotherRequest() {
         val active = nearby.historySyncAvailability(address, now, sessionActive = true)
         assertFalse(active.canStart)

@@ -87,7 +87,7 @@ internal fun HistorySyncControl(
                 HistoryManualSyncPhase.ERROR -> {
                     Text(
                         tr("Synchronisierung fehlgeschlagen. ", "Sync failed. ") +
-                            (blockerMessage ?: tr(
+                            (blockerMessage?.takeUnless { availability.blocker == HistorySyncBlocker.AWAITING_BROADCAST } ?: tr(
                                 "Bitte BM2 und Bluetooth-Verbindung prüfen und erneut versuchen.",
                                 "Check the BM2 and Bluetooth connection, then try again.",
                             )),
@@ -125,6 +125,7 @@ private fun historySyncBlockerMessage(blocker: HistorySyncBlocker, german: Boole
         HistorySyncBlocker.SYNC_ACTIVE -> tr("Eine Synchronisierung läuft bereits.", "A sync is already running.")
         HistorySyncBlocker.DEVICE_BUSY -> tr("Eine andere Geräteaktion läuft. Bitte kurz warten.", "Another device operation is running. Please wait.")
         HistorySyncBlocker.OTHER_DEVICE -> tr("Ein anderes Gerät ist verbunden oder verbindet sich. Bitte zuerst trennen.", "Another device is connected or connecting. Disconnect it first.")
+        HistorySyncBlocker.AWAITING_BROADCAST -> tr("Warte auf neues BM2-Signal …", "Waiting for a new BM2 signal …")
         HistorySyncBlocker.OUT_OF_RANGE -> tr("BM2 nicht in Reichweite. Bitte näher an das ausgewählte Gerät gehen.", "BM2 out of range. Move closer to the selected device.")
     }
 }

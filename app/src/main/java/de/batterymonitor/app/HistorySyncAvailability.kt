@@ -1,6 +1,12 @@
 package de.batterymonitor.app
 
 import de.batterymonitor.app.ble.BatteryMonitorState
+import de.batterymonitor.app.ble.hasRecentAdvertisement
+import java.util.Locale
+
+// Allow advertising to resume after a previously ready GATT connection closes.
+// This is an app-side grace period, not a claimed firmware timing guarantee.
+internal const val HISTORY_BROADCAST_HANDOVER_MS = 10_000L
 
 internal enum class HistorySyncScope {
     HISTORY_ONLY,
@@ -15,6 +21,7 @@ internal enum class HistorySyncBlocker {
     SYNC_ACTIVE,
     DEVICE_BUSY,
     OTHER_DEVICE,
+    AWAITING_BROADCAST,
     OUT_OF_RANGE,
 }
 
@@ -45,6 +52,21 @@ internal fun BatteryMonitorState.historySyncAvailability(
     }
     if (blocker != HistorySyncBlocker.NONE) {
         return HistorySyncAvailability(blocker, HistorySyncConnectionAction.UNAVAILABLE)
+    }
+    if (!connected && !connecting && address != null) {
+        val disconnectedAt = disconnectedAtByAddress[address.uppercase(Locale.ROOT)]
+        val freshAfterDisconnect = disconnectedAt != null &&
+            (advertisementReceivedAtMillis ?: 0L) >= disconnectedAt &&
+            hasRecentAdvertisement(address, nowMillis)
+        if (disconnectedAt != null &&
+            nowMillis - disconnectedAt in 0L until HISTORY_BROADCAST_HANDOVER_MS &&
+            !freshAfterDisconnect
+        ) {
+            // Do not reconnect on a cached pre-GATT advertisement or tell the
+            // user to move closer before the BM2 has had time to advertise again.
+            return HistorySyncAvailability(HistorySyncBlocker.AWAITING_BROADCAST,
+                HistorySyncConnectionAction.UNAVAILABLE)
+        }
     }
     val action = historySyncConnectionAction(address, nowMillis)
     return HistorySyncAvailability(
