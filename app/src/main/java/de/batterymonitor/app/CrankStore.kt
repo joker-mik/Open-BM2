@@ -67,7 +67,9 @@ internal object CrankStore {
                 .put("curveMinimum", value.curveMinimum?.toDouble() ?: JSONObject.NULL)
                 .put("rawHex", value.rawHex))
         }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(ITEMS, array.toString()).commit()
+        check(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(ITEMS, array.toString()).commit()) {
+            "Crank history could not be persisted"
+        }
         val shared = context.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)
         val time = System.currentTimeMillis()
         shared.edit().putLong(BackgroundScanReceiver.KEY_CRANK_HISTORY_REVISION,

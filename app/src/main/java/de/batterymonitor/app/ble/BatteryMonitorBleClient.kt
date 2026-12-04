@@ -24,6 +24,8 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import de.batterymonitor.app.HistoryStore
+import de.batterymonitor.app.CrankStore
+import de.batterymonitor.app.background.CrankAutoReadPreferences
 import de.batterymonitor.app.background.ChargeAlarmLog
 import de.batterymonitor.app.background.BackgroundAlertEvaluator
 import de.batterymonitor.app.background.ChargingActivityWindow
@@ -154,6 +156,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var crankTransfer: CrankTransfer? = null
     private val crankMode: Boolean get() = crankTransfer != null
     private var crankTimeout: Runnable? = null
+    private var crankPendingRevision: Long? = null
     private var crankForHistoryEnrichment = false
     private var historyStatusBeforeCrankEnrichment: String? = null
     private var socCurvePart1: ByteArray? = null
@@ -692,6 +695,8 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     fun readCrankTest(enrichHistory: Boolean = false): Boolean {
         if (!canStartOperation()) return false
+        val address = _state.value.deviceAddress ?: return false
+        crankPendingRevision = CrankAutoReadPreferences.beginRead(context, address)
         crankForHistoryEnrichment = enrichHistory
         historyStatusBeforeCrankEnrichment = if (enrichHistory) _state.value.statusText else null
         // Timestamp immediately before the write, without an intervening state
@@ -740,6 +745,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         crankTimeout = null
         crankTransfer?.cancel()
         crankTransfer = null
+        crankPendingRevision = null
     }
 
     /**
@@ -1255,17 +1261,27 @@ class BatteryMonitorBleClient(private val context: Context) {
         val enrichment = crankForHistoryEnrichment
         val previousHistoryStatus = historyStatusBeforeCrankEnrichment
         val receivedBytes = transfer.receivedBytes
+        val address = _state.value.deviceAddress ?: run {
+            abortCrank("Startkurve konnte keinem Gerät zugeordnet werden")
+            return
+        }
+        // E6 can be consumed only once. Persist before publishing the result or
+        // acknowledging the queue, even if GATT closes before collectors resume.
+        if (runCatching { CrankStore.save(context, address, parsed) }.isFailure) {
+            abortCrank("Startkurve konnte lokal nicht gespeichert werden")
+            return
+        }
+        CrankAutoReadPreferences.completeRead(context, address, crankPendingRevision)
         clearCrankTransfer()
         crankForHistoryEnrichment = false
         historyStatusBeforeCrankEnrichment = null
 
         val age = Bm2Protocol.estimatedCrankAgeSeconds(parsed.block, _state.value.live)
-        val address = _state.value.deviceAddress
         val crankRaw = (parsed.crankVoltage * 100f).roundToInt()
         val currentHistoryConfirmsStart = _state.value.history.any {
             it.eventType == 2 && it.secondaryRaw == crankRaw
         }
-        val enrichedHistory = address?.takeIf {
+        val enrichedHistory = address.takeIf {
             enrichment && currentHistoryConfirmsStart && historyStore.latestStartNeedsRating(it)
         }?.let {
             runCatching {
@@ -1297,6 +1313,13 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     /** No new E6 packets is an empty result, not a failed sync or lost cache. */
     private fun finishCrankWithoutNewData(receivedBytes: Int) {
+        // Silence on a still-connected accepted request is a normal empty result.
+        // A disconnect or partial reply instead leaves the pending observation intact.
+        if (receivedBytes == 0 && _state.value.connected) {
+            _state.value.deviceAddress?.let {
+                CrankAutoReadPreferences.completeRead(context, it, crankPendingRevision)
+            }
+        }
         val previousHistoryStatus = historyStatusBeforeCrankEnrichment
         val enrichment = crankForHistoryEnrichment
         clearCrankTransfer()
@@ -1326,9 +1349,10 @@ class BatteryMonitorBleClient(private val context: Context) {
         )
     }
 
-    private fun requestLatestStartDetailsForHistory() {
+    private fun requestLatestStartDetailsForHistory(latestStart: StoredHistoryPoint? = null) {
         val address = _state.value.deviceAddress ?: return
-        if (historyStore.latestStartNeedsRating(address)) readCrankTest(enrichHistory = true)
+        latestStart?.let { CrankAutoReadPreferences.observeHistoryStart(context, address, it) }
+        if (CrankAutoReadPreferences.isPending(context, address)) readCrankTest(enrichHistory = true)
     }
 
     private fun requestHistory(count: Int) {
@@ -1413,12 +1437,16 @@ class BatteryMonitorBleClient(private val context: Context) {
             historyFromCache = false,
             statusText = status,
         )
-        if (includeStartDetails && parsed.samples.any { it.eventType == 2 }) {
-            requestLatestStartDetailsForHistory()
+        if (includeStartDetails) {
+            val latestStart = merge.points.lastOrNull {
+                it.generation == merge.generation && it.eventType == 2
+            }.takeIf { parsed.samples.any { sample -> sample.eventType == 2 } }
+            requestLatestStartDetailsForHistory(latestStart)
         }
     }
 
     private fun recordEmptyHistorySync(deviceCount: Int) {
+        val includeStartDetails = enrichHistoryStartDetails
         historyRequestStartedElapsedNanos = null
         historyRequestConnectionGeneration = null
         enrichHistoryStartDetails = true
@@ -1454,6 +1482,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             historyResultConnectionGeneration = _state.value.connectionGeneration,
             statusText = "Keine History-Punkte im BM2 · lokale History bleibt erhalten",
         )
+        if (includeStartDetails) requestLatestStartDetailsForHistory()
     }
 
     private fun abortHistory(message: String) {

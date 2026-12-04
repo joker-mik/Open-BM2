@@ -59,7 +59,7 @@ class BackgroundScanReceiver : BroadcastReceiver() {
             // the selected monitor. A delayed batch must not raise a fresh alarm.
             if (!address.equals(preferred, ignoreCase = true) || now - observedAt > MAX_ALERT_DELAY_MS) continue
             if (ParkingLocation.observe(context, address, adv.status, observedAt)) parkedAt = observedAt
-            CrankAutoReadPreferences.observe(context, address, adv.status, observedAt)
+            CrankAutoReadPreferences.observe(context, address, adv, observedAt)
             // The existing passive broadcast/alert path remains active in every
             // mode. Auto GATT is exclusively for the selected device and only
             // from fresh, ordered observations; foreground UI owns its own path.
@@ -72,20 +72,19 @@ class BackgroundScanReceiver : BroadcastReceiver() {
                 if (adv.status == 4 && lastProbe != 0L) prefs.edit().remove("background_alarm_attempt").apply()
                 val probe = shouldProbeInBackground(NotificationSettings.load(context).insufficientChargingEnabled,
                     adv.status, lastProbe, now)
-                if (!HistoryAutoSyncService.alarmOnlyPending && reason != null && !ChargingProbeJob.pending(context) && HistorySyncPreferences.tryAcquire(context, address, now)) {
+                val crankActive = CrankAutoReadPreferences.isActive(context, address)
+                if (!crankActive && !HistoryAutoSyncService.alarmOnlyPending && reason != null && !ChargingProbeJob.pending(context) && HistorySyncPreferences.tryAcquire(context, address, now)) {
                     if (probe) prefs.edit().putLong("background_alarm_attempt", now).apply()
                     HistoryAutoSyncService.start(context, address, probe = probe)
-                } else if (probe && !HistoryAutoSyncService.alarmOnlyPending && !HistorySyncPreferences.isActive(context, address)) {
+                } else if (!crankActive && probe && !HistoryAutoSyncService.alarmOnlyPending && !HistorySyncPreferences.isActive(context, address)) {
                     prefs.edit().putLong("background_alarm_attempt", now).apply()
                     if (Build.VERSION.SDK_INT >= 31) ChargingProbeJob.schedule(context, address)
                     else HistoryAutoSyncService.start(context, address, probe = true, history = false)
                 }
-                if (reason == null && !probe && !HistorySyncPreferences.isActive(context, address) &&
-                    !HistoryAutoSyncService.alarmOnlyPending &&
-                    CrankAutoReadPreferences.isPending(context, address) &&
-                    CrankAutoReadPreferences.markAttemptStarted(context, address)) {
-                    if (!HistoryAutoSyncService.start(context, address, history = false, crankOnly = true))
-                        CrankAutoReadPreferences.restorePending(context, address)
+                if (!crankActive && reason == null && !probe && !HistorySyncPreferences.isActive(context, address) &&
+                    !HistoryAutoSyncService.alarmOnlyPending && !ChargingProbeJob.pending(context) &&
+                    CrankAutoReadPreferences.isPending(context, address)) {
+                    HistoryAutoSyncService.start(context, address, history = false, crankOnly = true)
                 }
             }
             BackgroundAlertEvaluator.evaluate(context, adv.voltage, adv.soc, adv.status, adv.savedCrankVoltage, adv.crankStatus, observedAt)
