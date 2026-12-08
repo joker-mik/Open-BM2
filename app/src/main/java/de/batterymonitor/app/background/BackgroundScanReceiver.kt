@@ -1,6 +1,7 @@
 package de.batterymonitor.app.background
 
 import de.batterymonitor.app.ParkingLocation
+import de.batterymonitor.app.toGattOpenReason
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanResult
 import android.content.BroadcastReceiver
@@ -75,7 +76,7 @@ class BackgroundScanReceiver : BroadcastReceiver() {
                 val crankActive = CrankAutoReadPreferences.isActive(context, address)
                 if (!crankActive && !HistoryAutoSyncService.alarmOnlyPending && reason != null && !ChargingProbeJob.pending(context) && HistorySyncPreferences.tryAcquire(context, address, now)) {
                     if (probe) prefs.edit().putLong("background_alarm_attempt", now).apply()
-                    HistoryAutoSyncService.start(context, address, probe = probe)
+                    HistoryAutoSyncService.start(context, address, probe = probe, historyReason = reason.toGattOpenReason())
                 } else if (!crankActive && probe && !HistoryAutoSyncService.alarmOnlyPending && !HistorySyncPreferences.isActive(context, address)) {
                     prefs.edit().putLong("background_alarm_attempt", now).apply()
                     if (Build.VERSION.SDK_INT >= 31) ChargingProbeJob.schedule(context, address)

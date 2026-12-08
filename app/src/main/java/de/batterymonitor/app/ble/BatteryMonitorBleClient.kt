@@ -24,6 +24,9 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import de.batterymonitor.app.HistoryStore
+import de.batterymonitor.app.GattOpenCause
+import de.batterymonitor.app.GattOpenReason
+import de.batterymonitor.app.GattOpenLog
 import de.batterymonitor.app.CrankStore
 import de.batterymonitor.app.background.CrankAutoReadPreferences
 import de.batterymonitor.app.background.ChargeAlarmLog
@@ -409,11 +412,11 @@ class BatteryMonitorBleClient(private val context: Context) {
             deviceAddress = device.address,
             statusText = "Ermittle Gerätetyp …",
         )
-        openGatt(device.device)
+        openGatt(device.device, GattOpenCause(GattOpenReason.DEVICE_IDENTIFICATION))
     }
 
     @SuppressLint("MissingPermission")
-    fun connect(device: ScanDevice) {
+    fun connect(device: ScanDevice, cause: GattOpenCause = GattOpenCause(GattOpenReason.MANUAL)) {
         refreshBluetoothAvailability()
         if (!_state.value.blePermissionGranted || !_state.value.bluetoothAvailable) return
         if ((_state.value.connected || _state.value.connecting) && _state.value.deviceAddress.equals(device.address, true)) return
@@ -444,16 +447,16 @@ class BatteryMonitorBleClient(private val context: Context) {
         )
         loadCachedDeviceData(device.address)
         loadPersistentHistory(device.address)
-        openGatt(device.device)
+        openGatt(device.device, cause)
     }
 
     @SuppressLint("MissingPermission")
-    fun connectAddress(address: String, name: String) {
+    fun connectAddress(address: String, name: String, cause: GattOpenCause = GattOpenCause(GattOpenReason.MANUAL)) {
         val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: run {
             _state.value = _state.value.copy(statusText = "Gespeichertes Gerät ist nicht verfügbar")
             return
         }
-        connect(ScanDevice(name, address, device))
+        connect(ScanDevice(name, address, device), cause)
     }
 
     fun selectPassiveDevice(address: String, name: String, adv: ReAdvertisement? = null, receivedAtMillis: Long? = null) {
@@ -755,7 +758,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             return
         }
         val alreadyConnected = current.connected || current.connecting
-        if (!alreadyConnected) connectAddress(address, name ?: "Battery Monitor")
+        if (!alreadyConnected) connectAddress(address, name ?: "Battery Monitor", GattOpenCause(GattOpenReason.CHARGE_TEST))
         val next = _state.value
         if (!next.connected && !next.connecting) {
             _state.value = next.copy(chargeError = "Die Verbindung konnte nicht gestartet werden.")
@@ -910,7 +913,8 @@ class BatteryMonitorBleClient(private val context: Context) {
         (allowChargeSession || !_state.value.chargeSessionActive)
 
     @SuppressLint("MissingPermission")
-    private fun openGatt(device: BluetoothDevice) {
+    private fun openGatt(device: BluetoothDevice, cause: GattOpenCause) {
+        gattOpenCause = cause
         sessionId = UUID.randomUUID().toString().take(8)
         connectedSince = null
         logGatt("Verbindungsversuch gestartet")
@@ -936,6 +940,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             val observedAt = System.currentTimeMillis()
+            val observedElapsed = SystemClock.elapsedRealtime()
             dispatchGatt(g) {
                 // closeGatt clears the active transport before deliberate disconnects.
                 if (newState == BluetoothProfile.STATE_DISCONNECTED && _state.value.connected &&
@@ -949,7 +954,9 @@ class BatteryMonitorBleClient(private val context: Context) {
                 when {
                     status != BluetoothGatt.GATT_SUCCESS -> failConnection("Verbindungsfehler ($status)")
                     newState == BluetoothProfile.STATE_CONNECTED -> {
-                        connectedSince = SystemClock.elapsedRealtime()
+                        // Only the first successful connected callback for this transport.
+                        if (connectedSince == null) GattOpenLog.record(gattOpenCause, observedAt, observedElapsed)
+                        connectedSince = observedElapsed
                         logGatt("GATT verbunden")
                         _state.value = _state.value.copy(connecting = true, lastSeenAtMillis = System.currentTimeMillis(), statusText = "Verbunden, lese Dienste …")
                         if (!runCatching { g.discoverServices() }.getOrDefault(false)) failConnection("Service Discovery konnte nicht gestartet werden")
@@ -1728,6 +1735,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     @SuppressLint("MissingPermission")
     private var sessionId = ""
     private var connectedSince: Long? = null
+    private var gattOpenCause = GattOpenCause(GattOpenReason.MANUAL)
 
     private fun logGatt(event: String, detail: String = "") {
         _state.value.deviceAddress?.let { address ->

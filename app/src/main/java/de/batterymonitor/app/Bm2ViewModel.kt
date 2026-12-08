@@ -291,7 +291,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     fun connect(device: ScanDevice, rememberDevice: Boolean = true) {
         if (rememberDevice) savePreferredDevice(device.address, device.name)
-        client.connect(device)
+        client.connect(device, GattOpenCause(GattOpenReason.MANUAL))
     }
 
     fun selectDevice(device: ScanDevice) {
@@ -339,13 +339,13 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun connectPreferred() {
         if (historySessionInProgress()) return
         cancelAlarmProbe()
-        connectSelectedDevice()
+        connectSelectedDevice(GattOpenReason.MANUAL)
     }
 
-    private fun connectSelectedDevice() {
+    private fun connectSelectedDevice(reason: GattOpenReason) {
         val address = preferredAddress ?: return
         if ((state.value.connected || state.value.connecting) && state.value.deviceAddress.equals(address, ignoreCase = true)) return
-        client.connectAddress(address, preferredBluetoothName ?: preferredDisplayName)
+        client.connectAddress(address, preferredBluetoothName ?: preferredDisplayName, GattOpenCause(reason))
     }
 
     fun disconnect() {
@@ -491,7 +491,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             ChargeAlarmLog.record(getApplication(), address, "Prüfung", waitReason)
             return
         }
-        connectSelectedDevice()
+        connectSelectedDevice(GattOpenReason.CHARGING_CHECK)
         startAlarmProbe(address)
     }
 
@@ -540,7 +540,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             HistorySyncConnectionAction.READ
         } else HistorySyncConnectionAction.CONNECT
         if (!HistorySyncPreferences.tryAcquire(getApplication(), address)) return
-        beginHistorySession(address, snapshot, connectionAction, manual = false)
+        beginHistorySession(address, snapshot, connectionAction, manual = false, autoReason = reason.toGattOpenReason())
     }
 
     private fun beginHistorySession(
@@ -549,6 +549,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         connectionAction: HistorySyncConnectionAction,
         manual: Boolean,
         manualScope: HistorySyncScope? = null,
+        autoReason: GattOpenReason = GattOpenReason.HISTORY_AUTOMATIC,
     ) {
         val session = ++historySessionGeneration
         _historySyncSessionActive.value = true
@@ -578,7 +579,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             HistorySyncConnectionAction.READ -> advanceAutoHistorySync(snapshot)
             HistorySyncConnectionAction.WAIT_FOR_CONNECTION -> Unit
             HistorySyncConnectionAction.CONNECT -> {
-                connectSelectedDevice()
+                val reason = if (!manual) autoReason else if (manualScope == HistorySyncScope.ALL_DATA)
+                    GattOpenReason.ALL_DATA_MANUAL else GattOpenReason.HISTORY_MANUAL
+                connectSelectedDevice(reason)
                 autoHistoryConnectionGeneration = state.value.connectionGeneration.takeIf {
                     state.value.deviceAddress.equals(address, true) && (state.value.connected || state.value.connecting)
                 }
@@ -828,7 +831,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         if (!availability.canStart) return false
         cancelAlarmProbe()
         _crankReadPhase.value = if (before.connected) CrankReadPhase.READING else CrankReadPhase.CONNECTING
-        if (availability.connectionAction == HistorySyncConnectionAction.CONNECT) connectSelectedDevice()
+        if (availability.connectionAction == HistorySyncConnectionAction.CONNECT)
+            connectSelectedDevice(GattOpenReason.CRANK_READ)
         val pending = state.value
         val generation = pending.connectionGeneration
         if (!pending.deviceAddress.equals(address, true)) return false
@@ -927,7 +931,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         if (state.value.connected || state.value.connecting) return
         settingsConnectionAttempted = true
         settingsConnectionOwned = true
-        connectPreferred()
+        cancelAlarmProbe()
+        connectSelectedDevice(if (settingsPage == SettingsPage.DEVICE_INFO)
+            GattOpenReason.DEVICE_INFO else GattOpenReason.BATTERY_SETTINGS)
     }
 
     private fun refreshSettingsIfNeeded(snapshot: BatteryMonitorState) {

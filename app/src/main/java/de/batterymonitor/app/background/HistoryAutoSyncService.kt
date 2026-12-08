@@ -11,6 +11,8 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import de.batterymonitor.app.GattOpenCause
+import de.batterymonitor.app.GattOpenReason
 import de.batterymonitor.app.ble.BatteryMonitorBleClient
 import de.batterymonitor.app.ble.BatteryMonitorState
 import kotlinx.coroutines.CoroutineScope
@@ -102,7 +104,15 @@ class HistoryAutoSyncService : Service() {
                 client = ble
                 val preferredName = getSharedPreferences("batterymonitor_user", MODE_PRIVATE)
                     .getString("preferred_device_bt_name", "Battery Monitor") ?: "Battery Monitor"
-                ble.connectAddress(address, preferredName)
+                val reason = when {
+                    history -> GattOpenReason.entries.firstOrNull {
+                        it.name == intent?.getStringExtra(EXTRA_HISTORY_REASON)
+                    } ?: GattOpenReason.HISTORY_AUTOMATIC
+                    crankOnly -> GattOpenReason.CRANK_READ
+                    else -> GattOpenReason.CHARGING_CHECK
+                }
+                ble.connectAddress(address, preferredName,
+                    GattOpenCause(reason, background = true, alsoChargingCheck = history && probe))
                 val connected = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
                     ble.state.first { s ->
                         s.connected || (!s.connecting && !s.connected)
@@ -212,6 +222,7 @@ class HistoryAutoSyncService : Service() {
     companion object {
         internal var alarmOnlyPending = false
         private const val EXTRA_PROBE = "check_charging"
+        private const val EXTRA_HISTORY_REASON = "history_gatt_reason"
         private const val EXTRA_CRANK_RESERVATION = "crank_reservation"
         private const val ACTION_PROBE = "de.batterymonitor.app.CHECK_CHARGING"
         const val ACTION_SYNC = "de.batterymonitor.app.AUTO_HISTORY_SYNC"
@@ -230,7 +241,7 @@ class HistoryAutoSyncService : Service() {
          * The receiver handles that denial without claiming a successful sync.
          */
         fun start(context: Context, address: String, probe: Boolean = false, history: Boolean = true,
-                  crankOnly: Boolean = false): Boolean {
+                  crankOnly: Boolean = false, historyReason: GattOpenReason? = null): Boolean {
             val reservation = if (crankOnly) {
                 CrankAutoReadPreferences.reserve(context, address) ?: return false
             } else null
@@ -241,6 +252,7 @@ class HistoryAutoSyncService : Service() {
                 .setAction(if (crankOnly) ACTION_CRANK else if (history) ACTION_SYNC else ACTION_PROBE)
                 .putExtra(EXTRA_PROBE, probe)
                 .putExtra(EXTRA_ADDRESS, address)
+                .putExtra(EXTRA_HISTORY_REASON, historyReason?.name)
             if (reservation != null) command.putExtra(EXTRA_CRANK_RESERVATION, reservation)
             androidx.core.content.ContextCompat.startForegroundService(context, command)
             true
