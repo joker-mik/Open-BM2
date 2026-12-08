@@ -105,7 +105,7 @@ internal fun NotificationSettingsScreen(pad: PaddingValues, german: Boolean) {
                 checked = config.insufficientChargingEnabled,
                 onChecked = { save(config.copy(insufficientChargingEnabled = it)) },
             ) {
-                Text(tr("Warnung, wenn der BM2 über die Verbindung mindestens 30 Sekunden lang Aktivität meldet, ohne Ladung zu erkennen.", "Alerts when live readings from the BM2 indicate activity without charging for at least 30 seconds."), color = Color.LightGray)
+                Text(tr("Einmalige Prüfung 30 Sekunden nach erkanntem Ladeende. Warnung nur, wenn der BM2 dann weiterhin keine Ladung und Aktivitätsflag 1 meldet.", "One check 30 seconds after detected charging ends. Alerts only if the BM2 still reports no charging and activity flag 1."), color = Color.LightGray)
 
             }
         }

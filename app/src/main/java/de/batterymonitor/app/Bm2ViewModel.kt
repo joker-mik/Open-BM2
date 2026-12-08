@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import de.batterymonitor.app.background.BackgroundAlertEvaluator
 import de.batterymonitor.app.background.ChargeAlarmLog
 import de.batterymonitor.app.background.awaitChargingProbe
+import de.batterymonitor.app.background.ChargingLossPreferences
 import de.batterymonitor.app.background.NotificationSettings
 import de.batterymonitor.app.background.BackgroundBleMonitor
 import de.batterymonitor.app.background.BackgroundScanReceiver
@@ -89,10 +90,6 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private var autoHistoryTimer: Job? = null
     private var autoHistoryFinish: Job? = null
     private var alarmProbe: Job? = null
-    private var lastProbeAddress: String? = null
-    private var nextProbeAt = 0L
-    private var passiveReadQuietAddress: String? = null
-    private var passiveReadQuietUntil = 0L
     private var crankScreenOpen = false
     private var crankReadJob: Job? = null
     private var crankReadAddress: String? = null
@@ -231,10 +228,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     val advAddress = requireNotNull(s.advertisementAddress)
                     CrankAutoReadPreferences.observe(getApplication(), advAddress, adv,
                         s.advertisementReceivedAtMillis)
+                    ChargingLossPreferences.observe(application, advAddress, adv.status, s.advertisementReceivedAtMillis)
                     considerAutoHistorySync(s, advAddress, adv.status, s.advertisementReceivedAtMillis)
                     maybeStartAutomaticCrankRead()
                     if (isRecentMeasurement(s.advertisementReceivedAtMillis)) {
-                        considerAlarmProbe(requireNotNull(s.advertisementAddress), adv.status)
+                        considerAlarmProbe(advAddress)
                         BackgroundAlertEvaluator.evaluateBroadcast(
                             context = application,
                             voltage = adv.voltage,
@@ -381,7 +379,6 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         uiVisible = false
         cancelCrankRead()
         cancelAlarmProbe()
-        nextProbeAt = 0L
         if (autoHistoryAddress != null) finishAutoHistorySync(successful = false)
         BackgroundBleMonitor.setUiVisible(getApplication(), false)
         cancelBatterySave()
@@ -464,12 +461,8 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         alarmProbe = null
     }
 
-    private fun considerAlarmProbe(address: String, status: Int) {
-        if (status == 4) {
-            nextProbeAt = 0L
-            ChargeAlarmLog.record(getApplication(), address, "Prüfung", "Laden erkannt")
-            return
-        }
+    private fun considerAlarmProbe(address: String) {
+        if (!ChargingLossPreferences.canOpenGatt(getApplication(), address)) return
         val s = state.value
         val waitReason = when {
             !uiVisible -> "App im Hintergrund"
@@ -483,31 +476,28 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             historySessionInProgress() -> "History-Abruf"
             alarmProbe?.isActive == true -> "Prüfung läuft"
             !NotificationSettings.load(getApplication()).insufficientChargingEnabled -> "Alarm ausgeschaltet"
-            address.equals(passiveReadQuietAddress, true) && SystemClock.elapsedRealtime() < passiveReadQuietUntil -> "Pause nach Datenabruf"
-            address.equals(lastProbeAddress, true) && SystemClock.elapsedRealtime() < nextProbeAt -> "Wiederholpause"
             else -> null
         }
         if (waitReason != null) {
             ChargeAlarmLog.record(getApplication(), address, "Prüfung", waitReason)
             return
         }
+        val startedAt = ChargingLossPreferences.claim(getApplication(), address) ?: return
         connectSelectedDevice(GattOpenReason.CHARGING_CHECK)
-        startAlarmProbe(address)
+        startAlarmProbe(address, startedAt)
     }
 
-    /** Keep a foreground GATT session through the first live reading and any pending alarm window. */
-    private fun startAlarmProbe(address: String) {
+    /** A single fresh F5 after the passive 30-second delay resolves the check. */
+    private fun startAlarmProbe(address: String, startedAt: Long) {
         cancelAlarmProbe()
         ChargeAlarmLog.record(getApplication(), address, "Prüfung", "GATT-Prüfung gestartet")
-        lastProbeAddress = address
-        nextProbeAt = SystemClock.elapsedRealtime() + 120_000L
         alarmProbe = viewModelScope.launch {
             val connected = kotlinx.coroutines.withTimeoutOrNull(25_000L) {
                 state.first { it.connected || !it.connecting }
             }
             if (connected?.connected == true && connected.deviceAddress.equals(address, true)) {
                 ChargeAlarmLog.record(getApplication(), address, "Prüfung", "GATT verbunden", "Generation ${connected.connectionGeneration}")
-                val endReason = awaitChargingProbe(state, address, connected.connectionGeneration)
+                val endReason = awaitChargingProbe(state, address, connected.connectionGeneration, startedAt)
                 ChargeAlarmLog.record(getApplication(), address, "Prüfende", endReason)
             } else {
                 ChargeAlarmLog.record(getApplication(), address, "Prüfende", "GATT nicht aufgebaut", state.value.statusText)
@@ -720,10 +710,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private fun releasePassiveConnection(address: String, generation: Long, keepSettings: Boolean = true) {
         val snapshot = state.value
         if (!snapshot.deviceAddress.equals(address, true) || snapshot.connectionGeneration != generation) return
-        // A user data read must not turn into a separate 30-75 second alarm
-        // observation, nor reconnect immediately on the first new broadcast.
-        passiveReadQuietAddress = address
-        passiveReadQuietUntil = SystemClock.elapsedRealtime() + 120_000L
+        // Release the reader; a separately due charging-loss check can use a fresh broadcast.
         val settingsReadOwnsConnection = settingsPage != SettingsPage.NONE && settingsReadGeneration == generation
         val pendingReadFinished = !snapshot.historyLoading && !snapshot.crankLoading &&
             !snapshot.firmwareLoading && !snapshot.batteryConfigLoading

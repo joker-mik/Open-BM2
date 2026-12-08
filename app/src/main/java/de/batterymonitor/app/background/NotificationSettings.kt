@@ -42,6 +42,9 @@ object NotificationSettings {
     }
 
     fun save(context: Context, config: NotificationConfig) {
+        if (!config.insufficientChargingEnabled) BackgroundScanReceiver.preferredAddress(context)?.let {
+            ChargingLossPreferences.clearPending(context, it)
+        }
         val warning = config.warningSoc.coerceIn(1, 99)
         val critical = config.criticalSoc.coerceIn(1, warning)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()

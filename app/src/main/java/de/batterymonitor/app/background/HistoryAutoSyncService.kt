@@ -60,13 +60,15 @@ class HistoryAutoSyncService : Service() {
         }
         val history = intent?.action == ACTION_SYNC
         val crankOnly = intent?.action == ACTION_CRANK
-        val probe = intent?.getBooleanExtra(EXTRA_PROBE, false) == true && NotificationSettings.load(this).insufficientChargingEnabled
+        val probe = intent?.getBooleanExtra(EXTRA_PROBE, false) == true &&
+            ChargingLossPreferences.canOpenGatt(this, address)
         val selected = getSharedPreferences("batterymonitor_user", MODE_PRIVATE)
             .getString("preferred_device_address", null)
         if (!address.equals(selected, true) ||
             (history && (HistorySyncPreferences.configuration(this).mode == de.batterymonitor.app.HistorySyncMode.NEVER ||
                 !HistorySyncPreferences.isActive(this, address))) ||
-            (!history && !crankOnly && (!probe || BackgroundBleMonitor.isUiVisible())) ||
+            (!history && !crankOnly && (!probe || BackgroundBleMonitor.isUiVisible() ||
+                HistorySyncPreferences.isActive(this, address) || CrankAutoReadPreferences.isActive(this, address))) ||
             (crankOnly && (BackgroundBleMonitor.isUiVisible() ||
                 HistorySyncPreferences.isActive(this, address) ||
                 reservation == null || !CrankAutoReadPreferences.ownsReservation(this, address, reservation)))
@@ -97,6 +99,12 @@ class HistoryAutoSyncService : Service() {
             return START_NOT_STICKY
         }
 
+        val probeStartedAt = if (probe) ChargingLossPreferences.claim(this, address) else null
+        if (!history && !crankOnly && probeStartedAt == null) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         job = scope.launch {
             var success = false
             try {
@@ -112,15 +120,15 @@ class HistoryAutoSyncService : Service() {
                     else -> GattOpenReason.CHARGING_CHECK
                 }
                 ble.connectAddress(address, preferredName,
-                    GattOpenCause(reason, background = true, alsoChargingCheck = history && probe))
+                    GattOpenCause(reason, background = true, alsoChargingCheck = history && probeStartedAt != null))
                 val connected = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
                     ble.state.first { s ->
                         s.connected || (!s.connecting && !s.connected)
                     }
                 }?.connected == true
                 if (probe) ChargeAlarmLog.record(this@HistoryAutoSyncService, address, "Hintergrund", if (connected) "GATT verbunden" else "GATT nicht aufgebaut")
-                val alarmJob = if (probe && connected) launch {
-                    val result = awaitChargingProbe(ble.state, address, ble.state.value.connectionGeneration)
+                val alarmJob = if (probeStartedAt != null && connected) launch {
+                    val result = awaitChargingProbe(ble.state, address, ble.state.value.connectionGeneration, probeStartedAt)
                     ChargeAlarmLog.record(this@HistoryAutoSyncService, address, "Hintergrund-Prüfende", result)
                 } else null
                 if (connected && history) {

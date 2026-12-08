@@ -74,36 +74,28 @@ object BackgroundAlertEvaluator {
         evaluateOverVoltage(context, voltage, cfg, p)
     }
 
-    internal fun evaluateLive(context: Context, address: String, live: LiveData, now: Long, window: ChargingActivityWindow) {
+    @Synchronized
+    internal fun evaluateLive(context: Context, address: String, live: LiveData, now: Long) {
         val cfg = NotificationSettings.load(context)
         val p = BackgroundScanReceiver.devicePreferences(context, address)
         evaluateOverVoltage(context, live.voltage, cfg, p)
-        val insufficient = cfg.insufficientChargingEnabled && live.activityFlag == 1 && live.status != 4
-        val due = window.observe(insufficient, now)
-        val alreadySent = p.getBoolean("activity_bad_notified", false)
-        val outcome = if (!insufficient) {
-            if (p.getBoolean("activity_bad_notified", false)) p.edit().remove("activity_bad_notified").apply()
-            when {
-                !cfg.insufficientChargingEnabled -> ChargingOutcome.OFF
-                live.activityFlag != 1 -> ChargingOutcome.INACTIVE
-                else -> ChargingOutcome.CHARGING
-            }
-        } else if (!due) {
-            ChargingOutcome.TIMING
-        } else if (alreadySent) {
-            ChargingOutcome.ALREADY_SENT
-        } else if (notify(context, 1005, "BM2: Ladespannung ungenügend", String.format(Locale.GERMANY, "%.2f V · Seit mindestens 30 s keine Ladung erkannt", live.voltage))) {
-            p.edit().putBoolean("activity_bad_notified", true).apply()
-            ChargingOutcome.SENT
-        } else {
-            ChargingOutcome.BLOCKED
+        val loss = ChargingLossPreferences.observe(context, address, live.status, now)
+        val elapsed = if (loss.pendingSince > 0L) (now - loss.pendingSince).coerceAtLeast(0L) / 1000 else 0L
+        val outcome = when {
+            !cfg.insufficientChargingEnabled -> ChargingOutcome.OFF
+            live.status == 4 -> ChargingOutcome.CHARGING
+            live.status !in 1..3 || live.activityFlag !in 0..1 -> ChargingOutcome.TIMING
+            loss.pendingSince == 0L -> ChargingOutcome.IDLE
+            now < loss.lastObservedAt || !loss.due(now) -> ChargingOutcome.TIMING
+            !ChargingLossPreferences.consume(context, address, loss.pendingSince) -> ChargingOutcome.IDLE
+            live.activityFlag == 0 -> ChargingOutcome.INACTIVE
+            notify(context, 1005, "BM2: Ladespannung ungenügend", String.format(Locale.GERMANY,
+                "%.2f V · 30 s nach Ladeende weiterhin Aktivitätsflag gesetzt", live.voltage)) -> ChargingOutcome.SENT
+            else -> ChargingOutcome.BLOCKED
         }
-        val previous = latestCheck.value?.takeIf { it.address.equals(address, true) }
-        val elapsed = window.elapsedMillis / 1000
-        val lastWindow = if (previous != null && previous.elapsedSeconds > elapsed) previous.elapsedSeconds else previous?.previousSeconds
-        ChargeAlarmLog.record(context, address, "F5", "$outcome Flag=${live.activityFlag} Status=${live.status} Fenster=${minOf(elapsed, 30L) / 5 * 5}s",
-            String.format(Locale.GERMANY, "%.2f V · Dauer %d s · vorher %s s", live.voltage, elapsed, lastWindow ?: "–"), now)
-        latestCheck.value = ChargingCheck(address, now, live.voltage, live.activityFlag, live.status, elapsed, lastWindow, outcome)
+        ChargeAlarmLog.record(context, address, "F5", "$outcome Flag=${live.activityFlag} Status=${live.status}",
+            "Seit beobachtetem Ladeende: $elapsed s", now)
+        latestCheck.value = ChargingCheck(address, now, live.voltage, live.activityFlag, live.status, elapsed, null, outcome)
     }
 
     private fun evaluateOverVoltage(context: Context, voltage: Float, cfg: NotificationConfig, p: SharedPreferences) {
@@ -146,30 +138,7 @@ internal fun voltageAlarmLevel(status: Int, soc: Int, warningSoc: Int, criticalS
     else -> 0
 }
 
-internal class ChargingActivityWindow {
-    private var since: Long? = null
-    private var last: Long? = null
-
-    val elapsedMillis: Long get() = (last ?: 0L) - (since ?: 0L)
-
-    fun observe(insufficient: Boolean, now: Long): Boolean {
-        if (!insufficient) {
-            reset()
-            return false
-        }
-        val previous = last
-        if (previous == null || now - previous !in 0L..30_000L) since = now
-        last = now
-        return now - requireNotNull(since) >= 30_000L
-    }
-
-    fun reset() {
-        since = null
-        last = null
-    }
-}
-
-internal enum class ChargingOutcome { OFF, INACTIVE, CHARGING, TIMING, SENT, ALREADY_SENT, BLOCKED }
+internal enum class ChargingOutcome { OFF, IDLE, INACTIVE, CHARGING, TIMING, SENT, BLOCKED }
 
 internal data class ChargingCheck(
     val address: String,

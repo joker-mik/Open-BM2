@@ -24,13 +24,14 @@ class ChargingProbeJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         val address = params.extras.getString(ADDRESS) ?: return false
-        val sample = BackgroundScanReceiver.loadSnapshot(this, address)
         if (BackgroundBleMonitor.isUiVisible() || HistorySyncPreferences.isActive(this, address) ||
             !address.equals(BackgroundScanReceiver.preferredAddress(this), true) ||
-            !NotificationSettings.load(this).insufficientChargingEnabled || sample?.advertisement?.status == 4) {
+            CrankAutoReadPreferences.isActive(this, address) ||
+            !ChargingLossPreferences.canOpenGatt(this, address)) {
             ChargeAlarmLog.record(this, address, "Hintergrund-Job", "Prüfung inzwischen überholt")
             return false
         }
+        val startedAt = ChargingLossPreferences.claim(this, address) ?: return false
         task = CoroutineScope(Dispatchers.Main).launch {
             var client: BatteryMonitorBleClient? = null
             try {
@@ -43,7 +44,7 @@ class ChargingProbeJob : JobService() {
                 }
                 val result = if (connected?.connected == true) {
                     ChargeAlarmLog.record(applicationContext, address, "Hintergrund-Job", "GATT verbunden")
-                    awaitChargingProbe(ble.state, address, connected.connectionGeneration)
+                    awaitChargingProbe(ble.state, address, connected.connectionGeneration, startedAt)
                 } else "GATT nicht aufgebaut"
                 ChargeAlarmLog.record(applicationContext, address, "Hintergrund-Prüfende", result)
             } catch (cancelled: CancellationException) {

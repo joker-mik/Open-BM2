@@ -61,6 +61,7 @@ class BackgroundScanReceiver : BroadcastReceiver() {
             if (!address.equals(preferred, ignoreCase = true) || now - observedAt > MAX_ALERT_DELAY_MS) continue
             if (ParkingLocation.observe(context, address, adv.status, observedAt)) parkedAt = observedAt
             CrankAutoReadPreferences.observe(context, address, adv, observedAt)
+            ChargingLossPreferences.observe(context, address, adv.status, observedAt)
             // The existing passive broadcast/alert path remains active in every
             // mode. Auto GATT is exclusively for the selected device and only
             // from fresh, ordered observations; foreground UI owns its own path.
@@ -68,17 +69,11 @@ class BackgroundScanReceiver : BroadcastReceiver() {
                 val reason = HistorySyncPreferences.onAdvertisement(
                     context, address, adv.status, observedAt, now,
                 )
-                val prefs = devicePreferences(context, address)
-                val lastProbe = prefs.getLong("background_alarm_attempt", 0L)
-                if (adv.status == 4 && lastProbe != 0L) prefs.edit().remove("background_alarm_attempt").apply()
-                val probe = shouldProbeInBackground(NotificationSettings.load(context).insufficientChargingEnabled,
-                    adv.status, lastProbe, now)
+                val probe = ChargingLossPreferences.canOpenGatt(context, address, now)
                 val crankActive = CrankAutoReadPreferences.isActive(context, address)
                 if (!crankActive && !HistoryAutoSyncService.alarmOnlyPending && reason != null && !ChargingProbeJob.pending(context) && HistorySyncPreferences.tryAcquire(context, address, now)) {
-                    if (probe) prefs.edit().putLong("background_alarm_attempt", now).apply()
                     HistoryAutoSyncService.start(context, address, probe = probe, historyReason = reason.toGattOpenReason())
                 } else if (!crankActive && probe && !HistoryAutoSyncService.alarmOnlyPending && !HistorySyncPreferences.isActive(context, address)) {
-                    prefs.edit().putLong("background_alarm_attempt", now).apply()
                     if (Build.VERSION.SDK_INT >= 31) ChargingProbeJob.schedule(context, address)
                     else HistoryAutoSyncService.start(context, address, probe = true, history = false)
                 }
