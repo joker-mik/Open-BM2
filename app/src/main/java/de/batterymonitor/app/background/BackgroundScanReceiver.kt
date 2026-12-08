@@ -69,7 +69,7 @@ class BackgroundScanReceiver : BroadcastReceiver() {
                 val reason = HistorySyncPreferences.onAdvertisement(
                     context, address, adv.status, observedAt, now,
                 )
-                val probe = ChargingLossPreferences.canOpenGatt(context, address, now)
+                val probe = adv.status in 1..3 && ChargingLossPreferences.canOpenGatt(context, address, now)
                 val crankActive = CrankAutoReadPreferences.isActive(context, address)
                 if (!crankActive && !HistoryAutoSyncService.alarmOnlyPending && reason != null && !ChargingProbeJob.pending(context) && HistorySyncPreferences.tryAcquire(context, address, now)) {
                     HistoryAutoSyncService.start(context, address, probe = probe, historyReason = reason.toGattOpenReason())

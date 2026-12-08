@@ -232,7 +232,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     considerAutoHistorySync(s, advAddress, adv.status, s.advertisementReceivedAtMillis)
                     maybeStartAutomaticCrankRead()
                     if (isRecentMeasurement(s.advertisementReceivedAtMillis)) {
-                        considerAlarmProbe(advAddress)
+                        if (adv.status in 1..3) considerAlarmProbe(advAddress)
                         BackgroundAlertEvaluator.evaluateBroadcast(
                             context = application,
                             voltage = adv.voltage,

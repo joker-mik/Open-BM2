@@ -12,7 +12,7 @@ enum class GattOpenReason(val german: String, val english: String) {
     DEVICE_INFO("Geräteinformationen lesen", "Read device information"),
     BATTERY_SETTINGS("Batterieparameter lesen", "Read battery settings"),
     CHARGE_TEST("Ladetest vorbereiten", "Prepare charging test"),
-    CHARGING_CHECK("Ladeprüfung: Warnung bei unzureichender Ladung", "Charging check: insufficient charging alert"),
+    CHARGING_CHECK("Ladeprüfung: 30 s nach Ladeende", "Charging check: 30 s after charging ended"),
     CRANK_READ("Automatischer Startkurvenabruf (E6 ausstehend)", "Automatic cranking curve read (E6 pending)"),
     HISTORY_MANUAL("History manuell synchronisieren", "Manual history sync"),
     ALL_DATA_MANUAL("Alle Daten manuell synchronisieren", "Manual full data sync"),
