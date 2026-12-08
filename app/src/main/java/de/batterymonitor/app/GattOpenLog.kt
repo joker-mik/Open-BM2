@@ -13,7 +13,8 @@ enum class GattOpenReason(val german: String, val english: String) {
     BATTERY_SETTINGS("Batterieparameter lesen", "Read battery settings"),
     CHARGE_TEST("Ladetest vorbereiten", "Prepare charging test"),
     CHARGING_CHECK("Ladeprüfung: 30 s nach Ladeende", "Charging check: 30 s after charging ended"),
-    CRANK_READ("Automatischer Startkurvenabruf (E6 ausstehend)", "Automatic cranking curve read (E6 pending)"),
+    CRANK_READ("Startkurvenabruf: Ladebeginn (E6)", "Cranking curve: charging started (E6)"),
+    CRANK_RETRY("Startkurvenabruf: Wiederholversuch (E6)", "Cranking curve: retry (E6)"),
     HISTORY_MANUAL("History manuell synchronisieren", "Manual history sync"),
     ALL_DATA_MANUAL("Alle Daten manuell synchronisieren", "Manual full data sync"),
     HISTORY_REACHABLE("History automatisch: Gerät erreichbar / Intervall", "Automatic history: device reachable / interval"),
@@ -29,9 +30,11 @@ data class GattOpenCause(
     val reason: GattOpenReason,
     val background: Boolean = false,
     val alsoChargingCheck: Boolean = false,
+    val alsoCrankRead: Boolean = false,
 ) {
     fun label(german: Boolean): String = buildString {
         append(reason.label(german))
+        if (alsoCrankRead) append(if (german) " + Startkurve (E6)" else " + cranking curve (E6)")
         if (alsoChargingCheck) append(if (german) " + Ladeprüfung" else " + charging check")
         if (background) append(if (german) " (Hintergrund)" else " (background)")
     }

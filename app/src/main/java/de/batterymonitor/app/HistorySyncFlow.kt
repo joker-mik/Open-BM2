@@ -33,7 +33,24 @@ internal suspend fun runHistorySync(
     allowMissingLatestStart = allowMissingLatestStart,
 )
 
-/** Also used by the start-curve tab so a retry has the same fresh-result and timeout contract. */
+/** At charging start, collect the one-shot E6 first, then the due history on
+ * the same connection. No E6 on history-only/end sessions unless a charging
+ * phase is currently pending. Empty/failed E6 must not suppress a possible E3. */
+internal suspend fun runAutomaticHistorySync(
+    address: String,
+    connectionGeneration: Long,
+    reader: HistorySyncReader,
+    crankPending: Boolean,
+    timeoutMillis: Long = 240_000L,
+): Boolean = withTimeoutOrNull(timeoutMillis) {
+    if (crankPending) {
+        runHistoryReads(listOf(HistorySyncRead.LATEST_START), address, connectionGeneration,
+            reader, timeoutMillis = 20_000L)
+    }
+    runHistoryReads(listOf(HistorySyncRead.HISTORY), address, connectionGeneration, reader)
+} ?: false
+
+/** Also used by the standalone start-curve reader for fresh-result and timeout handling. */
 internal suspend fun runHistoryReads(
     reads: List<HistorySyncRead>,
     address: String,

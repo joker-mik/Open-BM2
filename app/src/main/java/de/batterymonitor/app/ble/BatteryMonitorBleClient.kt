@@ -694,10 +694,11 @@ class BatteryMonitorBleClient(private val context: Context) {
         _state.value = _state.value.copy(crankFailureDetail = null)
     }
 
-    fun readCrankTest(enrichHistory: Boolean = false): Boolean {
+    fun readCrankTest(enrichHistory: Boolean = false, automatic: Boolean = false): Boolean {
         if (!canStartOperation()) return false
         val address = _state.value.deviceAddress ?: return false
         crankPendingRevision = CrankAutoReadPreferences.beginRead(context, address)
+        if (automatic && crankPendingRevision == null) return false
         crankForHistoryEnrichment = enrichHistory
         historyStatusBeforeCrankEnrichment = if (enrichHistory) _state.value.statusText else null
         // Timestamp immediately before the write, without an intervening state
@@ -1092,6 +1093,7 @@ class BatteryMonitorBleClient(private val context: Context) {
                     if (address.equals(context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
                             .getString(KEY_PREFERRED_DEVICE_ADDRESS, null), true)) {
                         if (System.currentTimeMillis() - receivedAtMillis in 0L..30_000L) {
+                            CrankAutoReadPreferences.observeStatus(context, address, it.status, receivedAtMillis)
                             BackgroundAlertEvaluator.evaluateLive(context, address, it, receivedAtMillis)
                         }
                         ParkingLocation.onSample(context, address, it.status, receivedAtMillis)
@@ -1356,12 +1358,6 @@ class BatteryMonitorBleClient(private val context: Context) {
         )
     }
 
-    private fun requestLatestStartDetailsForHistory(latestStart: StoredHistoryPoint? = null) {
-        val address = _state.value.deviceAddress ?: return
-        latestStart?.let { CrankAutoReadPreferences.observeHistoryStart(context, address, it) }
-        if (CrankAutoReadPreferences.isPending(context, address)) readCrankTest(enrichHistory = true)
-    }
-
     private fun requestHistory(count: Int) {
         val safe = count.coerceIn(1, 0xFFFFFF); historyMode = true; historyBuffer.reset()
         historyRequestStartedElapsedNanos = SystemClock.elapsedRealtimeNanos()
@@ -1444,16 +1440,21 @@ class BatteryMonitorBleClient(private val context: Context) {
             historyFromCache = false,
             statusText = status,
         )
-        if (includeStartDetails) {
-            val latestStart = merge.points.lastOrNull {
-                it.generation == merge.generation && it.eventType == 2
-            }.takeIf { parsed.samples.any { sample -> sample.eventType == 2 } }
-            requestLatestStartDetailsForHistory(latestStart)
+        // A start slot arriving in History never triggers another E6. Reuse
+        // only the E6 result already collected in this connection, if the
+        // newest incoming start and latest stored start match its voltage.
+        if (includeStartDetails && current.crankResultConnectionGeneration == current.connectionGeneration) {
+            val crank = current.crankTest
+            val latestStart = parsed.samples.firstOrNull { it.eventType == 2 }
+            if (crank != null && latestStart?.secondaryRaw == (crank.crankVoltage * 100f).roundToInt() &&
+                historyStore.latestStartNeedsRating(address)) {
+                runCatching { historyStore.attachLatestStartRating(address, crank.crankVoltage, crank.status) }
+                    .getOrNull()?.let { _state.value = _state.value.copy(storedHistory = it) }
+            }
         }
     }
 
     private fun recordEmptyHistorySync(deviceCount: Int) {
-        val includeStartDetails = enrichHistoryStartDetails
         historyRequestStartedElapsedNanos = null
         historyRequestConnectionGeneration = null
         enrichHistoryStartDetails = true
@@ -1489,7 +1490,6 @@ class BatteryMonitorBleClient(private val context: Context) {
             historyResultConnectionGeneration = _state.value.connectionGeneration,
             statusText = "Keine History-Punkte im BM2 · lokale History bleibt erhalten",
         )
-        if (includeStartDetails) requestLatestStartDetailsForHistory()
     }
 
     private fun abortHistory(message: String) {

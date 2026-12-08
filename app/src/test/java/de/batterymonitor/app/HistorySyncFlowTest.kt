@@ -62,6 +62,31 @@ class HistorySyncFlowTest {
     }
 
     @Test
+    fun automaticChargingSyncReadsE6BeforeHistoryEvenWhenE6IsEmpty() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runAutomaticHistorySync(address, generation, reader, crankPending = true)
+        }
+        assertEquals(listOf(HistorySyncRead.LATEST_START), reader.started)
+        reader.state.value = reader.state.value.copy(crankLoading = false, crankStageText = "Keine neue Startkurve")
+        yield()
+        assertEquals(listOf(HistorySyncRead.LATEST_START, HistorySyncRead.HISTORY), reader.started)
+        reader.completeHistory()
+        assertTrue(result.await())
+    }
+
+    @Test
+    fun automaticHistoryAtChargingEndNeverReadsE6() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runAutomaticHistorySync(address, generation, reader, crankPending = false)
+        }
+        assertEquals(listOf(HistorySyncRead.HISTORY), reader.started)
+        reader.completeHistory()
+        assertTrue(result.await())
+    }
+
+    @Test
     fun historyOnlyFinishesWithoutReadingStartDetailsEvenWhenHistoryContainsAStart() = runBlocking {
         val reader = FakeReader()
         val result = async(start = CoroutineStart.UNDISPATCHED) {
