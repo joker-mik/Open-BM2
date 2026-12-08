@@ -78,6 +78,39 @@ class HistorySyncPolicyTest {
         ))
     }
 
+    @Test fun freshEdgesBypassPreviousAttemptCooldownInBothAutomaticModes() {
+        for (mode in listOf(HistorySyncMode.ALWAYS, HistorySyncMode.CHARGING)) {
+            assertEquals(HistorySyncReason.CHARGING_STARTED,
+                historySyncReason(mode, now, now - 1000, now - 5000, now - 5000,
+                    charging = true, pendingChargeStart = true, pendingChargeEnd = false,
+                    safetyEnabled = false, newChargeEdge = true))
+            assertEquals(HistorySyncReason.CHARGING_ENDED,
+                historySyncReason(mode, now, now - 1000, now - 5000, now - 5000,
+                    charging = false, pendingChargeStart = false, pendingChargeEnd = true,
+                    safetyEnabled = false, newChargeEdge = true))
+            assertNull(historySyncReason(mode, now, now - 1000, now - 5000, null,
+                charging = false, pendingChargeStart = false, pendingChargeEnd = true,
+                safetyEnabled = false, newChargeEdge = false))
+        }
+        assertNull(historySyncReason(HistorySyncMode.NEVER, now, null, null, null,
+            charging = true, pendingChargeStart = true, pendingChargeEnd = false,
+            safetyEnabled = false, newChargeEdge = true))
+    }
+
+    @Test fun laterEdgeSurvivesOlderHistoryCommit() {
+        val start = HistoryChargingEdges().observe(1, 1000).observe(4, 2000)
+        assertTrue(start.isNew(HistorySyncReason.CHARGING_STARTED))
+        val reading = start.markAttempt(HistorySyncReason.CHARGING_STARTED)
+        assertFalse(reading.isNew(HistorySyncReason.CHARGING_STARTED))
+        val ended = reading.observe(2, 3000)
+        val committed = ended.coveredThrough(2500)
+        assertTrue(committed.isNew(HistorySyncReason.CHARGING_ENDED))
+        assertEquals(3000L, committed.endAt)
+        assertEquals(0L, committed.coveredThrough(3500).endAt)
+        assertEquals(committed, committed.observe(4, 2000))
+        assertEquals(committed, committed.observe(0, 4000))
+    }
+
     @Test fun unknownEstimateRequiresCompletedSync() {
         assertNull(estimatedUnknownHistorySamples(now, null))
         assertEquals(0L, estimatedUnknownHistorySamples(now, now + 1000L))

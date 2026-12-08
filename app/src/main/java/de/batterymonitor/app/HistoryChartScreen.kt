@@ -173,7 +173,7 @@ internal fun HistoryChartScreen(
         }
     }
     val sync: @Composable () -> Unit = {
-        HistorySyncControl(vm, state, german, HistorySyncScope.HISTORY_ONLY)
+        HistorySyncControl(vm, state, german)
     }
     val chart: @Composable (Modifier) -> Unit = { modifier ->
         Card(colors = CardDefaults.cardColors(containerColor = Color.Black), modifier = modifier) {

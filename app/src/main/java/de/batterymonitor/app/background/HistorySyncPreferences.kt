@@ -1,6 +1,9 @@
 package de.batterymonitor.app.background
 
 import android.content.Context
+import android.content.SharedPreferences
+import de.batterymonitor.app.HistoryChargingEdges
+import de.batterymonitor.app.HISTORY_AUTO_MIN_RETRY_MS
 import de.batterymonitor.app.HistoryStore
 import de.batterymonitor.app.HistorySyncMode
 import de.batterymonitor.app.HistorySyncReason
@@ -28,6 +31,10 @@ internal object HistorySyncPreferences {
     private const val KEY_CHARGING_SEEN = "history_auto_charging_seen"
     private const val KEY_PENDING_START = "history_auto_pending_start"
     private const val KEY_PENDING_END = "history_auto_pending_end"
+    private const val KEY_EDGE_OBSERVED = "history_auto_edge_observed"
+    private const val KEY_START_AT = "history_auto_start_at"
+    private const val KEY_END_AT = "history_auto_end_at"
+    private const val KEY_ATTEMPTED_EDGE_AT = "history_auto_attempted_edge_at"
     private const val KEY_LAST_OUTCOME = "history_auto_last_outcome"
     private const val KEY_META_CHECKED = "history_auto_meta_initialized"
     private const val LEASE_DURATION_MS = 5L * 60_000L
@@ -48,10 +55,44 @@ internal object HistorySyncPreferences {
             .apply()
     }
 
-    /**
-     * Process only fresh, ordered observations. A queued BLE batch must never
-     * resurrect an older charging state or generate a false transition.
-     */
+    private fun edges(p: SharedPreferences): HistoryChargingEdges {
+        val legacySeen = p.getLong(KEY_LAST_OBSERVATION, 0L)
+        val observed = p.getLong(KEY_EDGE_OBSERVED, legacySeen)
+        return HistoryChargingEdges(
+            charging = if (p.getBoolean(KEY_CHARGING_SEEN, false)) p.getBoolean(KEY_LAST_STATUS, false) else null,
+            observedAt = observed,
+            startAt = p.getLong(KEY_START_AT, if (p.getBoolean(KEY_PENDING_START, false)) observed else 0L),
+            endAt = p.getLong(KEY_END_AT, if (p.getBoolean(KEY_PENDING_END, false)) observed else 0L),
+            attemptedEdgeAt = p.getLong(KEY_ATTEMPTED_EDGE_AT, 0L),
+        )
+    }
+
+    private fun SharedPreferences.Editor.writeEdges(value: HistoryChargingEdges) =
+        putLong(KEY_EDGE_OBSERVED, value.observedAt)
+            .putBoolean(KEY_CHARGING_SEEN, value.charging != null)
+            .putBoolean(KEY_LAST_STATUS, value.charging == true)
+            .putLong(KEY_START_AT, value.startAt).putLong(KEY_END_AT, value.endAt)
+            .putBoolean(KEY_PENDING_START, value.startAt > 0L)
+            .putBoolean(KEY_PENDING_END, value.endAt > 0L)
+            .putLong(KEY_ATTEMPTED_EDGE_AT, value.attemptedEdgeAt)
+
+    /** F5 observes charging edges while advertising may be suspended; it
+     * only records state and never starts another GATT connection itself. */
+    @Synchronized
+    fun observeLiveStatus(context: Context, address: String, status: Int, at: Long) {
+        if (System.currentTimeMillis() - at !in 0L..MAX_ADVERTISEMENT_AGE_MS) return
+        val p = devicePrefs(context, address)
+        val old = edges(p)
+        val updated = old.observe(status, at)
+        if (updated != old) p.edit().writeEdges(updated).apply()
+    }
+
+    @Synchronized
+    fun hasUnattemptedChargingStart(context: Context, address: String): Boolean =
+        configuration(context).mode != HistorySyncMode.NEVER &&
+            edges(devicePrefs(context, address)).isNew(HistorySyncReason.CHARGING_STARTED)
+
+    /** Fresh ordered advertising determines whether an actual operation is due. */
     @Synchronized
     fun onAdvertisement(
         context: Context,
@@ -60,28 +101,18 @@ internal object HistorySyncPreferences {
         observedAtMillis: Long,
         nowMillis: Long = System.currentTimeMillis(),
     ): HistorySyncReason? {
-        if (observedAtMillis <= 0L || nowMillis - observedAtMillis !in 0L..MAX_ADVERTISEMENT_AGE_MS) return null
+        if (status !in 1..4 || observedAtMillis <= 0L ||
+            nowMillis - observedAtMillis !in 0L..MAX_ADVERTISEMENT_AGE_MS) return null
         val selected = context.getSharedPreferences(USER_PREFS, Context.MODE_PRIVATE)
             .getString("preferred_device_address", null)
         if (!address.equals(selected, true)) return null
         val p = devicePrefs(context, address)
         val seen = p.getLong(KEY_LAST_OBSERVATION, 0L)
         if (observedAtMillis <= seen) return null
-        val charging = status == 4
-        val initialized = p.getBoolean(KEY_CHARGING_SEEN, false)
-        val previousCharging = p.getBoolean(KEY_LAST_STATUS, false)
-        val wasPendingStart = p.getBoolean(KEY_PENDING_START, false)
-        val wasPendingEnd = p.getBoolean(KEY_PENDING_END, false)
-        val pendingStart = (wasPendingStart || charging && (!initialized || !previousCharging)) && charging
-        val pendingEnd = wasPendingEnd || initialized && previousCharging && !charging
-
-        p.edit()
-            .putLong(KEY_LAST_OBSERVATION, observedAtMillis)
-            .putBoolean(KEY_CHARGING_SEEN, true)
-            .putBoolean(KEY_LAST_STATUS, charging)
-            .putBoolean(KEY_PENDING_START, pendingStart)
-            .putBoolean(KEY_PENDING_END, pendingEnd)
-            .apply()
+        val old = edges(p)
+        if (observedAtMillis < old.observedAt) return null
+        val updated = old.observe(status, observedAtMillis)
+        p.edit().putLong(KEY_LAST_OBSERVATION, observedAtMillis).writeEdges(updated).apply()
 
         val config = configuration(context)
         if (config.mode == HistorySyncMode.NEVER) return null
@@ -90,6 +121,8 @@ internal object HistorySyncPreferences {
         } else {
             p.getLong(KEY_SUCCESS, 0L).takeIf { it > 0L }
         }
+        val charging = updated.charging == true
+        val edge = if (charging) HistorySyncReason.CHARGING_STARTED else HistorySyncReason.CHARGING_ENDED
         return historySyncReason(
             mode = config.mode,
             nowMillis = nowMillis,
@@ -97,9 +130,10 @@ internal object HistorySyncPreferences {
             lastAttemptMillis = p.getLong(KEY_ATTEMPT, 0L).takeIf { it > 0L },
             lastSuccessMillis = lastSuccess,
             charging = charging,
-            pendingChargeStart = pendingStart,
-            pendingChargeEnd = pendingEnd,
+            pendingChargeStart = updated.startAt > 0L,
+            pendingChargeEnd = updated.endAt > 0L,
             safetyEnabled = config.preventBufferLoss,
+            newChargeEdge = updated.isNew(edge),
         )
     }
 
@@ -110,20 +144,25 @@ internal object HistorySyncPreferences {
         address: String,
         nowMillis: Long = System.currentTimeMillis(),
         manual: Boolean = false,
+        reason: HistorySyncReason? = null,
     ): Boolean {
         // A user-triggered full download is allowed even in "Never" mode and
         // does not have to wait for the automatic retry cooldown.
         if (!manual && configuration(context).mode == HistorySyncMode.NEVER) return false
         val p = devicePrefs(context, address)
         if (p.getLong(KEY_LEASE, 0L) > nowMillis) return false
+        val currentEdges = edges(p)
+        val edgeReason = reason == HistorySyncReason.CHARGING_STARTED || reason == HistorySyncReason.CHARGING_ENDED
+        if (!manual && edgeReason && currentEdges.edgeAt(reason) == 0L) return false
         val lastAttempt = p.getLong(KEY_ATTEMPT, 0L)
-        if (!manual && lastAttempt > 0L && nowMillis - lastAttempt in 0L until 60_000L) return false
-        p.edit()
+        if (!manual && lastAttempt > 0L && nowMillis - lastAttempt in 0L until HISTORY_AUTO_MIN_RETRY_MS &&
+            !currentEdges.isNew(reason)) return false
+        return p.edit()
+            .writeEdges(currentEdges.markAttempt(reason))
             .putLong(KEY_ATTEMPT, nowMillis)
             .putLong(KEY_LEASE, nowMillis + LEASE_DURATION_MS)
             .putString(KEY_LAST_OUTCOME, "running")
             .commit()
-        return true
     }
 
     @Synchronized
@@ -135,12 +174,11 @@ internal object HistorySyncPreferences {
      * Device history and its anchor are the source of truth, not an attempted BLE read.
      */
     @Synchronized
-    fun recordSuccessfulRead(context: Context, address: String, atMillis: Long) {
+    fun recordSuccessfulRead(context: Context, address: String, atMillis: Long, coveredThroughMillis: Long) {
         val p = devicePrefs(context, address)
         p.edit()
+            .writeEdges(edges(p).coveredThrough(coveredThroughMillis))
             .putLong(KEY_SUCCESS, atMillis)
-            .putBoolean(KEY_PENDING_START, false)
-            .putBoolean(KEY_PENDING_END, false)
             .putString(KEY_LAST_OUTCOME, "success")
             .apply()
         val shared = context.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)

@@ -433,25 +433,24 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         )
 
     /** Both manual controls share availability, GATT ownership and session feedback. */
-    internal fun syncHistoryNow(scope: HistorySyncScope) {
+    fun syncAllHistoryNow() {
         val address = preferredAddress
         val snapshot = state.value
         val availability = historySyncAvailability(snapshot, System.currentTimeMillis())
         if (address == null || !availability.canStart) {
             // A tap racing with a normal GATT-to-advertising handover is not a failed sync.
-            if (availability.blocker == HistorySyncBlocker.AWAITING_BROADCAST) return
+            if (availability.blocker in setOf(HistorySyncBlocker.AWAITING_BROADCAST,
+                    HistorySyncBlocker.SYNC_ACTIVE, HistorySyncBlocker.DEVICE_BUSY)) return
             if (autoHistoryAddress == null) _historyManualSync.value = HistoryManualSyncPhase.ERROR
             return
         }
         if (!HistorySyncPreferences.tryAcquire(getApplication(), address, manual = true)) {
-            // An automatic background session may already own the GATT lease.
-            _historyManualSync.value = HistoryManualSyncPhase.ERROR
+            // A concurrent sync won the lease. Both buttons show busy, not an error.
             return
         }
-        beginHistorySession(address, snapshot, availability.connectionAction, manual = true, manualScope = scope)
+        beginHistorySession(address, snapshot, availability.connectionAction, manual = true,
+            manualScope = HistorySyncScope.ALL_DATA)
     }
-
-    fun syncAllHistoryNow() = syncHistoryNow(HistorySyncScope.ALL_DATA)
 
     /** The policy never creates a GATT connection merely by opening the menu. */
     private fun cancelAlarmProbe() {
@@ -527,7 +526,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val connectionAction = if (snapshot.connected) {
             HistorySyncConnectionAction.READ
         } else HistorySyncConnectionAction.CONNECT
-        if (!HistorySyncPreferences.tryAcquire(getApplication(), address)) return
+        if (!HistorySyncPreferences.tryAcquire(getApplication(), address, reason = reason)) return
         beginHistorySession(address, snapshot, connectionAction, manual = false, autoReason = reason.toGattOpenReason())
     }
 
@@ -714,6 +713,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val address = preferredAddress ?: return
         if (!uiVisible || !CrankAutoReadPreferences.isPending(getApplication(), address) ||
             crankReadAddress != null || crankReadJob != null || crankReadBlocked()) return
+        // A fresh history edge has priority over a standalone E6 request.
+        // On the next advertisement the normal history dispatcher combines them.
+        if (HistorySyncPreferences.hasUnattemptedChargingStart(getApplication(), address)) return
         val availability = state.value.historySyncAvailability(
             address, System.currentTimeMillis(),
             sessionActive = historySessionInProgress(),

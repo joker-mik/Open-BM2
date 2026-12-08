@@ -39,6 +39,42 @@ internal const val HISTORY_BUFFER_SAFETY_SAMPLES = HISTORY_ESTIMATED_CAPACITY_SA
 internal const val HISTORY_AUTO_ALWAYS_INTERVAL_MS = 15L * 60_000L
 internal const val HISTORY_AUTO_MIN_RETRY_MS = 60_000L
 
+/** Edge timestamps distinguish a new transition from retries of an old one.
+ * Both Advertising and F5 use the same ordered state. */
+internal data class HistoryChargingEdges(
+    val charging: Boolean? = null,
+    val observedAt: Long = 0L,
+    val startAt: Long = 0L,
+    val endAt: Long = 0L,
+    val attemptedEdgeAt: Long = 0L,
+) {
+    fun observe(status: Int, at: Long): HistoryChargingEdges {
+        if (status !in 1..4 || at <= 0L || at <= observedAt) return this
+        val next = status == 4
+        return copy(charging = next, observedAt = at,
+            startAt = if (!next) 0L else if (charging != true) at else startAt,
+            endAt = if (!next && charging == true) at else endAt)
+    }
+
+    fun edgeAt(reason: HistorySyncReason?): Long = when (reason) {
+        HistorySyncReason.CHARGING_STARTED -> startAt.takeIf { charging == true } ?: 0L
+        HistorySyncReason.CHARGING_ENDED -> endAt.takeIf { charging == false } ?: 0L
+        else -> 0L
+    }
+
+    fun isNew(reason: HistorySyncReason?): Boolean =
+        edgeAt(reason).let { it > 0L && it != attemptedEdgeAt }
+
+    fun markAttempt(reason: HistorySyncReason?): HistoryChargingEdges =
+        edgeAt(reason).takeIf { it > 0L }?.let { copy(attemptedEdgeAt = it) } ?: this
+
+    /** A later edge cannot be erased by the commit of an older download. */
+    fun coveredThrough(at: Long): HistoryChargingEdges = copy(
+        startAt = if (startAt <= at) 0L else startAt,
+        endAt = if (endAt <= at) 0L else endAt,
+    )
+}
+
 /** Approximation based on elapsed time since the latest completed sync. */
 internal fun estimatedUnknownHistorySamples(nowMillis: Long, lastSuccessMillis: Long?): Long? {
     val last = lastSuccessMillis?.takeIf { it > 0L } ?: return null
@@ -80,10 +116,18 @@ internal fun historySyncReason(
     pendingChargeStart: Boolean,
     pendingChargeEnd: Boolean,
     safetyEnabled: Boolean,
+    newChargeEdge: Boolean = false,
 ): HistorySyncReason? {
     if (mode == HistorySyncMode.NEVER) return null
+    val edge = when {
+        charging && pendingChargeStart -> HistorySyncReason.CHARGING_STARTED
+        !charging && pendingChargeEnd -> HistorySyncReason.CHARGING_ENDED
+        else -> null
+    }
     val lastAttempt = lastAttemptMillis ?: 0L
-    if (lastAttempt > 0L && nowMillis - lastAttempt < HISTORY_AUTO_MIN_RETRY_MS) return null
+    if (lastAttempt > 0L && nowMillis - lastAttempt in 0L until HISTORY_AUTO_MIN_RETRY_MS &&
+        !(newChargeEdge && edge != null)) return null
+    if (edge != null) return edge
     return when (mode) {
         HistorySyncMode.NEVER -> null
         HistorySyncMode.ALWAYS -> {
@@ -93,8 +137,6 @@ internal fun historySyncReason(
             } else null
         }
         HistorySyncMode.CHARGING -> when {
-            !charging && pendingChargeEnd -> HistorySyncReason.CHARGING_ENDED
-            charging && pendingChargeStart -> HistorySyncReason.CHARGING_STARTED
             safetyEnabled && historyBufferSafetyReached(nowMillis, lastSuccessMillis) ->
                 HistorySyncReason.BUFFER_SAFETY
             else -> null

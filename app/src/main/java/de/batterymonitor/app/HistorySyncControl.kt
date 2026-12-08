@@ -32,7 +32,6 @@ internal fun HistorySyncControl(
     vm: Bm2ViewModel,
     state: BatteryMonitorState,
     german: Boolean,
-    scope: HistorySyncScope,
     modifier: Modifier = Modifier,
 ) {
     fun tr(de: String, en: String) = if (german) de else en
@@ -63,7 +62,7 @@ internal fun HistorySyncControl(
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Button(
-            onClick = { vm.syncHistoryNow(scope) },
+            onClick = vm::syncAllHistoryNow,
             enabled = availability.canStart && !syncing,
             modifier = Modifier.fillMaxWidth(),
         ) {

@@ -151,6 +151,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var pendingHistoryRequest: Int? = null
     private var historyCountRequestGeneration = 0L
     private var historyCountRequestedElapsedNanos: Long? = null
+    private var historyCoverageAtMillis: Long = 0L
     private var pendingHistoryAfterBatteryConfig: Int? = null
     private var enrichHistoryStartDetails = true
     private val historyBuffer = ByteArrayOutputStream()
@@ -657,6 +658,9 @@ class BatteryMonitorBleClient(private val context: Context) {
         pendingHistoryRequest = requested
         val connection = _state.value.connectionGeneration
         val request = ++historyCountRequestGeneration
+        // E7 fixes the requested population of history slots. Do not clear a
+        // charging edge observed after this point when the E3 commit finishes.
+        historyCoverageAtMillis = System.currentTimeMillis()
         historyCountRequestedElapsedNanos = SystemClock.elapsedRealtimeNanos()
         _state.value = _state.value.copy(historyCount = null, statusText = "Lese History-Anzahl …")
         if (!send(Bm2Protocol.cmdHistoryCount)) {
@@ -1094,6 +1098,7 @@ class BatteryMonitorBleClient(private val context: Context) {
                             .getString(KEY_PREFERRED_DEVICE_ADDRESS, null), true)) {
                         if (System.currentTimeMillis() - receivedAtMillis in 0L..30_000L) {
                             CrankAutoReadPreferences.observeStatus(context, address, it.status, receivedAtMillis)
+                            HistorySyncPreferences.observeLiveStatus(context, address, it.status, receivedAtMillis)
                             BackgroundAlertEvaluator.evaluateLive(context, address, it, receivedAtMillis)
                         }
                         ParkingLocation.onSample(context, address, it.status, receivedAtMillis)
@@ -1406,7 +1411,7 @@ class BatteryMonitorBleClient(private val context: Context) {
 
         // Only a successful SQLite commit counts as known history for the
         // 80% buffer-safety estimate, including explicit manual synchronizations.
-        HistorySyncPreferences.recordSuccessfulRead(context, address, now)
+        HistorySyncPreferences.recordSuccessfulRead(context, address, now, historyCoverageAtMillis)
 
         // Retain the last raw transfer for protocol diagnostics/migration, but the
         // durable source of truth is the SQLite history store above.
@@ -1480,7 +1485,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             abortHistory("History konnte lokal nicht gespeichert werden")
             return
         }
-        HistorySyncPreferences.recordSuccessfulRead(context, address, now)
+        HistorySyncPreferences.recordSuccessfulRead(context, address, now, historyCoverageAtMillis)
         _state.value = _state.value.copy(
             history = emptyList(),
             storedHistory = merge.points,
@@ -1769,6 +1774,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         if (previous != null || _state.value.connected || _state.value.connecting) _state.value = _state.value.withoutConnection(_state.value.statusText)
     }
     private fun resetModes() {
+        historyCoverageAtMillis = 0L
         historyMode = false
         historyRequestStartedElapsedNanos = null
         historyRequestConnectionGeneration = null

@@ -198,7 +198,7 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
         }
 
         item {
-            HistorySyncControl(vm, state, german, HistorySyncScope.ALL_DATA)
+            HistorySyncControl(vm, state, german)
         }
 
         item {
@@ -246,16 +246,16 @@ private fun historyHelpText(help: HistoryHelp, german: Boolean, hasBackgroundPer
             "These settings only control automatic history downloads through GATT. The live overview continues receiving Bluetooth broadcasts. Manual downloads and explicitly started tests are independent.",
         )
         HistoryHelp.ALWAYS -> tr("Immer", "Always") to tr(
-            "Sobald das ausgewählte Gerät in Reichweite ist, werden die gespeicherten Messpunkte automatisch abgerufen. Bei dauerhafter Reichweite frühestens nach 15 Minuten erneut. Die GATT-Verbindung wird nach jedem Abruf getrennt.",
-            "Retrieve stored measurements automatically when the selected device comes into range. While it remains nearby, retry at most once every 15 minutes. GATT disconnects after each retrieval.",
+            "Sobald das ausgewählte Gerät in Reichweite ist, werden die gespeicherten Messpunkte automatisch abgerufen. Bei dauerhafter Reichweite frühestens nach 15 Minuten erneut, zusätzlich bei Ladebeginn und Ladeende. Bei Ladebeginn wird auch die Startkurve abgefragt. Die GATT-Verbindung wird nach jedem Abruf getrennt.",
+            "Retrieve stored measurements when the selected device comes into range and at least 15 minutes apart during continuous presence, plus at charging start and end. Charging start also requests the cranking curve. GATT disconnects after each retrieval.",
         )
         HistoryHelp.NEVER -> tr("Nie", "Never") to tr(
             "Es werden keine automatischen Verbindungen für die History aufgebaut. Live-Anzeige und Benachrichtigungen bleiben aktiv. Der Button „Synchronisieren“ funktioniert weiterhin.",
             "No automatic connections are opened for history. Live data and notifications continue. The “Sync” button still works.",
         )
         HistoryHelp.CHARGING -> tr("Laden erkannt", "Charging detected") to tr(
-            "Bei erkanntem Ladestatus (Gerätestatus 4) wird die History abgeholt. Wenn der Ladestatus endet, erfolgt ein weiterer Abruf, damit auch die letzten Messpunkte gespeichert werden. Externes Laden kann ebenfalls Status 4 auslösen: Das ist kein sicherer Motorlaufnachweis.",
-            "Retrieve history when the monitor reports charging (status 4), and once more when charging ends to include the final samples. An external charger may also trigger status 4: this does not prove the engine is running.",
+            "Bei Ladebeginn (Gerätestatus 4) werden die Startkurve und die History über dieselbe GATT-Verbindung abgeholt. Bei Ladeende wird nur die History erneut abgeholt. Externes Laden kann ebenfalls Status 4 auslösen: Das ist kein sicherer Motorlaufnachweis.",
+            "Retrieve the cranking curve and history over one GATT connection when charging starts (status 4). When charging ends, retrieve history only. An external charger may also trigger status 4: this does not prove the engine is running.",
         )
         HistoryHelp.BUFFER -> tr("80 % unbekannte Daten", "80% unknown data") to tr(
             "Zusätzlicher Schutz vor Datenverlust: Wenn seit dem letzten erfolgreichen Abruf ungefähr 28 Tage vergangen sind, wird auch ohne Ladeerkennung bei Reichweite synchronisiert. Grundlage sind bis zu 35 Tage History im 2-Minuten-Raster, rechnerisch 25.200 Messpunkte. Die tatsächliche nutzbare Speicherkapazität ist noch nicht exakt nachgewiesen.",
