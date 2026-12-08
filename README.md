@@ -2,13 +2,17 @@
 
 ## Reliability update
 
-The current `0.5.0-alpha76` synchronization policy is advertising-first:
-charging start requests E6 and any enabled automatic history together;
-charging end requests history only. An optional charging warning evaluates
-fresh F5 activity at least 30 seconds after the observed charging loss.
-Both manual sync controls use the same full download, with optional E6.
+The current `0.5.0-alpha77` synchronization policy is advertising-first:
+**Always** retrieves history and optional E6 on contact, every 15 minutes
+of continued availability, and at charging end. **At engine start** retrieves
+E6 then history at charging start, only history at charging end; optional
+buffer protection retrieves both on contact above an estimated 80% of
+unknown samples. **Never** disables automatic history and E6. Both manual
+Sync buttons retrieve all available data in every mode. An independent
+charging warning can evaluate fresh F5 activity at least 30 seconds after
+observed charging loss. The temporary three-minute GATT log is removed.
 See [current synchronization behavior](docs/features/history-auto-update.md)
-and [measurement/implementation cross-check](docs/audits/2026-12-08-alpha76-sync-check/README.md).
+and [measurement/implementation cross-check (alpha76)](docs/audits/2026-12-08-alpha76-sync-check/README.md).
 
 Earlier Android background reception, retained readings and device-control
 changes are documented in [the reliability notes](docs/APP_RELIABILITY_2026-10-21.md).

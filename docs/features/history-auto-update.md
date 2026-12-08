@@ -1,25 +1,31 @@
 # Automatische History-Aktualisierung
 
-## Aktueller Stand: 0.5.0-alpha76 (2026-12-08)
+## Aktueller Stand: 0.5.0-alpha77 (2026-12-08)
 
-| Auslöser | E6-Startkurve | History | Ladeprüfung |
+| Auslöser | Immer | Bei Motorstart | Nie |
 |---|---|---|---|
-| Ladebeginn (Status 4) | Ja, einmal je beobachteter Ladephase | Ja, bei „Laden erkannt“ oder „Immer“, gemeinsam mit E6 | Nein |
-| Unverändert Status 4 | Nur Wiederholung bei offenem E6-Transportfehler | Nur nach den gewählten zusätzlichen Regeln | Nein |
-| Ladeende (4 → 1/2/3) | Nein | Ja, bei „Laden erkannt“ oder „Immer“ | Vormerken, noch nicht prüfen |
-| Ab 30 s nach Ladeende | Nein | Kein zusätzlicher History-Trigger allein durch die Prüfung | Falls aktiviert, frisches F5-Flag 1 → Warnhinweis, 0 → keine Meldung; erneute Ladung verwirft die Prüfung |
-| Manueller Sync (beide Buttons) | Optional E6 nach erfolgreicher History | Alle verfügbaren History-Punkte, bei Bedarf GATT verbinden | Keine eigene Prüfung |
-| Ruhestatus ohne Ladewechsel | Nein | Nur nach „Immer“/aktivem Speicherschutz | Nein |
+| BM2 erstmals in Reichweite / erneuter Kontakt nach Empfangslücke > 90 s | History, danach E6 | Nur bei fälligem Speicherschutz bzw. erkanntem Ladebeginn | Kein Abruf |
+| Dauerhafte Reichweite | History + E6 im 15-Minuten-Intervall | Kein zyklischer Abruf | Kein Abruf |
+| Ladebeginn (Status 4) | Kein eigener zusätzlicher Abruf | E6, danach History gemeinsam über GATT | Kein Abruf |
+| Ladeende (4 → 1/2/3) | History + E6 | Nur History | Kein Abruf |
+| Über 80 % prognostizierte unbekannte History | Reguläre Abrufe | Falls Schutz aktiviert: bei Kontakt History + E6, auch ohne Laden | Kein Abruf |
+| Manueller Sync (beide Buttons) | Device-Info + History + E6 | Gleich | Gleich |
 
-Beide Buttons rufen dieselbe Funktion `syncAllHistoryNow()` auf. Die gewohnte Abfolge aus „Aktualisierung History“ (Device-Info, E8/E9, E7/E3, optional E6) bleibt erhalten. E6 ohne neue Daten ist normal, eine vorhandene Kurve bleibt gespeichert. Die automatische Kombination bei Ladebeginn priorisiert dagegen E6, um die nur einmal verfügbare Kurve möglichst früh lokal zu sichern. „Nie“ schaltet ausschließlich die automatische History ab; manueller Sync, E6 bei Ladebeginn und aktivierte Ladeprüfung bleiben unabhängig. Eine bereits laufende Verbindung darf einen fälligen F5-Wert liefern, ohne eine neue Verbindung zu öffnen. Die 30 Sekunden laufen ab der beobachteten Flanke, nicht ab einem gesicherten physikalischen Motorstopp.
+**Immer** orientiert sich am untersuchten OEM-Verhalten (Kontakt/Initialisierung, Ladeende und History vor E6), ohne dauerhaft GATT offenzuhalten. Ein OEM-Intervalltimer wurde nicht nachgewiesen. Die 15 Minuten sind eine eigene Open-BM2-Regel. Ein verpasster neuer Kontakt während einer anderen BLE-Aktion bleibt vorgemerkt; fehlgeschlagene History-Versuche sind durch die 60-s-Sperre begrenzt. F5 und erfolgreiche History belegen Kontakt während langer GATT-Transfers und vermeiden einen fälschlichen Wiederkehr-Trigger.
 
-Neue Ladeflanken werden sofort berücksichtigt, die 60-s-Sperre gilt nur für Wiederholversuche/sonstige automatische History. Ein E6-Wiederholversuch benötigt ein frisches Signal innerhalb derselben Ladephase. Der 3-Minuten-GATT-Log erfasst Verbindungsöffnungen und ihren geplanten Anlass, nicht die tatsächlichen einzelnen Protokollantworten. Die bisherige Verfügbarkeits- und Parallelzugriffssperre gilt für beide Buttons.
+**Bei Motorstart** ist die frühere Auswahl „Laden erkannt“ (gespeicherter Modus `charging` bleibt erhalten). Nur dieser Modus erzeugt eine separate E6-Vormerkung pro Ladephase. Bei Ladeende wird sie verworfen; E6-Transportfehler können bei frischem Signal in derselben Phase wiederholt werden. Status 4 kann auch ein externes Ladegerät bedeuten. Neue relevante Ladeflanken umgehen die History-Retry-Sperre; während eines Downloads neu beobachtete Flanken bleiben vorgemerkt. Der 80-%-Schutz ist nur in diesem Modus aktivierbar: mehr als 20.160 geschätzte unbekannte Slots (mehr als rund 28 Tage), bei unbekannter Referenzzeit vorsorglicher Abruf. Bei reinem Schutzabruf folgt E6 der History; ist für die laufende Ladephase noch E6 vorgemerkt, wird es zuerst gelesen. Bei einem gleichzeitig anstehenden Ladeende gilt der History-only-Ladeende-Abruf; er deckt den Speicherschutz mit ab.
 
-Protokollbezug, Messwerte, verifizierter Archivhash und offene Punkte: [Abgleich alpha76](../audits/2026-12-08-alpha76-sync-check/README.md). Dieser aktuelle Abschnitt und der letzte alpha76-Abschnitt ersetzen widersprechende ältere Entwürfe. Der nachfolgende Verlauf bleibt als Entwicklungshistorie erhalten.
+**Nie** schaltet automatische History, E6 und Speicherschutz vollständig ab. Beide manuellen Buttons bleiben in allen Modi verfügbar. Ein Moduswechsel beendet alte automatische Lesevorgänge bzw. verwirft ihre Vormerkungen, nicht lokal gespeicherte Daten. Laufende Geräteaktionen bleiben gegen parallelen GATT-Zugriff geschützt.
+
+Beide Buttons rufen unverändert `syncAllHistoryNow()` auf: Device-Info, E8/E9, E7/E3, optional E6. E6 ohne neue Daten ist ein normaler Zustand; eine bereits gespeicherte Kurve bleibt erhalten. Der zuvor bestätigte History-Erfolg bleibt auch bei fehlender optionaler E6-Antwort gültig. Die App kehrt nach dem Abruf in den Broadcast-Modus zurück, sofern kein anderer Leser die Verbindung benötigt.
+
+**Ladeprüfung unabhängig vom Abrufmodus:** Wenn aktiviert, erst ab 30 Sekunden nach beobachtetem Ladeende bei weiterhin fehlender Ladung frisches F5 prüfen. Flag 1 → Warnhinweis, Flag 0 → keine Meldung. Erneute Ladung verwirft die Prüfung. Keine zyklische Ladeprüfung im Ruhezustand; bestehende GATT-Verbindung kann sie erledigen. Keine Änderung der Warnlogik in alpha77.
+
+Der temporäre Drei-Minuten-GATT-Ringpuffer samt Menüpunkt wurde entfernt. Bestehende technische BLE-Diagnose und Meldungen bleiben erhalten. Siehe [Messdatenabgleich alpha76](../audits/2026-12-08-alpha76-sync-check/README.md) für die weiterhin gültigen Protokollbefunde und Grenzen. Die folgenden älteren Abschnitte sind Entwicklungshistorie, bei Widersprüchen gilt dieser Abschnitt.
 
 ---
 
-## Historische Implementationsnotizen (alpha19 bis alpha75)
+## Historische Implementationsnotizen (alpha19 bis alpha76)
 
 ## Einstellungen im Hamburger-Menue
 
@@ -123,7 +129,7 @@ Die Vormerkung bleibt bei abgelehntem Verbindungs-/Dienststart, Verbindungsabbru
 
 Grenzen: Änderungen des gespeicherten Kennwerts sind Hinweise, keine sichere physikalische Motorerkennung. Zwei Starts mit identischem gespeichertem Kennwert und identischer Bewertung sind im Advertising allein nicht unterscheidbar. Bei deaktivierter History kann ein solcher Start unbemerkt bleiben; bei automatischer History kann der neue Startslot einen Abruf auslösen, sofern der BM2 die Detailkurve noch bereithält. Android-Hintergrundbeschränkungen und fehlende Reichweite verhindern unter Umständen rechtzeitige Abrufe. Tests am realen BM2 stehen aus.
 
-## GATT-Log (3-Minuten-Ringpuffer)
+## GATT-Log (3-Minuten-Ringpuffer, historisch: in alpha77 entfernt)
 
 Menü → GATT-Log zeigt ausschließlich den Zeitpunkt und den tatsächlichen Auslöser neu aufgebauter GATT-Verbindungen der normalen App (inklusive History-/E6-/Ladeprüfungen im Hintergrund). Der Eintrag entsteht einmalig beim erfolgreichen Android-Callback STATE_CONNECTED; fehlgeschlagene Versuche, wiederverwendete Verbindungen, Scanpakete, Messwerte, Datentransfers und Disconnects erzeugen keinen Eintrag. Der Auslöser wird vom jeweiligen Aufrufer explizit übergeben, nicht aus Spannung oder Status geraten. Automatische History unterscheidet Erreichbarkeit/Intervall, Ladebeginn, Ladeende und Speicherschutz; eine gleichzeitig angeforderte Ladeprüfung wird ergänzt. Der Log ist rein lokal im Arbeitsspeicher, auf die letzten 180 Sekunden und höchstens 256 Einträge begrenzt; nach Prozessende ist er leer. Die Anzeige aktualisiert sich sekündlich nur solange geöffnet und ermöglicht das Kopieren. Das Öffnen des Logs startet selbst keine Verbindung; BLE- und History-Entscheidungen bleiben unverändert. Separate RE-/Legacy-Clients gehören nicht zum normalen Monitoring-Log.
 

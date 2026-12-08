@@ -61,6 +61,7 @@ internal const val HISTORY_ESTIMATED_CAPACITY_SAMPLES = 35 * 24 * 30 // 25,200
 internal const val HISTORY_ESTIMATED_SAMPLE_INTERVAL_MS = 2L * 60_000L
 internal const val HISTORY_BUFFER_SAFETY_SAMPLES = HISTORY_ESTIMATED_CAPACITY_SAMPLES * 80 / 100 // 20,160
 internal const val HISTORY_AUTO_ALWAYS_INTERVAL_MS = 15L * 60_000L
+internal const val HISTORY_CONTACT_GAP_MS = 90_000L
 internal const val HISTORY_AUTO_MIN_RETRY_MS = 60_000L
 
 /** Edge timestamps distinguish a new transition from retries of an old one.
@@ -141,6 +142,7 @@ internal fun historySyncReason(
     pendingChargeEnd: Boolean,
     safetyEnabled: Boolean,
     newChargeEdge: Boolean = false,
+    pendingReachability: Boolean = false,
 ): HistorySyncReason? {
     if (mode == HistorySyncMode.NEVER) return null
     val edge = when {
@@ -155,8 +157,8 @@ internal fun historySyncReason(
     return when (mode) {
         HistorySyncMode.NEVER -> null
         HistorySyncMode.ALWAYS -> {
-            val newArrival = lastSeenMillis == null || nowMillis - lastSeenMillis > 90_000L
-            if (newArrival || lastAttempt == 0L || nowMillis - lastAttempt >= HISTORY_AUTO_ALWAYS_INTERVAL_MS) {
+            val newArrival = lastSeenMillis == null || nowMillis - lastSeenMillis > HISTORY_CONTACT_GAP_MS
+            if (pendingReachability || newArrival || lastAttempt == 0L || nowMillis - lastAttempt >= HISTORY_AUTO_ALWAYS_INTERVAL_MS) {
                 HistorySyncReason.REACHABLE
             } else null
         }

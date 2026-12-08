@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import de.batterymonitor.app.HistoryChargingEdges
 import de.batterymonitor.app.HISTORY_AUTO_MIN_RETRY_MS
+import de.batterymonitor.app.HISTORY_CONTACT_GAP_MS
 import de.batterymonitor.app.HistoryStore
 import de.batterymonitor.app.HistorySyncMode
 import de.batterymonitor.app.HistorySyncReason
@@ -37,6 +38,7 @@ internal object HistorySyncPreferences {
     private const val KEY_END_AT = "history_auto_end_at"
     private const val KEY_ATTEMPTED_EDGE_AT = "history_auto_attempted_edge_at"
     private const val KEY_LAST_OUTCOME = "history_auto_last_outcome"
+    private const val KEY_REACHABLE_PENDING = "history_auto_reachable_pending"
     private const val KEY_META_CHECKED = "history_auto_meta_initialized"
     private const val LEASE_DURATION_MS = 5L * 60_000L
     private const val MAX_ADVERTISEMENT_AGE_MS = 30_000L
@@ -60,7 +62,7 @@ internal object HistorySyncPreferences {
                 // Keep persisted samples and their last successful sync. New
                 // mode starts from a fresh observation, not an old queued edge.
                 devicePrefs(context, address).edit().writeEdges(HistoryChargingEdges())
-                    .remove(KEY_LAST_OBSERVATION).remove(KEY_ATTEMPT).apply()
+                    .remove(KEY_LAST_OBSERVATION).remove(KEY_ATTEMPT).remove(KEY_REACHABLE_PENDING).apply()
                 CrankAutoReadPreferences.resetForModeChange(context, address)
             }
         }
@@ -132,13 +134,18 @@ internal object HistorySyncPreferences {
             p.getLong(KEY_SUCCESS, 0L).takeIf { it > 0L }
         }
         val charging = updated.charging == true
+        // Both F5 and a confirmed read show continued contact while the
+        // monitor may suspend advertising during a long GATT download.
+        val lastContact = maxOf(seen, old.observedAt, lastSuccess ?: 0L)
+        val pendingReachability = config.mode == HistorySyncMode.ALWAYS &&
+            (p.getBoolean(KEY_REACHABLE_PENDING, false) || lastContact <= 0L ||
+                observedAtMillis - lastContact > HISTORY_CONTACT_GAP_MS)
+        if (pendingReachability) p.edit().putBoolean(KEY_REACHABLE_PENDING, true).apply()
         val edge = if (charging) HistorySyncReason.CHARGING_STARTED else HistorySyncReason.CHARGING_ENDED
         return historySyncReason(
             mode = config.mode,
             nowMillis = nowMillis,
-            // F5 and a completed history prove contact during a GATT read.
-            // A long download must not be mistaken for leaving and reentering range.
-            lastSeenMillis = maxOf(seen, old.observedAt, lastSuccess ?: 0L).takeIf { it > 0L },
+            lastSeenMillis = lastContact.takeIf { it > 0L },
             lastAttemptMillis = p.getLong(KEY_ATTEMPT, 0L).takeIf { it > 0L },
             lastSuccessMillis = lastSuccess,
             charging = charging,
@@ -146,6 +153,7 @@ internal object HistorySyncPreferences {
             pendingChargeEnd = updated.endAt > 0L,
             safetyEnabled = config.preventBufferLoss,
             newChargeEdge = updated.isNew(edge),
+            pendingReachability = pendingReachability,
         )
     }
 
@@ -170,7 +178,10 @@ internal object HistorySyncPreferences {
         val lastAttempt = p.getLong(KEY_ATTEMPT, 0L)
         if (!manual && lastAttempt > 0L && nowMillis - lastAttempt in 0L until HISTORY_AUTO_MIN_RETRY_MS &&
             !currentEdges.isNew(reason)) return false
-        return p.edit()
+        val editor = p.edit()
+        if (!manual && config.mode == HistorySyncMode.ALWAYS && reason == HistorySyncReason.REACHABLE)
+            editor.putBoolean(KEY_REACHABLE_PENDING, true)
+        return editor
             .writeEdges(currentEdges.markAttempt(reason))
             .putLong(KEY_ATTEMPT, nowMillis)
             .putLong(KEY_LEASE, nowMillis + LEASE_DURATION_MS)
@@ -191,6 +202,7 @@ internal object HistorySyncPreferences {
         val p = devicePrefs(context, address)
         p.edit()
             .writeEdges(edges(p).coveredThrough(coveredThroughMillis))
+            .remove(KEY_REACHABLE_PENDING)
             .putLong(KEY_SUCCESS, atMillis)
             .putString(KEY_LAST_OUTCOME, "success")
             .apply()

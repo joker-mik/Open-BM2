@@ -40,6 +40,19 @@ class HistorySyncPolicyTest {
         )
     }
 
+    @Test fun alwaysKeepsContactRequestPendingUntilAReaderCanHandleIt() {
+        assertEquals(HistorySyncReason.REACHABLE,
+            historySyncReason(HistorySyncMode.ALWAYS, now, now - 1000, now - 120_000L, now - 120_000L,
+                charging = false, pendingChargeStart = false, pendingChargeEnd = false,
+                safetyEnabled = false, pendingReachability = true))
+        assertNull(historySyncReason(HistorySyncMode.ALWAYS, now, now - 1000, now - 20_000L, now - 120_000L,
+            charging = false, pendingChargeStart = false, pendingChargeEnd = false,
+            safetyEnabled = false, pendingReachability = true))
+        assertNull(historySyncReason(HistorySyncMode.NEVER, now, null, null, null,
+            charging = false, pendingChargeStart = false, pendingChargeEnd = false,
+            safetyEnabled = true, pendingReachability = true))
+    }
+
     @Test fun chargingModeSyncsOnStartAndAfterChargingEnds() {
         assertEquals(
             HistorySyncReason.CHARGING_STARTED,

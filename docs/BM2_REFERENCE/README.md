@@ -4,7 +4,7 @@ Stand: 2026-09-12, Dokumentversion 3.9. Kapitel 5/6 unterscheiden Live-Status, A
 
 Diese Referenz konsolidiert V8-Firmware, V9-Mitschnitte, BM2-3.8.0-Android-App und gezielte Original-Maschinencode-Replays. Konfidenzsprache: **Bestaetigt**, **Glaube ich**, **Unsicher**, **Weiss ich nicht**. Code-Replay ist kein Hardwaretest und kein vollstaendiger V9-Nachweis.
 
-**App-Abgleich 2026-12-08 (0.5.0-alpha76):** Der [aktuelle Implementations- und Messdatenabgleich](../audits/2026-12-08-alpha76-sync-check/README.md) trennt die historischen Firmwarebefunde von der jetzt verwendeten App-Policy. Bei Ladebeginn E6 und bei aktivierter automatischer History zusammen mit E8/E9/E7/E3, bei Ladeende nur History; optionale Ladeprüfung ab 30 s. Beide manuellen Sync-Buttons verwenden den vollständigen Abruf. Keine Änderung der Firmwarebefunde durch diese App-Policy.
+**Aktuelle App-Policy (0.5.0-alpha77):** „Immer“: Kontakt, 15-min-Intervall und Ladeende, jeweils History und anschliessend E6. „Bei Motorstart“: bei Ladebeginn E6 und History; bei Ladeende nur History; optional bei ueber 80 % geschaetzten unbekannten Daten bei Kontakt History und E6. „Nie“: beide Datenarten nur manuell. Optionale Ladepruefung ab 30 s unabhaengig; beide Sync-Buttons verwenden den Vollabruf. Details: [aktuelle Abrufregeln](../features/history-auto-update.md). Der [Messdatenabgleich alpha76](../audits/2026-12-08-alpha76-sync-check/README.md) dokumentiert unveraenderte Protokollbefunde und die damalige App-Policy.
 
 ## Kapitel
 
@@ -41,7 +41,7 @@ Diese Referenz konsolidiert V8-Firmware, V9-Mitschnitte, BM2-3.8.0-Android-App u
 
 ## Audit und App-Grundlage
 
-- [Abgleich alpha76: aktuelle Abruflogik, Messungen und Grenzen](../audits/2026-12-08-alpha76-sync-check/README.md)
+- [Abgleich alpha76: Messungen, damalige Abruflogik und Grenzen](../audits/2026-12-08-alpha76-sync-check/README.md)
 - [History-Eventslot gegen F5 und OEM-Zeitanzeige](../audits/2026-09-12-history-event-slot/README.md)
 - [Archivierte BM2-Captures vom Fahrzeugtest 2026-09-08](../captures/2026-09-08/README.md)
 - [E6-Startwert-Auswahl, Widerlegung des 1-V-Offsets und Abrufstrategie](../audits/2026-09-11-e6-startwert-auswahl/README.md)

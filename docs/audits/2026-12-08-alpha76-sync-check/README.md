@@ -2,6 +2,8 @@
 
 Stand: 2026-12-08. Gepruefter App-Code: `c74f8a3225329b53e1ebac71d14f12ae906e13ed` (0.5.0-alpha76, versionCode 95). [Android CI #355](https://github.com/joker-mik/Open-BM2/actions/runs/48104119021): Unit-Tests, Debug-Build und Signaturpruefung erfolgreich. Nutzer meldet funktionierenden Dev-Stand. Kein neuer Hardware-/HCI-Test in diesem Abgleich; App-Code wurde fuer den Main-Transfer nicht geaendert.
 
+**Nachtrag alpha77:** Die hier beschriebene App-Policy ist der historische Stand alpha76. Die Mess- und Protokollbefunde gelten unveraendert. Seit alpha77 sperrt „Nie“ auch automatisches E6, „Immer“ verwendet Kontakt/15-min-Intervall/Ladeende mit History und E6, und die alte Ladebeginn-/Ladeende-Strategie gilt nur fuer „Bei Motorstart“ mit optionalem Speicherschutz. Der GATT-Ringpuffer ist entfernt. Siehe [aktuelle Abrufregeln](../../features/history-auto-update.md).
+
 ## 1. Gepruefte Grundlagen und Integritaet
 
 - [Kanonische Referenz, 5/6](../../BM2_REFERENCE/05_06.md): Live-Status, Advertising-Startregister, F5 Byte 8.
