@@ -58,12 +58,13 @@ class HistorySyncPolicyTest {
     @Test fun bufferThresholdIsEstimatedAsTwentyEightDays() {
         assertEquals(20_160, HISTORY_BUFFER_SAFETY_SAMPLES)
         assertFalse(historyBufferSafetyReached(now, now - 27L * 24L * 60L * 60_000L))
-        assertTrue(historyBufferSafetyReached(now, now - 28L * 24L * 60L * 60_000L))
+        assertFalse(historyBufferSafetyReached(now, now - 28L * 24L * 60L * 60_000L))
+        assertTrue(historyBufferSafetyReached(now, now - 28L * 24L * 60L * 60_000L - HISTORY_ESTIMATED_SAMPLE_INTERVAL_MS))
         assertTrue(historyBufferSafetyReached(now, null))
         assertEquals(
             HistorySyncReason.BUFFER_SAFETY,
             historySyncReason(HistorySyncMode.CHARGING, now, now - 5_000L, null,
-                now - 28L * 24L * 60L * 60_000L,
+                now - 28L * 24L * 60L * 60_000L - HISTORY_ESTIMATED_SAMPLE_INTERVAL_MS,
                 charging = false, pendingChargeStart = false, pendingChargeEnd = false, safetyEnabled = true),
         )
         assertNull(historySyncReason(HistorySyncMode.CHARGING, now, now - 5_000L, null,
@@ -80,7 +81,7 @@ class HistorySyncPolicyTest {
 
     @Test fun freshEdgesBypassPreviousAttemptCooldownInBothAutomaticModes() {
         for (mode in listOf(HistorySyncMode.ALWAYS, HistorySyncMode.CHARGING)) {
-            assertEquals(HistorySyncReason.CHARGING_STARTED,
+            assertEquals(if (mode == HistorySyncMode.CHARGING) HistorySyncReason.CHARGING_STARTED else null,
                 historySyncReason(mode, now, now - 1000, now - 5000, now - 5000,
                     charging = true, pendingChargeStart = true, pendingChargeEnd = false,
                     safetyEnabled = false, newChargeEdge = true))
@@ -95,6 +96,32 @@ class HistorySyncPolicyTest {
         assertNull(historySyncReason(HistorySyncMode.NEVER, now, null, null, null,
             charging = true, pendingChargeStart = true, pendingChargeEnd = false,
             safetyEnabled = false, newChargeEdge = true))
+    }
+
+    @Test fun onlyMotorStartModeCreatesStartEdges() {
+        for (mode in HistorySyncMode.entries) {
+            val charging = HistoryChargingEdges().observe(1, 1000L, mode).observe(4, 2000L, mode)
+            assertEquals(mode == HistorySyncMode.CHARGING, charging.startAt > 0L)
+            val ended = charging.observe(2, 3000L, mode)
+            assertEquals(mode != HistorySyncMode.NEVER, ended.endAt > 0L)
+        }
+    }
+
+    @Test fun crankPlanSeparatesAllThreeModesAndBufferSafety() {
+        for (reason in HistorySyncReason.entries) {
+            assertEquals(AutomaticCrankRead.NONE, automaticCrankRead(HistorySyncMode.NEVER, reason, true))
+            assertFalse(automaticHistoryReasonAllowed(HistorySyncMode.NEVER, reason, true))
+        }
+        assertFalse(automaticHistoryReasonAllowed(HistorySyncMode.ALWAYS, HistorySyncReason.CHARGING_STARTED, false))
+        for (reason in listOf(HistorySyncReason.REACHABLE, HistorySyncReason.CHARGING_ENDED)) {
+            assertEquals(AutomaticCrankRead.AFTER_HISTORY, automaticCrankRead(HistorySyncMode.ALWAYS, reason, false))
+        }
+        assertEquals(AutomaticCrankRead.BEFORE_HISTORY, automaticCrankRead(HistorySyncMode.CHARGING, HistorySyncReason.CHARGING_STARTED, true))
+        assertEquals(AutomaticCrankRead.NONE, automaticCrankRead(HistorySyncMode.CHARGING, HistorySyncReason.CHARGING_STARTED, false))
+        assertEquals(AutomaticCrankRead.NONE, automaticCrankRead(HistorySyncMode.CHARGING, HistorySyncReason.CHARGING_ENDED, true))
+        assertEquals(AutomaticCrankRead.AFTER_HISTORY, automaticCrankRead(HistorySyncMode.CHARGING, HistorySyncReason.BUFFER_SAFETY, false))
+        assertTrue(automaticHistoryReasonAllowed(HistorySyncMode.CHARGING, HistorySyncReason.BUFFER_SAFETY, true))
+        assertFalse(automaticHistoryReasonAllowed(HistorySyncMode.CHARGING, HistorySyncReason.BUFFER_SAFETY, false))
     }
 
     @Test fun laterEdgeSurvivesOlderHistoryCommit() {

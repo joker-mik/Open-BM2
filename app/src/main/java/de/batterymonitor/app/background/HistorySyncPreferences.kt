@@ -8,6 +8,7 @@ import de.batterymonitor.app.HistoryStore
 import de.batterymonitor.app.HistorySyncMode
 import de.batterymonitor.app.HistorySyncReason
 import de.batterymonitor.app.historySyncReason
+import de.batterymonitor.app.automaticHistoryReasonAllowed
 import java.util.Locale
 
 internal data class HistorySyncConfiguration(
@@ -48,11 +49,21 @@ internal object HistorySyncPreferences {
         )
     }
 
+    @Synchronized
     fun saveConfiguration(context: Context, value: HistorySyncConfiguration) {
-        context.getSharedPreferences(USER_PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_MODE, value.mode.storedValue)
-            .putBoolean(KEY_SAFETY, value.preventBufferLoss)
-            .apply()
+        val previous = configuration(context)
+        val user = context.getSharedPreferences(USER_PREFS, Context.MODE_PRIVATE)
+        user.edit().putString(KEY_MODE, value.mode.storedValue)
+            .putBoolean(KEY_SAFETY, value.preventBufferLoss).apply()
+        if (previous.mode != value.mode) {
+            user.getString("preferred_device_address", null)?.let { address ->
+                // Keep persisted samples and their last successful sync. New
+                // mode starts from a fresh observation, not an old queued edge.
+                devicePrefs(context, address).edit().writeEdges(HistoryChargingEdges())
+                    .remove(KEY_LAST_OBSERVATION).remove(KEY_ATTEMPT).apply()
+                CrankAutoReadPreferences.resetForModeChange(context, address)
+            }
+        }
     }
 
     private fun edges(p: SharedPreferences): HistoryChargingEdges {
@@ -83,13 +94,13 @@ internal object HistorySyncPreferences {
         if (System.currentTimeMillis() - at !in 0L..MAX_ADVERTISEMENT_AGE_MS) return
         val p = devicePrefs(context, address)
         val old = edges(p)
-        val updated = old.observe(status, at)
+        val updated = old.observe(status, at, configuration(context).mode)
         if (updated != old) p.edit().writeEdges(updated).apply()
     }
 
     @Synchronized
     fun hasUnattemptedChargingStart(context: Context, address: String): Boolean =
-        configuration(context).mode != HistorySyncMode.NEVER &&
+        configuration(context).mode == HistorySyncMode.CHARGING &&
             edges(devicePrefs(context, address)).isNew(HistorySyncReason.CHARGING_STARTED)
 
     /** Fresh ordered advertising determines whether an actual operation is due. */
@@ -111,10 +122,9 @@ internal object HistorySyncPreferences {
         if (observedAtMillis <= seen) return null
         val old = edges(p)
         if (observedAtMillis < old.observedAt) return null
-        val updated = old.observe(status, observedAtMillis)
-        p.edit().putLong(KEY_LAST_OBSERVATION, observedAtMillis).writeEdges(updated).apply()
-
         val config = configuration(context)
+        val updated = old.observe(status, observedAtMillis, config.mode)
+        p.edit().putLong(KEY_LAST_OBSERVATION, observedAtMillis).writeEdges(updated).apply()
         if (config.mode == HistorySyncMode.NEVER) return null
         val lastSuccess = if (config.preventBufferLoss && config.mode == HistorySyncMode.CHARGING) {
             bestKnownSuccess(context, address, p.getLong(KEY_SUCCESS, 0L))
@@ -126,7 +136,9 @@ internal object HistorySyncPreferences {
         return historySyncReason(
             mode = config.mode,
             nowMillis = nowMillis,
-            lastSeenMillis = seen.takeIf { it > 0L },
+            // F5 and a completed history prove contact during a GATT read.
+            // A long download must not be mistaken for leaving and reentering range.
+            lastSeenMillis = maxOf(seen, old.observedAt, lastSuccess ?: 0L).takeIf { it > 0L },
             lastAttemptMillis = p.getLong(KEY_ATTEMPT, 0L).takeIf { it > 0L },
             lastSuccessMillis = lastSuccess,
             charging = charging,
@@ -148,7 +160,8 @@ internal object HistorySyncPreferences {
     ): Boolean {
         // A user-triggered full download is allowed even in "Never" mode and
         // does not have to wait for the automatic retry cooldown.
-        if (!manual && configuration(context).mode == HistorySyncMode.NEVER) return false
+        val config = configuration(context)
+        if (!manual && !automaticHistoryReasonAllowed(config.mode, reason, config.preventBufferLoss)) return false
         val p = devicePrefs(context, address)
         if (p.getLong(KEY_LEASE, 0L) > nowMillis) return false
         val currentEdges = edges(p)

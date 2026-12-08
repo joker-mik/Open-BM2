@@ -33,21 +33,23 @@ internal suspend fun runHistorySync(
     allowMissingLatestStart = allowMissingLatestStart,
 )
 
-/** At charging start, collect the one-shot E6 first, then the due history on
- * the same connection. No E6 on history-only/end sessions unless a charging
- * phase is currently pending. Empty/failed E6 must not suppress a possible E3. */
+/** Run the mode-specific automatic plan on one connection. History success
+ * survives an optional empty or failed E6 response, as in the manual reader. */
 internal suspend fun runAutomaticHistorySync(
     address: String,
     connectionGeneration: Long,
     reader: HistorySyncReader,
-    crankPending: Boolean,
+    crankRead: AutomaticCrankRead,
     timeoutMillis: Long = 240_000L,
 ): Boolean = withTimeoutOrNull(timeoutMillis) {
-    if (crankPending) {
+    if (crankRead == AutomaticCrankRead.BEFORE_HISTORY) {
         runHistoryReads(listOf(HistorySyncRead.LATEST_START), address, connectionGeneration,
             reader, timeoutMillis = 20_000L)
     }
-    runHistoryReads(listOf(HistorySyncRead.HISTORY), address, connectionGeneration, reader)
+    val reads = if (crankRead == AutomaticCrankRead.AFTER_HISTORY)
+        listOf(HistorySyncRead.HISTORY, HistorySyncRead.LATEST_START) else listOf(HistorySyncRead.HISTORY)
+    runHistoryReads(reads, address, connectionGeneration, reader,
+        allowMissingLatestStart = crankRead == AutomaticCrankRead.AFTER_HISTORY)
 } ?: false
 
 /** Also used by the standalone start-curve reader for fresh-result and timeout handling. */

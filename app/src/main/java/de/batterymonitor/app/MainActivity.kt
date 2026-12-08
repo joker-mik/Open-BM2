@@ -128,7 +128,7 @@ private val Bad = Color(0xFFFF625A)
 private val Orange = Color(0xFFFF6A00)
 private const val FIVE_MINUTES_MS = 5 * 60 * 1000L
 
-private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, NOTIFICATIONS, LANGUAGE, EXPORT, HISTORY_UPDATE, GATT_LOG, LICENSE }
+private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, NOTIFICATIONS, LANGUAGE, EXPORT, HISTORY_UPDATE, LICENSE }
 private enum class HistoryType { ALL, EVENTS, STARTS, STOPS }
 
 class MainActivity : ComponentActivity() {
@@ -223,7 +223,6 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                     }
                     DrawerEntry(R.drawable.ic_language, tr("Sprache", "Language")) { drawerPage = DrawerPage.LANGUAGE; scope.launch { drawer.close() } }
                     DrawerEntry(R.drawable.ic_nav_history, tr("Aktualisierung History", "History updates")) { drawerPage = DrawerPage.HISTORY_UPDATE; scope.launch { drawer.close() } }
-                    DrawerEntry(R.drawable.ic_nav_history, tr("GATT-Log", "GATT log")) { drawerPage = DrawerPage.GATT_LOG; scope.launch { drawer.close() } }
                     ParkingLocationToggle(german)
                     DrawerEntry(R.drawable.ic_database, tr("Datenexport", "Data export")) { drawerPage = DrawerPage.EXPORT; scope.launch { drawer.close() } }
                     DrawerEntry(R.drawable.ic_license, tr("Lizenz", "License")) { drawerPage = DrawerPage.LICENSE; scope.launch { drawer.close() } }
@@ -249,7 +248,6 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                     DrawerPage.LICENSE -> tr("Lizenz", "License")
                                     DrawerPage.EXPORT -> tr("Datenexport", "Data export")
                                     DrawerPage.HISTORY_UPDATE -> tr("Aktualisierung History", "History updates")
-                                    DrawerPage.GATT_LOG -> tr("GATT-Log", "GATT log")
                                     DrawerPage.NONE -> displayName
                                 },
                             )
@@ -358,7 +356,6 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerPage.NOTIFICATIONS -> NotificationSettingsScreen(pad, german)
                 DrawerPage.EXPORT -> ExportScreen(vm, pad, german)
                 DrawerPage.HISTORY_UPDATE -> HistoryUpdateSettingsScreen(vm, pad, german)
-                DrawerPage.GATT_LOG -> GattLogScreen(pad, german)
                 DrawerPage.NONE -> when (page) {
                     0 -> VoltageScreen(state, vm, pad, german)
                     1 -> CrankScreen(state, vm, pad, german)

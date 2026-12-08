@@ -8,8 +8,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
-import de.batterymonitor.app.GattOpenCause
-import de.batterymonitor.app.GattOpenReason
 import de.batterymonitor.app.ble.BatteryMonitorBleClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -38,7 +36,7 @@ class ChargingProbeJob : JobService() {
                 ChargeAlarmLog.record(applicationContext, address, "Hintergrund-Job", "Gestartet")
                 val ble = BatteryMonitorBleClient(applicationContext)
                 client = ble
-                ble.connectAddress(address, "Battery Monitor", GattOpenCause(GattOpenReason.CHARGING_CHECK, background = true))
+                ble.connectAddress(address, "Battery Monitor")
                 val connected = withTimeoutOrNull(25_000L) {
                     ble.state.first { it.connected || !it.connecting }
                 }

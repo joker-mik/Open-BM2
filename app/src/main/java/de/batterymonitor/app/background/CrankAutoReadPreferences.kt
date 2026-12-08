@@ -2,6 +2,7 @@ package de.batterymonitor.app.background
 
 import android.content.Context
 import android.content.SharedPreferences
+import de.batterymonitor.app.HistorySyncMode
 import de.batterymonitor.app.ble.BROADCAST_INDICATOR_MS
 import de.batterymonitor.app.protocol.ReAdvertisement
 
@@ -17,7 +18,8 @@ internal data class CrankReadQueue(
     val leaseUntilMillis: Long = 0L,
     val charging: Boolean? = null,
 ) {
-    fun observeStatus(status: Int): CrankReadQueue = when {
+    fun observeStatus(status: Int, mode: HistorySyncMode = HistorySyncMode.CHARGING): CrankReadQueue = when {
+        mode != HistorySyncMode.CHARGING -> copy(charging = null, pending = false)
         status !in 1..4 -> this
         status == 4 && charging != true ->
             copy(charging = true, revision = revision + 1, pending = true, lastAttemptMillis = 0L)
@@ -44,8 +46,6 @@ internal data class CrankReadQueue(
         if (revision == attemptRevision) copy(pending = false) else this
 }
 
-internal data class CrankReservation(val id: Long, val retry: Boolean)
-
 internal object CrankAutoReadPreferences {
     // New keys deliberately discard the previous signature/history-based queue.
     private const val OBSERVED = "crank_charge_observed_at"
@@ -70,6 +70,17 @@ internal object CrankAutoReadPreferences {
         .putLong(LEASE_ID, q.leaseId).putLong(LEASE_UNTIL, q.leaseUntilMillis)
         .putInt(CHARGING, when (q.charging) { true -> 1; false -> 0; null -> -1 })
 
+    private fun motorStartMode(context: Context) =
+        HistorySyncPreferences.configuration(context).mode == HistorySyncMode.CHARGING
+
+    @Synchronized
+    fun resetForModeChange(context: Context, address: String) {
+        val p = prefs(context, address)
+        val old = queue(p)
+        p.edit().write(old.copy(pending = false, charging = null, lastAttemptMillis = 0L))
+            .remove(OBSERVED).remove(ADV_OBSERVED).apply()
+    }
+
     @Synchronized
     fun observe(context: Context, address: String, adv: ReAdvertisement, receivedAtMillis: Long) {
         observeStatus(context, address, adv.status, receivedAtMillis, advertisement = true)
@@ -81,7 +92,13 @@ internal object CrankAutoReadPreferences {
         if (status !in 1..4 || at <= 0L || System.currentTimeMillis() - at !in 0L..30_000L) return
         val p = prefs(context, address)
         val old = queue(p)
+        val mode = HistorySyncPreferences.configuration(context).mode
         val editor = p.edit()
+        if (mode != HistorySyncMode.CHARGING) {
+            val cleared = old.observeStatus(status, mode)
+            if (cleared != old) editor.write(cleared).apply()
+            return
+        }
         if (advertisement && at > p.getLong(ADV_OBSERVED, 0L)) {
             editor.putLong(ADV_OBSERVED, if (status == 4) at else 0L)
         }
@@ -93,24 +110,24 @@ internal object CrankAutoReadPreferences {
 
     @Synchronized
     fun isPending(context: Context, address: String): Boolean =
-        queue(prefs(context, address)).let { it.pending && it.charging == true }
+        motorStartMode(context) && queue(prefs(context, address)).let { it.pending && it.charging == true }
 
     @Synchronized
     fun isActive(context: Context, address: String): Boolean =
         queue(prefs(context, address)).active(System.currentTimeMillis())
 
     @Synchronized
-    fun reserve(context: Context, address: String): CrankReservation? {
+    fun reserve(context: Context, address: String): Long? {
+        if (!motorStartMode(context)) return null
         val p = prefs(context, address)
-        val old = queue(p)
-        val next = old.reserve(System.currentTimeMillis(), p.getLong(ADV_OBSERVED, 0L)) ?: return null
-        return CrankReservation(next.leaseId, old.lastAttemptMillis > 0L).takeIf { p.edit().write(next).commit() }
+        val next = queue(p).reserve(System.currentTimeMillis(), p.getLong(ADV_OBSERVED, 0L)) ?: return null
+        return next.leaseId.takeIf { p.edit().write(next).commit() }
     }
 
     @Synchronized
     fun ownsReservation(context: Context, address: String, id: Long): Boolean {
         val q = queue(prefs(context, address))
-        return q.leaseId == id && q.active(System.currentTimeMillis()) && q.pending && q.charging == true
+        return motorStartMode(context) && q.leaseId == id && q.active(System.currentTimeMillis()) && q.pending && q.charging == true
     }
 
     @Synchronized
@@ -123,6 +140,7 @@ internal object CrankAutoReadPreferences {
     /** Called at the actual E6 request, including requests sharing a History GATT session. */
     @Synchronized
     fun beginRead(context: Context, address: String): Long? {
+        if (!motorStartMode(context)) return null
         val p = prefs(context, address)
         val q = queue(p)
         if (!q.pending || q.charging != true) return null

@@ -65,7 +65,7 @@ class HistorySyncFlowTest {
     fun automaticChargingSyncReadsE6BeforeHistoryEvenWhenE6IsEmpty() = runBlocking {
         val reader = FakeReader()
         val result = async(start = CoroutineStart.UNDISPATCHED) {
-            runAutomaticHistorySync(address, generation, reader, crankPending = true)
+            runAutomaticHistorySync(address, generation, reader, crankRead = AutomaticCrankRead.BEFORE_HISTORY)
         }
         assertEquals(listOf(HistorySyncRead.LATEST_START), reader.started)
         reader.state.value = reader.state.value.copy(crankLoading = false, crankStageText = "Keine neue Startkurve")
@@ -79,11 +79,33 @@ class HistorySyncFlowTest {
     fun automaticHistoryAtChargingEndNeverReadsE6() = runBlocking {
         val reader = FakeReader()
         val result = async(start = CoroutineStart.UNDISPATCHED) {
-            runAutomaticHistorySync(address, generation, reader, crankPending = false)
+            runAutomaticHistorySync(address, generation, reader, crankRead = AutomaticCrankRead.NONE)
         }
         assertEquals(listOf(HistorySyncRead.HISTORY), reader.started)
         reader.completeHistory()
         assertTrue(result.await())
+    }
+
+    @Test
+    fun automaticAlwaysAndBufferSyncReadHistoryThenOptionalE6() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runAutomaticHistorySync(address, generation, reader, crankRead = AutomaticCrankRead.AFTER_HISTORY)
+        }
+        assertEquals(listOf(HistorySyncRead.HISTORY), reader.started)
+        reader.completeHistory()
+        yield()
+        assertEquals(listOf(HistorySyncRead.HISTORY, HistorySyncRead.LATEST_START), reader.started)
+        reader.state.value = reader.state.value.copy(crankLoading = false)
+        assertTrue(result.await())
+    }
+
+    @Test
+    fun automaticAlwaysDoesNotRequestE6IfHistoryFailed() = runBlocking {
+        val reader = FakeReader()
+        reader.reject = HistorySyncRead.HISTORY
+        assertFalse(runAutomaticHistorySync(address, generation, reader, crankRead = AutomaticCrankRead.AFTER_HISTORY))
+        assertEquals(listOf(HistorySyncRead.HISTORY), reader.started)
     }
 
     @Test

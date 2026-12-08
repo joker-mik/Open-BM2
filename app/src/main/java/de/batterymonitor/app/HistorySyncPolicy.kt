@@ -22,6 +22,30 @@ internal enum class HistorySyncReason {
     BUFFER_SAFETY,
 }
 
+internal enum class AutomaticCrankRead { NONE, BEFORE_HISTORY, AFTER_HISTORY }
+
+internal fun automaticHistoryReasonAllowed(mode: HistorySyncMode, reason: HistorySyncReason?, safetyEnabled: Boolean): Boolean =
+    when (mode) {
+        HistorySyncMode.NEVER -> false
+        HistorySyncMode.ALWAYS -> reason == HistorySyncReason.REACHABLE || reason == HistorySyncReason.CHARGING_ENDED
+        HistorySyncMode.CHARGING -> reason == HistorySyncReason.CHARGING_STARTED ||
+            reason == HistorySyncReason.CHARGING_ENDED || (reason == HistorySyncReason.BUFFER_SAFETY && safetyEnabled)
+    }
+
+/** ALWAYS follows the OEM history -> optional E6 order. CHARGING prioritizes
+ * a one-shot E6 only at charging start. Buffer protection is a full catch-up. */
+internal fun automaticCrankRead(mode: HistorySyncMode, reason: HistorySyncReason?, crankPending: Boolean): AutomaticCrankRead =
+    when (mode) {
+        HistorySyncMode.NEVER -> AutomaticCrankRead.NONE
+        HistorySyncMode.ALWAYS -> if (automaticHistoryReasonAllowed(mode, reason, false))
+            AutomaticCrankRead.AFTER_HISTORY else AutomaticCrankRead.NONE
+        HistorySyncMode.CHARGING -> when (reason) {
+            HistorySyncReason.CHARGING_STARTED -> if (crankPending) AutomaticCrankRead.BEFORE_HISTORY else AutomaticCrankRead.NONE
+            HistorySyncReason.BUFFER_SAFETY -> if (crankPending) AutomaticCrankRead.BEFORE_HISTORY else AutomaticCrankRead.AFTER_HISTORY
+            else -> AutomaticCrankRead.NONE
+        }
+    }
+
 /** State of an explicitly requested complete history download. */
 internal enum class HistoryManualSyncPhase {
     IDLE,
@@ -48,12 +72,12 @@ internal data class HistoryChargingEdges(
     val endAt: Long = 0L,
     val attemptedEdgeAt: Long = 0L,
 ) {
-    fun observe(status: Int, at: Long): HistoryChargingEdges {
+    fun observe(status: Int, at: Long, mode: HistorySyncMode = HistorySyncMode.CHARGING): HistoryChargingEdges {
         if (status !in 1..4 || at <= 0L || at <= observedAt) return this
         val next = status == 4
         return copy(charging = next, observedAt = at,
-            startAt = if (!next) 0L else if (charging != true) at else startAt,
-            endAt = if (!next && charging == true) at else endAt)
+            startAt = if (mode != HistorySyncMode.CHARGING || !next) 0L else if (charging != true) at else startAt,
+            endAt = if (mode == HistorySyncMode.NEVER) 0L else if (!next && charging == true) at else endAt)
     }
 
     fun edgeAt(reason: HistorySyncReason?): Long = when (reason) {
@@ -104,7 +128,7 @@ internal fun estimatedPendingHistory(
 
 internal fun historyBufferSafetyReached(nowMillis: Long, lastSuccessMillis: Long?): Boolean =
     estimatedUnknownHistorySamples(nowMillis, lastSuccessMillis)
-        ?.let { it >= HISTORY_BUFFER_SAFETY_SAMPLES } ?: true
+        ?.let { it > HISTORY_BUFFER_SAFETY_SAMPLES } ?: true
 
 internal fun historySyncReason(
     mode: HistorySyncMode,
@@ -120,7 +144,7 @@ internal fun historySyncReason(
 ): HistorySyncReason? {
     if (mode == HistorySyncMode.NEVER) return null
     val edge = when {
-        charging && pendingChargeStart -> HistorySyncReason.CHARGING_STARTED
+        mode == HistorySyncMode.CHARGING && charging && pendingChargeStart -> HistorySyncReason.CHARGING_STARTED
         !charging && pendingChargeEnd -> HistorySyncReason.CHARGING_ENDED
         else -> null
     }

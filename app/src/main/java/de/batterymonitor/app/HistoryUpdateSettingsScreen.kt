@@ -116,7 +116,7 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
         
                     )
                     CompactHistoryOption(
-                        title = tr("Laden erkannt", "Charging detected"),
+                        title = tr("Bei Motorstart", "At engine start"),
                         selected = config.mode == HistorySyncMode.CHARGING,
                         onSelect = { vm.setHistorySyncMode(HistorySyncMode.CHARGING) },
         
@@ -137,7 +137,7 @@ internal fun HistoryUpdateSettingsScreen(vm: Bm2ViewModel, pad: PaddingValues, g
                             onCheckedChange = vm::setHistoryBufferSafety,
                         )
                         Text(
-                            tr("Oder bei 80 % unbekannten Daten", "Or at 80% unknown data"),
+                            tr("Oder bei über 80 % unbekannten Daten", "Or above 80% unknown data"),
                             fontSize = 14.sp,
                             modifier = Modifier
                                 .weight(1f)
@@ -246,20 +246,20 @@ private fun historyHelpText(help: HistoryHelp, german: Boolean, hasBackgroundPer
             "These settings only control automatic history downloads through GATT. The live overview continues receiving Bluetooth broadcasts. Manual downloads and explicitly started tests are independent.",
         )
         HistoryHelp.ALWAYS -> tr("Immer", "Always") to tr(
-            "Sobald das ausgewählte Gerät in Reichweite ist, werden die gespeicherten Messpunkte automatisch abgerufen. Bei dauerhafter Reichweite frühestens nach 15 Minuten erneut, zusätzlich bei Ladebeginn und Ladeende. Bei Ladebeginn wird auch die Startkurve abgefragt. Die GATT-Verbindung wird nach jedem Abruf getrennt.",
-            "Retrieve stored measurements when the selected device comes into range and at least 15 minutes apart during continuous presence, plus at charging start and end. Charging start also requests the cranking curve. GATT disconnects after each retrieval.",
+            "Sobald das ausgewählte Gerät in Reichweite ist, werden History und die verfügbare Startkurve abgerufen. Bei dauerhafter Reichweite erneut nach 15 Minuten und zusätzlich bei Ladeende. Ladebeginn allein löst keinen zusätzlichen Abruf aus. Die GATT-Verbindung wird nach jedem Abruf getrennt.",
+            "Retrieve history and the available cranking curve when the selected device comes into range, again after 15 minutes of continuous presence, and at charging end. Charging start alone does not trigger an extra retrieval. GATT disconnects after each retrieval.",
         )
         HistoryHelp.NEVER -> tr("Nie", "Never") to tr(
-            "Es werden keine automatischen Verbindungen für die History aufgebaut. Live-Anzeige und Benachrichtigungen bleiben aktiv. Der Button „Synchronisieren“ funktioniert weiterhin.",
-            "No automatic connections are opened for history. Live data and notifications continue. The “Sync” button still works.",
+            "History und Startkurven werden ausschließlich über einen der beiden Sync-Buttons abgeholt. Live-Anzeige und aktivierte Benachrichtigungen einschließlich der Ladeprüfung bleiben unabhängig davon aktiv.",
+            "History and cranking curves are retrieved only using either manual Sync button. Live readings and enabled notifications, including the charging check, remain independent.",
         )
-        HistoryHelp.CHARGING -> tr("Laden erkannt", "Charging detected") to tr(
+        HistoryHelp.CHARGING -> tr("Bei Motorstart", "At engine start") to tr(
             "Bei Ladebeginn (Gerätestatus 4) werden die Startkurve und die History über dieselbe GATT-Verbindung abgeholt. Bei Ladeende wird nur die History erneut abgeholt. Externes Laden kann ebenfalls Status 4 auslösen: Das ist kein sicherer Motorlaufnachweis.",
             "Retrieve the cranking curve and history over one GATT connection when charging starts (status 4). When charging ends, retrieve history only. An external charger may also trigger status 4: this does not prove the engine is running.",
         )
         HistoryHelp.BUFFER -> tr("80 % unbekannte Daten", "80% unknown data") to tr(
-            "Zusätzlicher Schutz vor Datenverlust: Wenn seit dem letzten erfolgreichen Abruf ungefähr 28 Tage vergangen sind, wird auch ohne Ladeerkennung bei Reichweite synchronisiert. Grundlage sind bis zu 35 Tage History im 2-Minuten-Raster, rechnerisch 25.200 Messpunkte. Die tatsächliche nutzbare Speicherkapazität ist noch nicht exakt nachgewiesen.",
-            "Additional protection against data loss: after roughly 28 days since the last successful retrieval, sync when in range even without charging. Based on up to 35 days of history at 2-minute intervals, approximately 25,200 samples. Exact usable device capacity is not yet verified.",
+            "Zusätzlicher Schutz vor Datenverlust: Sobald die geschätzte Menge unbekannter Daten über 80 % liegt (mehr als ungefähr 28 Tage), werden History und verfügbare Startkurve bei Kontakt auch ohne Ladeerkennung abgerufen. Bei unbekanntem letztem Abruf wird vorsorglich synchronisiert. Grundlage sind bis zu 35 Tage History im 2-Minuten-Raster, rechnerisch 25.200 Messpunkte. Die tatsächliche nutzbare Speicherkapazität ist noch nicht exakt nachgewiesen.",
+            "Additional protection against data loss: when the estimated unknown data exceeds 80% (more than roughly 28 days), retrieve history and the available cranking curve when in range regardless of charging. If the last retrieval is unknown, sync as a precaution. Based on up to 35 days of history at 2-minute intervals, approximately 25,200 samples. Exact usable device capacity is not yet verified.",
         )
         HistoryHelp.STORAGE -> tr("Nicht synchronisierte Messpunkte", "Unsynchronized measurements") to tr(
             "Ohne GATT können weder der genaue aktuelle Füllstand noch die exakte Anzahl unbekannter Messpunkte ausgelesen werden. Die Anzeige schätzt die Zahl aus dem letzten erfolgreichen Abruf und einem neuen Messpunkt alle zwei Minuten. Die Prozentangabe bezieht sich auf den geschätzten 35-Tage-Speicher mit 25.200 Messpunkten. Bei längerer Pause können ältere Punkte bereits überschrieben sein. Der manuelle Abruf fordert über E7/E3 alle momentan verfügbaren Messpunkte an, nicht nur die Schätzung.",
@@ -278,8 +278,8 @@ private fun historyHelpText(help: HistoryHelp, german: Boolean, hasBackgroundPer
             },
         )
         HistoryHelp.MANUAL -> tr("Synchronisieren", "Sync") to tr(
-            "Hier werden die Geräteinformationen, die gesamte verfügbare History und der letzte im BM2 verfügbare Startvorgang abgerufen. Die App verbindet sich bei Bedarf automatisch mit dem Gerät in Reichweite. Ein neuer Start- oder Ladetest wird dabei nicht gestartet. Bereits gespeicherte Daten bleiben erhalten, auch wenn ein Abruf fehlschlägt. Im Reiter „History“ aktualisiert derselbe Button nur die History. Beide Abrufe sind auch bei „Nie“ möglich.",
-            "This retrieves device information, all available history and the last cranking record available on the BM2. The app connects automatically when the device is in range. It does not start a new cranking or charging test. Previously saved data is preserved even if a retrieval fails. In the “History” tab, the same button updates history only. Both requests also work in “Never” mode.",
+            "Hier werden die Geräteinformationen, die gesamte verfügbare History und der letzte im BM2 verfügbare Startvorgang abgerufen. Die App verbindet sich bei Bedarf automatisch mit dem Gerät in Reichweite. Ein neuer Start- oder Ladetest wird dabei nicht gestartet. Bereits gespeicherte Daten bleiben erhalten, auch wenn ein Abruf fehlschlägt. Beide Sync-Buttons führen denselben vollständigen Abruf aus, auch bei „Nie“. Eine bereits abgeholte Startkurve kann ohne Antwort bleiben; das ist kein Fehler.",
+            "This retrieves device information, all available history and the last cranking record available on the BM2. The app connects automatically when the device is in range. It does not start a new cranking or charging test. Previously saved data is preserved even if a retrieval fails. Both Sync buttons perform the same complete retrieval, including in “Never” mode. A previously retrieved cranking curve may return no reply; this is normal.",
         )
     }
 }

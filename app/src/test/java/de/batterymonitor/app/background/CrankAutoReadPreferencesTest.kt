@@ -1,5 +1,6 @@
 package de.batterymonitor.app.background
 
+import de.batterymonitor.app.HistorySyncMode
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -19,6 +20,16 @@ class CrankAutoReadPreferencesTest {
         assertTrue(next.pending)
         assertNotEquals(charging.revision, next.revision)
         assertEquals(next, next.observeStatus(0))
+    }
+
+    @Test fun neverAndAlwaysCannotArmStandaloneCrankReads() {
+        for (mode in listOf(HistorySyncMode.NEVER, HistorySyncMode.ALWAYS)) {
+            val oldPending = CrankReadQueue().observeStatus(4)
+            val cleared = oldPending.observeStatus(4, mode)
+            assertFalse(cleared.pending)
+            assertNull(cleared.reserve(100_000L, 99_999L))
+            assertFalse(cleared.observeStatus(1, mode).observeStatus(4, mode).pending)
+        }
     }
 
     @Test fun connectionFailureRetriesAtNextFreshSignalWithoutWaitingAMinute() {
