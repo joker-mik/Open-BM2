@@ -4,6 +4,8 @@ Stand: 2026-09-12, Dokumentversion 3.9. Kapitel 5/6 unterscheiden Live-Status, A
 
 Diese Referenz konsolidiert V8-Firmware, V9-Mitschnitte, BM2-3.8.0-Android-App und gezielte Original-Maschinencode-Replays. Konfidenzsprache: **Bestaetigt**, **Glaube ich**, **Unsicher**, **Weiss ich nicht**. Code-Replay ist kein Hardwaretest und kein vollstaendiger V9-Nachweis.
 
+**App-Abgleich 2026-12-08 (0.5.0-alpha76):** Der [aktuelle Implementations- und Messdatenabgleich](../audits/2026-12-08-alpha76-sync-check/README.md) trennt die historischen Firmwarebefunde von der jetzt verwendeten App-Policy. Bei Ladebeginn E6 und bei aktivierter automatischer History zusammen mit E8/E9/E7/E3, bei Ladeende nur History; optionale Ladeprüfung ab 30 s. Beide manuellen Sync-Buttons verwenden den vollständigen Abruf. Keine Änderung der Firmwarebefunde durch diese App-Policy.
+
 ## Kapitel
 
 1. [Grundlage, Hardware, BLE und AES](00_04.md)
@@ -39,6 +41,7 @@ Diese Referenz konsolidiert V8-Firmware, V9-Mitschnitte, BM2-3.8.0-Android-App u
 
 ## Audit und App-Grundlage
 
+- [Abgleich alpha76: aktuelle Abruflogik, Messungen und Grenzen](../audits/2026-12-08-alpha76-sync-check/README.md)
 - [History-Eventslot gegen F5 und OEM-Zeitanzeige](../audits/2026-09-12-history-event-slot/README.md)
 - [Archivierte BM2-Captures vom Fahrzeugtest 2026-09-08](../captures/2026-09-08/README.md)
 - [E6-Startwert-Auswahl, Widerlegung des 1-V-Offsets und Abrufstrategie](../audits/2026-09-11-e6-startwert-auswahl/README.md)

@@ -2,9 +2,16 @@
 
 ## Reliability update
 
-The `0.5.0-alpha3` changes cover Android background reception, stable retained
-readings, automatic settings refresh and revised device controls. See
-[the implementation and device-test notes](docs/APP_RELIABILITY_2026-10-21.md).
+The current `0.5.0-alpha76` synchronization policy is advertising-first:
+charging start requests E6 and any enabled automatic history together;
+charging end requests history only. An optional charging warning evaluates
+fresh F5 activity at least 30 seconds after the observed charging loss.
+Both manual sync controls use the same full download, with optional E6.
+See [current synchronization behavior](docs/features/history-auto-update.md)
+and [measurement/implementation cross-check](docs/audits/2026-12-08-alpha76-sync-check/README.md).
+
+Earlier Android background reception, retained readings and device-control
+changes are documented in [the reliability notes](docs/APP_RELIABILITY_2026-10-21.md).
 
 Battery Monitor is a small, offline-first Android client for BM2 battery monitors. The first milestone is intentionally read-only: connect over Bluetooth Low Energy, show live battery data and read the device history.
 
@@ -45,7 +52,14 @@ Locally, use Android Studio with JDK 17 and Android SDK 36. The CI currently use
 
 ## Status and validation
 
-This is an early diagnostic build. The protocol implementation is based on static reverse engineering and still needs verification against a real BM2. In particular, history framing, the unknown 16-bit history field and BLE operation timing must be validated with real captures before treating the parser as production-ready.
+This is an alpha diagnostic build. The protocol is grounded in V8 firmware
+audits, real V9 captures and OEM app analysis; the [canonical reference](docs/BM2_REFERENCE/README.md)
+documents the evidence and its limits. History framing, event-slot layout
+and the E6 head value are supported by the recorded measurements; exact
+firmware-wide timing, buffer wrap and motor-running inference remain open.
+The 30-second charging warning is an app heuristic, not a direct motion
+or alternator diagnosis. The overview's "Last engine start" label denotes
+the BM2's last advertised saved start value, not the curve minimum.
 
 Firmware update support is intentionally out of scope for the MVP.
 

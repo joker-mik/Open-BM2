@@ -1,6 +1,25 @@
 # Automatische History-Aktualisierung
 
-**Aktueller Stand (alpha76):** Bei Ladebeginn gemeinsam E6 und History; bei Ladeende nur History; separat nach 30 Sekunden Bewegungsprüfung, sofern aktiviert. Beide manuellen Sync-Buttons verwenden den vollständigen Abruf. Die weiter unten dokumentierten älteren Entwicklungsstände sind historisch; bei Widersprüchen gilt der letzte Abschnitt.
+## Aktueller Stand: 0.5.0-alpha76 (2026-12-08)
+
+| Auslöser | E6-Startkurve | History | Ladeprüfung |
+|---|---|---|---|
+| Ladebeginn (Status 4) | Ja, einmal je beobachteter Ladephase | Ja, bei „Laden erkannt“ oder „Immer“, gemeinsam mit E6 | Nein |
+| Unverändert Status 4 | Nur Wiederholung bei offenem E6-Transportfehler | Nur nach den gewählten zusätzlichen Regeln | Nein |
+| Ladeende (4 → 1/2/3) | Nein | Ja, bei „Laden erkannt“ oder „Immer“ | Vormerken, noch nicht prüfen |
+| Ab 30 s nach Ladeende | Nein | Kein zusätzlicher History-Trigger allein durch die Prüfung | Falls aktiviert, frisches F5-Flag 1 → Warnhinweis, 0 → keine Meldung; erneute Ladung verwirft die Prüfung |
+| Manueller Sync (beide Buttons) | Optional E6 nach erfolgreicher History | Alle verfügbaren History-Punkte, bei Bedarf GATT verbinden | Keine eigene Prüfung |
+| Ruhestatus ohne Ladewechsel | Nein | Nur nach „Immer“/aktivem Speicherschutz | Nein |
+
+Beide Buttons rufen dieselbe Funktion `syncAllHistoryNow()` auf. Die gewohnte Abfolge aus „Aktualisierung History“ (Device-Info, E8/E9, E7/E3, optional E6) bleibt erhalten. E6 ohne neue Daten ist normal, eine vorhandene Kurve bleibt gespeichert. Die automatische Kombination bei Ladebeginn priorisiert dagegen E6, um die nur einmal verfügbare Kurve möglichst früh lokal zu sichern. „Nie“ schaltet ausschließlich die automatische History ab; manueller Sync, E6 bei Ladebeginn und aktivierte Ladeprüfung bleiben unabhängig. Eine bereits laufende Verbindung darf einen fälligen F5-Wert liefern, ohne eine neue Verbindung zu öffnen. Die 30 Sekunden laufen ab der beobachteten Flanke, nicht ab einem gesicherten physikalischen Motorstopp.
+
+Neue Ladeflanken werden sofort berücksichtigt, die 60-s-Sperre gilt nur für Wiederholversuche/sonstige automatische History. Ein E6-Wiederholversuch benötigt ein frisches Signal innerhalb derselben Ladephase. Der 3-Minuten-GATT-Log erfasst Verbindungsöffnungen und ihren geplanten Anlass, nicht die tatsächlichen einzelnen Protokollantworten. Die bisherige Verfügbarkeits- und Parallelzugriffssperre gilt für beide Buttons.
+
+Protokollbezug, Messwerte, verifizierter Archivhash und offene Punkte: [Abgleich alpha76](../audits/2026-12-08-alpha76-sync-check/README.md). Dieser aktuelle Abschnitt und der letzte alpha76-Abschnitt ersetzen widersprechende ältere Entwürfe. Der nachfolgende Verlauf bleibt als Entwicklungshistorie erhalten.
+
+---
+
+## Historische Implementationsnotizen (alpha19 bis alpha75)
 
 ## Einstellungen im Hamburger-Menue
 
