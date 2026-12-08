@@ -242,8 +242,8 @@ private fun historyHelpText(help: HistoryHelp, german: Boolean, hasBackgroundPer
     fun tr(de: String, en: String) = if (german) de else en
     return when (help) {
         HistoryHelp.GENERAL -> tr("Aktualisierung History", "History updates") to tr(
-            "Diese Einstellung steuert nur automatische History-Abrufe über GATT. Die normale Live-Übersicht wird weiterhin über Bluetooth-Broadcasts aktualisiert. Manuelle Abrufe und ausdrücklich gestartete Tests sind unabhängig davon möglich.",
-            "These settings only control automatic history downloads through GATT. The live overview continues receiving Bluetooth broadcasts. Manual downloads and explicitly started tests are independent.",
+            "Diese Einstellung steuert automatische History- und Startkurvenabrufe über GATT. Die normale Live-Übersicht wird weiterhin über Bluetooth-Broadcasts aktualisiert. Manuelle Abrufe und ausdrücklich gestartete Tests sind unabhängig davon möglich.",
+            "These settings control automatic history and cranking curve downloads through GATT. The live overview continues receiving Bluetooth broadcasts. Manual downloads and explicitly started tests are independent.",
         )
         HistoryHelp.ALWAYS -> tr("Immer", "Always") to tr(
             "Sobald das ausgewählte Gerät in Reichweite ist, werden History und die verfügbare Startkurve abgerufen. Bei dauerhafter Reichweite erneut nach 15 Minuten und zusätzlich bei Ladeende. Ladebeginn allein löst keinen zusätzlichen Abruf aus. Die GATT-Verbindung wird nach jedem Abruf getrennt.",
