@@ -641,6 +641,8 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
                 val top = 12.dp.toPx()
                 val right = size.width - 8.dp.toPx()
                 val bottom = size.height - 24.dp.toPx()
+                if (right <= left || bottom <= top) return@Canvas
+                val gridColor = Color(0xFF414141)
                 val end = newestTime ?: System.currentTimeMillis()
                 val start = end - LIVE_CHART_WINDOW_MILLIS
                 fun xFor(timeMillis: Long): Float =
@@ -658,14 +660,14 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
 
                 scale.ticks.forEach { level ->
                     val y = bottom - ((level - minV) / (maxV - minV)) * (bottom - top)
-                    drawLine(Color.DarkGray, Offset(left, y), Offset(right, y), 1.dp.toPx())
+                    drawLine(gridColor, Offset(left, y), Offset(right, y), 1.dp.toPx())
                     val label = if (level % 1f == 0f) "${level.toInt()}V" else "%.1fV".format(Locale.US, level)
                     drawContext.canvas.nativeCanvas.drawText(label, 2.dp.toPx(), y + 3.dp.toPx(), paint)
                 }
                 val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
                 liveChartTimeTicks(start, end).forEach { tick ->
                     val x = xFor(tick.timeMillis)
-                    drawLine(Color.DarkGray, Offset(x, top), Offset(x, bottom), 1.dp.toPx())
+                    drawLine(gridColor, Offset(x, top), Offset(x, bottom), 1.dp.toPx())
                     if (tick.showLabel) {
                         val label = timeFormat.format(Date(tick.timeMillis))
                         val labelLeft = x - paint.measureText(label) / 2f
@@ -676,6 +678,13 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
                         }
                     }
                 }
+                // Keep all four plot boundaries fixed while minute ticks scroll.
+                drawRect(
+                    color = gridColor,
+                    topLeft = Offset(left, top),
+                    size = Size(right - left, bottom - top),
+                    style = Stroke(width = 1.dp.toPx()),
+                )
                 if (visible.isEmpty()) return@Canvas
 
                 fun yFor(voltage: Float): Float =
