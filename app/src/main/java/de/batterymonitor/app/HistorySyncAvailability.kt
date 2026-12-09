@@ -10,6 +10,7 @@ internal const val HISTORY_BROADCAST_HANDOVER_MS = 10_000L
 
 internal enum class HistorySyncScope {
     HISTORY_ONLY,
+    LATEST_START_ONLY,
     ALL_DATA,
 }
 

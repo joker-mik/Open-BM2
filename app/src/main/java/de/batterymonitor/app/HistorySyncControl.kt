@@ -111,7 +111,7 @@ internal fun HistorySyncControl(
     }
 }
 
-private fun historySyncBlockerMessage(blocker: HistorySyncBlocker, german: Boolean): String? {
+internal fun historySyncBlockerMessage(blocker: HistorySyncBlocker, german: Boolean): String? {
     fun tr(de: String, en: String) = if (german) de else en
     return when (blocker) {
         HistorySyncBlocker.NONE -> null

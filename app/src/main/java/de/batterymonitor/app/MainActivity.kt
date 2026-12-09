@@ -727,6 +727,8 @@ private fun CrankHelpButton(german: Boolean, modifier: Modifier = Modifier) {
                     "Below 9.60 V, the cranking voltage is in the weak-start range. If this happens repeatedly, have the battery and starting system checked."))
                 Text(tr("„Minimum“ ist der tiefste Messpunkt im Diagramm. Er kann von der Startspannung oben abweichen. Die Sekundenangaben der Kurve sind Näherungswerte.",
                     "Minimum is the lowest point on the curve. It can differ from the cranking voltage shown above. The time marks on the curve are approximate."))
+                Text(tr("Ziehe die Ansicht nach unten, um den letzten verfügbaren Startvorgang bei erreichbarem BM2 abzurufen. Eine bereits abgeholte Kurve wird möglicherweise nicht erneut geliefert.",
+                    "Pull down to retrieve the latest available cranking curve when the BM2 is in range. A curve that has already been retrieved may not be delivered again."))
             }
         },
         confirmButton = { TextButton(onClick = { open = false }) { Text(tr("Schließen", "Close")) } },
@@ -744,46 +746,50 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
         vm.onCrankScreenOpened()
         onDispose { vm.onCrankScreenClosed() }
     }
-    Column(Modifier.fillMaxSize().padding(pad).background(AppBlack).padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (readPhase in listOf(CrankReadPhase.WAITING, CrankReadPhase.CONNECTING, CrankReadPhase.READING) || state.crankLoading) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-        // Opening this tab never starts a GATT request. Missing E6 results
-        // are normal: retain and display locally saved curves without errors.
-        if (stored.isEmpty()) {
-            CrankHelpButton(german, Modifier.align(Alignment.End))
-            Text(if (german) "Noch keine Startkurven gespeichert." else "No cranking curves saved yet.", color = Color.LightGray)
-        } else {
-            HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { index ->
-                val item = stored[index]
-                Column(Modifier.fillMaxSize().then(if (landscape) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(formatDate(item.fetchedAtMillis), color = Color.LightGray, fontSize = 15.sp)
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
-                        Box(Modifier.fillMaxWidth()) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(if (german) "Startspannung" else "Cranking voltage", color = Color.LightGray)
-                                Text("%.2f V".format(Locale.US, item.crankVoltage), fontSize = 38.sp, fontWeight = FontWeight.Bold)
-                                Text(crankRatingName(item.status, german), color = if (item.status == 1) Good else Warn, fontWeight = FontWeight.Bold)
-                                CrankVoltageRange(item.crankVoltage, german)
+    Bm2PullToRefresh(vm, state, HistorySyncScope.LATEST_START_ONLY, german,
+        modifier = Modifier.fillMaxSize().padding(pad).background(AppBlack),
+        nonScrollingContent = true) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (readPhase in listOf(CrankReadPhase.WAITING, CrankReadPhase.CONNECTING)) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            // Opening this tab never starts a GATT request. Missing E6 results
+            // are normal: retain and display locally saved curves without errors.
+            if (stored.isEmpty()) {
+                CrankHelpButton(german, Modifier.align(Alignment.End))
+                Text(if (german) "Noch keine Startkurven gespeichert." else "No cranking curves saved yet.", color = Color.LightGray)
+            } else {
+                HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { index ->
+                    val item = stored[index]
+                    Column(Modifier.fillMaxSize().then(if (landscape) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(formatDate(item.fetchedAtMillis), color = Color.LightGray, fontSize = 15.sp)
+                        Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
+                            Box(Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(if (german) "Startspannung" else "Cranking voltage", color = Color.LightGray)
+                                    Text("%.2f V".format(Locale.US, item.crankVoltage), fontSize = 38.sp, fontWeight = FontWeight.Bold)
+                                    Text(crankRatingName(item.status, german), color = if (item.status == 1) Good else Warn, fontWeight = FontWeight.Bold)
+                                    CrankVoltageRange(item.crankVoltage, german)
+                                }
+                                CrankHelpButton(german, Modifier.align(Alignment.TopEnd).padding(6.dp))
                             }
-                            CrankHelpButton(german, Modifier.align(Alignment.TopEnd).padding(6.dp))
                         }
-                    }
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth().then(if (landscape) Modifier.height(240.dp) else Modifier.weight(1f))) {
-                        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(if (german) "Spannungsverlauf" else "Voltage curve", fontWeight = FontWeight.SemiBold)
-                            CrankingVoltageChart(item.curve, Modifier.weight(1f).fillMaxWidth())
-                            Text("${if (german) "Minimum" else "Minimum"}: ${item.curveMinimum?.let { "%.2f V".format(Locale.US, it) } ?: "–"}", color = Color.LightGray, fontSize = 13.sp)
+                        Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth().then(if (landscape) Modifier.height(240.dp) else Modifier.weight(1f))) {
+                            Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(if (german) "Spannungsverlauf" else "Voltage curve", fontWeight = FontWeight.SemiBold)
+                                CrankingVoltageChart(item.curve, Modifier.weight(1f).fillMaxWidth())
+                                Text("${if (german) "Minimum" else "Minimum"}: ${item.curveMinimum?.let { "%.2f V".format(Locale.US, it) } ?: "–"}", color = Color.LightGray, fontSize = 13.sp)
+                            }
                         }
                     }
                 }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                repeat(5) { index ->
-                    Box(Modifier.padding(horizontal = 7.dp, vertical = 6.dp).size(if (pager.currentPage == index) 11.dp else 8.dp)
-                        .background(if (index < stored.size && pager.currentPage == index) Accent else Panel2, androidx.compose.foundation.shape.CircleShape))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    repeat(5) { index ->
+                        Box(Modifier.padding(horizontal = 7.dp, vertical = 6.dp).size(if (pager.currentPage == index) 11.dp else 8.dp)
+                            .background(if (index < stored.size && pager.currentPage == index) Accent else Panel2, androidx.compose.foundation.shape.CircleShape))
+                    }
                 }
             }
         }

@@ -86,6 +86,13 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     private var historySessionGeneration = 0L
     private val _historyManualSync = MutableStateFlow(HistoryManualSyncPhase.IDLE)
     internal val historyManualSync = _historyManualSync.asStateFlow()
+    private val _crankManualSync = MutableStateFlow(HistoryManualSyncPhase.IDLE)
+    internal val crankManualSync = _crankManualSync.asStateFlow()
+
+    private fun setManualSyncPhase(scope: HistorySyncScope?, phase: HistoryManualSyncPhase) {
+        if (scope == HistorySyncScope.LATEST_START_ONLY) _crankManualSync.value = phase
+        else _historyManualSync.value = phase
+    }
     private val _historySyncSessionActive = MutableStateFlow(false)
     internal val historySyncSessionActive = _historySyncSessionActive.asStateFlow()
     private var autoHistoryTimer: Job? = null
@@ -436,24 +443,31 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                 crankReadAddress != null || preferredAddress?.let { CrankAutoReadPreferences.isActive(getApplication(), it) } == true,
         )
 
-    /** Both manual controls share availability, GATT ownership and session feedback. */
+    /** All explicit reads share the same admission checks and GATT lease. */
     fun syncAllHistoryNow() {
+        startManualSync(HistorySyncScope.ALL_DATA)
+    }
+
+    internal fun startManualSync(scope: HistorySyncScope): HistorySyncBlocker {
         val address = preferredAddress
         val snapshot = state.value
         val availability = historySyncAvailability(snapshot, System.currentTimeMillis())
         if (address == null || !availability.canStart) {
-            // A tap racing with a normal GATT-to-advertising handover is not a failed sync.
-            if (availability.blocker in setOf(HistorySyncBlocker.AWAITING_BROADCAST,
-                    HistorySyncBlocker.SYNC_ACTIVE, HistorySyncBlocker.DEVICE_BUSY)) return
-            if (autoHistoryAddress == null) _historyManualSync.value = HistoryManualSyncPhase.ERROR
-            return
+            // A tap racing with the normal advertising handover or another read
+            // must not change the in-flight session's result.
+            if (availability.blocker !in setOf(HistorySyncBlocker.AWAITING_BROADCAST,
+                    HistorySyncBlocker.SYNC_ACTIVE, HistorySyncBlocker.DEVICE_BUSY) && autoHistoryAddress == null) {
+                setManualSyncPhase(scope, HistoryManualSyncPhase.ERROR)
+            }
+            return availability.blocker
         }
-        if (!HistorySyncPreferences.tryAcquire(getApplication(), address, manual = true)) {
-            // A concurrent sync won the lease. Both buttons show busy, not an error.
-            return
+        if (!HistorySyncPreferences.tryAcquire(getApplication(), address, manual = true,
+                trackHistoryAttempt = scope != HistorySyncScope.LATEST_START_ONLY)) {
+            return HistorySyncBlocker.SYNC_ACTIVE
         }
         beginHistorySession(address, snapshot, availability.connectionAction, manual = true,
-            manualScope = HistorySyncScope.ALL_DATA)
+            manualScope = scope)
+        return HistorySyncBlocker.NONE
     }
 
     /** The policy never creates a GATT connection merely by opening the menu. */
@@ -556,11 +570,11 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         autoHistoryReason = autoReason
         autoHistoryMode = if (manual) null else HistorySyncPreferences.configuration(getApplication()).mode
         manualHistoryScope = manualScope
-        if (manual && manualScope == HistorySyncScope.ALL_DATA) client.clearCrankFailure()
+        if (manual && manualScope != HistorySyncScope.HISTORY_ONLY) client.clearCrankFailure()
         if (manual) {
-            _historyManualSync.value = if (snapshot.connected) {
+            setManualSyncPhase(manualScope, if (snapshot.connected) {
                 HistoryManualSyncPhase.READING
-            } else HistoryManualSyncPhase.CONNECTING
+            } else HistoryManualSyncPhase.CONNECTING)
         }
         autoHistoryTimer?.cancel()
         autoHistoryTimer = viewModelScope.launch {
@@ -601,7 +615,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             }
             autoHistoryConnectionGeneration = snapshot.connectionGeneration
             autoHistoryReadStarted = true
-            if (autoHistoryManual) _historyManualSync.value = HistoryManualSyncPhase.READING
+            if (autoHistoryManual) setManualSyncPhase(manualHistoryScope, HistoryManualSyncPhase.READING)
             startSessionHistoryRead(address, snapshot.connectionGeneration)
         }
     }
@@ -636,7 +650,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     HistorySyncRead.DEVICE_INFO -> client.readFirmware()
                     HistorySyncRead.HISTORY -> client.readHistory(null, enrichStartDetails = !manual)
                     HistorySyncRead.LATEST_START -> client.readCrankTest(
-                        enrichHistory = manual || crankRead == AutomaticCrankRead.AFTER_HISTORY,
+                        enrichHistory = (manual && scope == HistorySyncScope.ALL_DATA) || crankRead == AutomaticCrankRead.AFTER_HISTORY,
                         automatic = !manual, allowWithoutPending = crankRead == AutomaticCrankRead.AFTER_HISTORY)
                 }
             }
@@ -647,6 +661,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             val successful = try {
                 if (manual) {
                     runHistorySync(requireNotNull(scope), address, connectionGeneration, reader,
+                        timeoutMillis = if (scope == HistorySyncScope.LATEST_START_ONLY) 20_000L else 240_000L,
                         allowMissingLatestStart = scope == HistorySyncScope.ALL_DATA)
                 } else {
                     runAutomaticHistorySync(address, connectionGeneration, reader, crankRead = crankRead)
@@ -672,6 +687,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         manualHistoryReadJob?.cancel()
         manualHistoryReadJob = null
         val wasManual = autoHistoryManual
+        val completedScope = manualHistoryScope
         // Stop state callbacks from advancing this request while cleanup emits
         // a disconnected state, but keep the public session and lease busy.
         autoHistoryAddress = null
@@ -684,9 +700,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         autoHistoryTimer?.cancel()
         autoHistoryTimer = null
         if (connectionGeneration != null) releasePassiveConnection(address, connectionGeneration)
-        HistorySyncPreferences.completeAttempt(getApplication(), address, successful)
+        HistorySyncPreferences.completeAttempt(getApplication(), address, successful,
+            recordOutcome = completedScope != HistorySyncScope.LATEST_START_ONLY)
         if (wasManual) {
-            _historyManualSync.value = if (successful) HistoryManualSyncPhase.SUCCESS else HistoryManualSyncPhase.ERROR
+            setManualSyncPhase(completedScope, if (successful) HistoryManualSyncPhase.SUCCESS else HistoryManualSyncPhase.ERROR)
         }
         _historySyncSessionActive.value = false
         resumeSettingsAfterPassiveRead()
@@ -1180,6 +1197,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             cancelCrankRead()
             if (autoHistoryAddress != null) finishAutoHistorySync(false)
             _historyManualSync.value = HistoryManualSyncPhase.IDLE
+            _crankManualSync.value = HistoryManualSyncPhase.IDLE
         }
         val saved = _knownDevices.value.firstOrNull { it.address.equals(address, true) }
         val editor = prefs.edit()

@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,74 +81,79 @@ internal fun TripLogScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean
     val recorded = remember(trips, zone) { tripDaysWithCounts(trips, zone) }
     var selectedDayNumber by rememberSaveable(address) { mutableStateOf<Long?>(null) }
     var showCalendar by rememberSaveable(address) { mutableStateOf(false) }
+    var showHelp by rememberSaveable { mutableStateOf(false) }
     val selectedDay = selectedDayNumber?.let(LocalDate::ofEpochDay)
     val visibleTrips = remember(trips, selectedDay, zone) { filterTripsByDay(trips, selectedDay, zone) }
     val grouped = remember(visibleTrips, zone) { visibleTrips.groupBy { tripStartDay(it, zone) } }
     val listState = rememberLazyListState()
     LaunchedEffect(selectedDayNumber, address) { listState.scrollToItem(0) }
 
-    Column(Modifier.fillMaxSize().padding(pad).background(TripsBackground)) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(selectedDay?.let(::formatTripDay) ?: tr("Alle Tage", "All days"),
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val count = visibleTrips.size
-                Text("$count ${if (count == 1) tr("Fahrt", "trip") else tr("Fahrten", "trips")}",
-                    color = Color.Gray, fontSize = 11.sp)
-            }
-            if (selectedDay != null) {
-                TextButton(onClick = { selectedDayNumber = null }) {
-                    Text(tr("Alle Tage", "All days"), fontSize = 13.sp)
-                }
-            }
-            IconButton(
-                onClick = { showCalendar = true },
-                enabled = recorded.isNotEmpty(),
-                modifier = Modifier.semantics {
-                    contentDescription = tr("Fahrten nach Tag filtern", "Filter trips by day")
-                },
+    Bm2PullToRefresh(vm, snapshot, HistorySyncScope.HISTORY_ONLY, german,
+        modifier = Modifier.fillMaxSize().padding(pad).background(TripsBackground)) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(painterResource(R.drawable.ic_trip_filter), contentDescription = null,
-                    tint = if (recorded.isEmpty()) Color.DarkGray else if (selectedDay != null) TripAccent else Color.LightGray,
-                    modifier = Modifier.size(24.dp))
-            }
-        }
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(), state = listState,
-            contentPadding = PaddingValues(bottom = 18.dp),
-        ) {
-            if (visibleTrips.isEmpty()) item(key = "empty") {
-                Text(
-                    if (selectedDay == null) tr("Noch keine Fahrten gespeichert.", "No trips saved yet.")
-                    else tr("Für diesen Tag sind keine Fahrten gespeichert.", "No trips saved for this day."),
-                    modifier = Modifier.padding(20.dp), color = Color.LightGray, fontSize = 14.sp,
-                )
-            }
-            grouped.forEach { (day, dayTrips) ->
-                item(key = "day-${day.toEpochDay()}") {
-                    Box(Modifier.fillMaxWidth().background(TripDayHeader).padding(horizontal = 18.dp, vertical = 2.dp)) {
-                        Text(formatTripDay(day), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                            color = Color.White, modifier = Modifier.semantics { heading() })
+                Column(Modifier.weight(1f)) {
+                    Text(selectedDay?.let(::formatTripDay) ?: tr("Alle Tage", "All days"),
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val count = visibleTrips.size
+                    Text("$count ${if (count == 1) tr("Fahrt", "trip") else tr("Fahrten", "trips")}",
+                        color = Color.Gray, fontSize = 11.sp)
+                }
+                if (selectedDay != null) {
+                    TextButton(onClick = { selectedDayNumber = null }) {
+                        Text(tr("Alle Tage", "All days"), fontSize = 13.sp)
                     }
                 }
-                dayTrips.forEachIndexed { index, trip ->
-                    item(key = "trip-${day.toEpochDay()}-${trip.startMillis}-${trip.endMillis}-$index") {
-                        Column(Modifier.fillMaxWidth().background(TripRowBackground)) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text("${tr("Start", "Start")}: ${formatTripTime(trip.startMillis, zone, german)}",
-                                    fontSize = 16.sp, lineHeight = 21.sp)
-                                Text("${tr("Ende", "End")}: ${formatTripEnd(trip, zone, german)}",
-                                    fontSize = 16.sp, lineHeight = 21.sp)
-                                Text("${tr("Dauer", "Duration")}: ${trip.durationMinutes} ${tr("Min", "min")}",
-                                    fontSize = 16.sp, lineHeight = 21.sp)
-                            }
-                            if (index < dayTrips.lastIndex) {
-                                HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 0.5.dp, color = TripSeparator)
+                TestHelpButton(tr("Hilfe zur Fahrtenermittlung", "Trip detection help")) { showHelp = true }
+                IconButton(
+                    onClick = { showCalendar = true },
+                    enabled = recorded.isNotEmpty(),
+                    modifier = Modifier.semantics {
+                        contentDescription = tr("Fahrten nach Tag filtern", "Filter trips by day")
+                    },
+                ) {
+                    Icon(painterResource(R.drawable.ic_trip_filter), contentDescription = null,
+                        tint = if (recorded.isEmpty()) Color.DarkGray else if (selectedDay != null) TripAccent else Color.LightGray,
+                        modifier = Modifier.size(24.dp))
+                }
+            }
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(), state = listState,
+                contentPadding = PaddingValues(bottom = 18.dp),
+            ) {
+                if (visibleTrips.isEmpty()) item(key = "empty") {
+                    Text(
+                        if (selectedDay == null) tr("Noch keine Fahrten gespeichert.", "No trips saved yet.")
+                        else tr("Für diesen Tag sind keine Fahrten gespeichert.", "No trips saved for this day."),
+                        modifier = Modifier.padding(20.dp), color = Color.LightGray, fontSize = 14.sp,
+                    )
+                }
+                grouped.forEach { (day, dayTrips) ->
+                    item(key = "day-${day.toEpochDay()}") {
+                        Box(Modifier.fillMaxWidth().background(TripDayHeader).padding(horizontal = 18.dp, vertical = 2.dp)) {
+                            Text(formatTripDay(day), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                                color = Color.White, modifier = Modifier.semantics { heading() })
+                        }
+                    }
+                    dayTrips.forEachIndexed { index, trip ->
+                        item(key = "trip-${day.toEpochDay()}-${trip.startMillis}-${trip.endMillis}-$index") {
+                            Column(Modifier.fillMaxWidth().background(TripRowBackground)) {
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("${tr("Start", "Start")}: ${formatTripTime(trip.startMillis, zone, german)}",
+                                        fontSize = 16.sp, lineHeight = 21.sp)
+                                    Text("${tr("Ende", "End")}: ${formatTripEnd(trip, zone, german)}",
+                                        fontSize = 16.sp, lineHeight = 21.sp)
+                                    Text("${tr("Dauer", "Duration")}: ${trip.durationMinutes} ${tr("Min", "min")}",
+                                        fontSize = 16.sp, lineHeight = 21.sp)
+                                }
+                                if (index < dayTrips.lastIndex) {
+                                    HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 0.5.dp, color = TripSeparator)
+                                }
                             }
                         }
                     }
@@ -155,6 +161,24 @@ internal fun TripLogScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean
             }
         }
     }
+    if (showHelp) AlertDialog(
+        onDismissRequest = { showHelp = false },
+        title = { Text(tr("Fahrtenermittlung", "Trip detection")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("Aufzeichnung", "Recording"), fontWeight = FontWeight.Bold)
+                Text(tr("Die Fahrten werden anhand der vom BM2 gespeicherten Motorstart- und Motor-Aus-Ereignisse ermittelt. Es werden nur abgeschlossene Fahrten angezeigt.",
+                    "Trips are derived from the engine-start and engine-stop events stored by the BM2. Only completed trips are shown."))
+                Text(tr("Zeitliche Genauigkeit", "Timing accuracy"), fontWeight = FontWeight.Bold)
+                Text(tr("Der BM2 speichert seine History im Zwei-Minuten-Raster. Startzeit, Endzeit und Fahrtdauer können deshalb von den tatsächlichen Zeiten abweichen. Kurze Motorunterbrechungen werden möglicherweise nicht als separate Fahrten erkannt.",
+                    "The BM2 stores history in two-minute slots. Start time, end time and duration may therefore differ from the actual times. Brief engine interruptions may not be recognized as separate trips."))
+                Text(tr("Aktualisierung", "Refresh"), fontWeight = FontWeight.Bold)
+                Text(tr("Nach dem Abstellen des Motors kann es einige Minuten dauern, bis die Fahrt in der History verfügbar ist. Ziehe die Ansicht nach unten, um die Daten bei erreichbarem BM2 zu aktualisieren.",
+                    "After stopping the engine, it may take a few minutes for the trip to become available in history. Pull down to refresh the data when the BM2 is in range."))
+            }
+        },
+        confirmButton = { TextButton(onClick = { showHelp = false }) { Text(tr("Schließen", "Close")) } },
+    )
     if (showCalendar) {
         TripDayFilterDialog(
             recordedDays = recorded, selectedDay = selectedDay, german = german,
