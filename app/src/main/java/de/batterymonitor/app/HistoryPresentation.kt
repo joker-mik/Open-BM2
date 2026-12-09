@@ -78,7 +78,10 @@ internal fun historyWeakStartDays(
     thresholdVoltage: Float = WEAK_START_THRESHOLD_V,
 ): Set<LocalDate> =
     points.asSequence()
-        .filter { it.eventType == 2 && (it.startVoltage ?: it.secondaryVoltage) < thresholdVoltage }
+        .filter { point ->
+            val voltage = historyStartVoltage(point.eventType, point.secondaryRaw)
+            voltage != null && voltage < thresholdVoltage
+        }
         .map { Instant.ofEpochMilli(it.timeMillis).atZone(zone).toLocalDate() }
         .toSet()
 

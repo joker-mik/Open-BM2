@@ -132,10 +132,11 @@ internal class HistoryStore(context: Context) :
             SELECT start_rating
             FROM history_sample
             WHERE device_address=? AND event_type=2
+                AND generation=(SELECT MAX(generation) FROM history_generation WHERE device_address=?)
             ORDER BY time_millis DESC
             LIMIT 1
             """.trimIndent(),
-            arrayOf(address),
+            arrayOf(address, address),
         ).use { cursor ->
             return cursor.moveToFirst() && cursor.isNull(0)
         }
@@ -147,7 +148,7 @@ internal class HistoryStore(context: Context) :
         crankVoltage: Float,
         rating: Int,
     ): List<StoredHistoryPoint>? {
-        if (!crankVoltage.isFinite() || rating !in 0..15) return null
+        if (!crankVoltage.isFinite() || crankVoltage <= 0f || rating !in 0..15) return null
         val address = normalize(deviceAddress)
         val crankRaw = (crankVoltage * 100f).roundToInt()
         val db = writableDatabase
@@ -156,10 +157,11 @@ internal class HistoryStore(context: Context) :
             SELECT generation, time_millis, secondary_raw
             FROM history_sample
             WHERE device_address=? AND event_type=2
+                AND generation=(SELECT MAX(generation) FROM history_generation WHERE device_address=?)
             ORDER BY time_millis DESC
             LIMIT 1
             """.trimIndent(),
-            arrayOf(address),
+            arrayOf(address, address),
         ).use { cursor ->
             if (!cursor.moveToFirst()) null
             else Triple(cursor.getInt(0), cursor.getLong(1), cursor.getInt(2))
@@ -332,7 +334,7 @@ internal class HistoryStore(context: Context) :
             ORDER BY time_millis DESC
             """.trimIndent(),
             arrayOf(address, generation.toString()),
-        ).use(::readPoints)
+        ).use(::readPoints).filterNot { isHistoryFramingWord(it.rawValue) }
 
     private fun loadPointsFromDb(db: SQLiteDatabase, address: String): List<StoredHistoryPoint> =
         db.rawQuery(
@@ -346,7 +348,7 @@ internal class HistoryStore(context: Context) :
             ORDER BY time_millis ASC, generation ASC
             """.trimIndent(),
             arrayOf(address),
-        ).use(::readPoints)
+        ).use(::readPoints).let(::visibleStoredHistory)
 
     private fun readPoints(cursor: Cursor): List<StoredHistoryPoint> = buildList {
         while (cursor.moveToNext()) {
@@ -362,7 +364,7 @@ internal class HistoryStore(context: Context) :
                     unknownNibble = cursor.getInt(7),
                     secondaryRaw = cursor.getInt(8),
                     secondaryVoltage = cursor.getFloat(9),
-                    startVoltage = if (cursor.isNull(10)) null else cursor.getFloat(10),
+                    startVoltage = if (cursor.isNull(10)) null else cursor.getFloat(10).takeIf { it > 0f },
                     startRating = if (cursor.isNull(11)) null else cursor.getInt(11),
                     eventType = cursor.getInt(12),
                     rawValue = cursor.getLong(13),
@@ -395,7 +397,7 @@ internal class HistoryStore(context: Context) :
             put("unknown_nibble", sample.unknownNibble)
             put("secondary_raw", sample.secondaryRaw)
             put("secondary_voltage", sample.secondaryVoltage)
-            if (sample.eventType == 2) put("start_voltage", sample.secondaryVoltage)
+            historyStartVoltage(sample.eventType, sample.secondaryRaw)?.let { put("start_voltage", it) }
             put("event_type", sample.eventType)
             put("raw_value", sample.rawValue)
             put("first_seen_at", seenAtMillis)
