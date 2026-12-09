@@ -218,20 +218,28 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
         gesturesEnabled = false,
         drawerContent = {
             ModalDrawerSheet(drawerContainerColor = Panel) {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Spacer(Modifier.height(22.dp))
-                    Text("Battery Monitor", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(20.dp))
-                    DrawerEntry(R.drawable.ic_nav_overview, tr("Übersicht", "Overview")) { drawerPage = DrawerPage.NONE; page = 0; scope.launch { drawer.close() } }
-                    DrawerEntry(R.drawable.ic_settings, tr("Geräteeinstellung", "Device settings")) { drawerPage = DrawerPage.SETTINGS; scope.launch { drawer.close() } }
-                    DrawerEntry(R.drawable.ic_notifications, tr("Meldungen", "Notifications")) {
-                        drawerPage = DrawerPage.NOTIFICATIONS; scope.launch { drawer.close() }
+                Column(Modifier.fillMaxHeight().fillMaxWidth()) {
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        Spacer(Modifier.height(22.dp))
+                        Text("Battery Monitor", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(20.dp))
+                        DrawerEntry(R.drawable.ic_nav_overview, tr("Übersicht", "Overview")) { drawerPage = DrawerPage.NONE; page = 0; scope.launch { drawer.close() } }
+                        DrawerEntry(R.drawable.ic_settings, tr("Geräteeinstellung", "Device settings")) { drawerPage = DrawerPage.SETTINGS; scope.launch { drawer.close() } }
+                        DrawerEntry(R.drawable.ic_notifications, tr("Meldungen", "Notifications")) {
+                            drawerPage = DrawerPage.NOTIFICATIONS; scope.launch { drawer.close() }
+                        }
+                        DrawerEntry(R.drawable.ic_language, tr("Sprache", "Language")) { drawerPage = DrawerPage.LANGUAGE; scope.launch { drawer.close() } }
+                        DrawerEntry(R.drawable.ic_nav_history, tr("Aktualisierung History", "History updates")) { drawerPage = DrawerPage.HISTORY_UPDATE; scope.launch { drawer.close() } }
+                        ParkingLocationToggle(german)
+                        DrawerEntry(R.drawable.ic_database, tr("Datenexport", "Data export")) { drawerPage = DrawerPage.EXPORT; scope.launch { drawer.close() } }
+                        DrawerEntry(R.drawable.ic_license, tr("Lizenz", "License")) { drawerPage = DrawerPage.LICENSE; scope.launch { drawer.close() } }
+                        Spacer(Modifier.height(12.dp))
                     }
-                    DrawerEntry(R.drawable.ic_language, tr("Sprache", "Language")) { drawerPage = DrawerPage.LANGUAGE; scope.launch { drawer.close() } }
-                    DrawerEntry(R.drawable.ic_nav_history, tr("Aktualisierung History", "History updates")) { drawerPage = DrawerPage.HISTORY_UPDATE; scope.launch { drawer.close() } }
-                    ParkingLocationToggle(german)
-                    DrawerEntry(R.drawable.ic_database, tr("Datenexport", "Data export")) { drawerPage = DrawerPage.EXPORT; scope.launch { drawer.close() } }
-                    DrawerEntry(R.drawable.ic_license, tr("Lizenz", "License")) { drawerPage = DrawerPage.LICENSE; scope.launch { drawer.close() } }
-                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Version ${BuildConfig.VERSION_NAME}",
+                        fontSize = 12.sp,
+                        color = Color.LightGray,
+                        modifier = Modifier.align(Alignment.End).padding(start = 16.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+                    )
                 }
             }
         },
