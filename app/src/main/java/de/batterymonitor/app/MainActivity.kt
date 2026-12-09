@@ -126,7 +126,6 @@ private val Good = Color(0xFF6BCB77)
 private val Warn = Color(0xFFFFB14A)
 private val Bad = Color(0xFFFF625A)
 private val Orange = Color(0xFFFF6A00)
-private const val FIVE_MINUTES_MS = 5 * 60 * 1000L
 
 private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, NOTIFICATIONS, LANGUAGE, EXPORT, HISTORY_UPDATE, LICENSE }
 private enum class HistoryType { ALL, EVENTS, STARTS, STOPS }
@@ -643,7 +642,9 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
                 val right = size.width - 8.dp.toPx()
                 val bottom = size.height - 24.dp.toPx()
                 val end = newestTime ?: System.currentTimeMillis()
-                val start = end - FIVE_MINUTES_MS
+                val start = end - LIVE_CHART_WINDOW_MILLIS
+                fun xFor(timeMillis: Long): Float =
+                    left + (right - left) * liveChartTimeFraction(timeMillis, start, end)
                 val visible = points
                     .filter { it.timeMillis in start..end && it.voltage.isFinite() }
                     .sortedBy { it.timeMillis }
@@ -661,15 +662,19 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
                     val label = if (level % 1f == 0f) "${level.toInt()}V" else "%.1fV".format(Locale.US, level)
                     drawContext.canvas.nativeCanvas.drawText(label, 2.dp.toPx(), y + 3.dp.toPx(), paint)
                 }
-                listOf(0, 1, 2, 3, 4, 5).forEach { minute ->
-                    val x = left + (right - left) * minute / 5f
+                val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+                liveChartTimeTicks(start, end).forEach { tick ->
+                    val x = xFor(tick.timeMillis)
                     drawLine(Color.DarkGray, Offset(x, top), Offset(x, bottom), 1.dp.toPx())
-                }
-                listOf(0, 2, 4).forEach { minute ->
-                    val tick = start + minute * 60_000L
-                    val x = left + (right - left) * minute / 5f
-                    val label = java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(tick))
-                    drawContext.canvas.nativeCanvas.drawText(label, x - 13.dp.toPx(), size.height - 3.dp.toPx(), paint)
+                    if (tick.showLabel) {
+                        val label = timeFormat.format(Date(tick.timeMillis))
+                        val labelLeft = x - paint.measureText(label) / 2f
+                        // A label travels with its grid line; do not pin it to
+                        // the edge when it would no longer fit in the canvas.
+                        if (labelLeft >= 0f && labelLeft + paint.measureText(label) <= size.width) {
+                            drawContext.canvas.nativeCanvas.drawText(label, labelLeft, size.height - 3.dp.toPx(), paint)
+                        }
+                    }
                 }
                 if (visible.isEmpty()) return@Canvas
 
@@ -679,8 +684,7 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
                 val path = Path()
                 var previous: VoltagePoint? = null
                 visible.forEach { point ->
-                    val x = left + (right - left) *
-                        ((point.timeMillis - start).toFloat() / FIVE_MINUTES_MS).coerceIn(0f, 1f)
+                    val x = xFor(point.timeMillis)
                     val y = yFor(point.voltage)
                     if (liveChartBreaksBetween(previous, point)) path.moveTo(x, y) else path.lineTo(x, y)
                     previous = point
@@ -689,8 +693,7 @@ private fun VoltageTrendChart(points: List<VoltagePoint>, newestTime: Long?, ger
                     drawPath(path, Good, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
                 } else {
                     val only = visible.single()
-                    val x = left + (right - left) *
-                        ((only.timeMillis - start).toFloat() / FIVE_MINUTES_MS).coerceIn(0f, 1f)
+                    val x = xFor(only.timeMillis)
                     drawCircle(Good, 2.5.dp.toPx(), Offset(x, yFor(only.voltage)))
                 }
             }
