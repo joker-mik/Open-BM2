@@ -5,6 +5,11 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish the verified APK as a GitHub Release for the current version'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -98,3 +103,67 @@ jobs:
           path: app/build/outputs/apk/release/BatteryMonitor-update.apk
           if-no-files-found: error
           retention-days: 30
+
+  # Only an explicit release request may publish an APK. Never run on PR code.
+  publish-release:
+    needs: signed-update
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release: publish v')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Retrieve the verified APK from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: BatteryMonitor-stable-update
+          path: release-input
+
+      - name: Publish versioned release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REQUEST: ${{ github.event.head_commit.message }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -nE 's/^[[:space:]]*versionName = "([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*$/\1/p' app/build.gradle.kts)"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          TAG="v$VERSION"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "${RELEASE_REQUEST%%$'\n'*}" == "release: publish $TAG" ]]
+          fi
+          NOTES="docs/releases/$TAG.md"
+          test -s "$NOTES"
+          test -s release-input/BatteryMonitor-update.apk
+
+          # Do not replace an already published release or retarget an existing tag.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists; refusing to overwrite it."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag $TAG already exists; refusing to retarget it."
+            exit 1
+          else
+            STATUS=$?
+            test "$STATUS" -eq 2
+          fi
+
+          mkdir -p release
+          cp release-input/BatteryMonitor-update.apk "release/Open-BM2-$VERSION.apk"
+          (cd release && sha256sum "Open-BM2-$VERSION.apk" > SHA256SUMS.txt)
+          gh release create "$TAG" \
+            "release/Open-BM2-$VERSION.apk" \
+            release/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Open-BM2 $VERSION" \
+            --notes-file "$NOTES"
