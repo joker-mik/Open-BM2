@@ -202,8 +202,13 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
         drawerPage = DrawerPage.NONE
     }
 
-    BackHandler(enabled = drawerPage != DrawerPage.NONE) {
-        if (drawerPage != DrawerPage.BATTERY || !batterySaving) {
+    // Consume Back while the navigation drawer is open or opening.
+    // Once it is closed on a main tab, Android handles Back normally.
+    val drawerVisible = drawer.isOpen || drawer.targetValue == DrawerValue.Open
+    BackHandler(enabled = drawerVisible || drawerPage != DrawerPage.NONE) {
+        if (drawerVisible) {
+            scope.launch { drawer.close() }
+        } else if (drawerPage != DrawerPage.BATTERY || !batterySaving) {
             closeDrawerPage()
         }
     }
