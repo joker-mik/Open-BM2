@@ -37,6 +37,7 @@ data class HistoryTransfer(
     val rawPayloadBytes: Int,
     val zeroBlocks: Int,
     val trailingBytes: Int,
+    val diagnostics: List<String> = emptyList(),
 )
 
 data class BatteryTypeInfo(
@@ -266,34 +267,60 @@ object Bm2Protocol {
      * samples VVV K YYY E. History is newest-first. Event 2 = engine start,
      * event 3 = engine stop. For event 2, YYY matched the measured crank voltage.
      */
+    fun hasHistoryTerminator(data: ByteArray): Boolean {
+        val start = historyFrameStart(data) ?: return false
+        return data.indexOfSequence(HISTORY_END, fromIndex = start + HISTORY_HEADER_TOTAL_BYTES) >= 0
+    }
+
+    /**
+     * A retransmitted, byte-identical initial header is not a sample.
+     * Do not skip different or mid-payload headers speculatively.
+     */
+    private fun historyFrameStart(data: ByteArray): Int? {
+        var start = data.indexOfSequence(HISTORY_START)
+        if (start < 0 || data.size - start < HISTORY_HEADER_TOTAL_BYTES) return null
+        while (data.size - start >= 2 * HISTORY_HEADER_TOTAL_BYTES) {
+            val next = start + HISTORY_HEADER_TOTAL_BYTES
+            if (!(0 until HISTORY_HEADER_TOTAL_BYTES).all { data[start + it] == data[next + it] }) break
+            start = next
+        }
+        return start
+    }
+
     fun parseHistoryTransfer(data: ByteArray, expectedSlotCount: Int? = null): HistoryTransfer? {
-        val start = data.indexOfSequence(HISTORY_START)
-        val end = data.indexOfSequence(HISTORY_END, fromIndex = if (start >= 0) start + HISTORY_START.size else 0)
-        if (start < 0 || end <= start) return null
-
+        val start = historyFrameStart(data) ?: return null
         val sampleStart = start + HISTORY_HEADER_TOTAL_BYTES
-        if (sampleStart > end) return null
+        val end = data.indexOfSequence(HISTORY_END, fromIndex = sampleStart)
+        if (end < sampleStart) return null
 
-        val headerHex = data.copyOfRange(start, minOf(sampleStart, data.size)).toHex()
-        // A second start marker in the payload is a framing error, not a
-        // 40.95 V sample. Reject the entire transfer; never advance the
-        // history anchor or count using a malformed stream.
-        val nestedStart = data.indexOfSequence(HISTORY_START, fromIndex = start + HISTORY_START.size)
-        if (nestedStart in 0 until end) return null
+        val headerHex = data.copyOfRange(start, sampleStart).toHex()
+        // Only search the actual sample payload, not the opaque header.
+        // An unexplained embedded header still invalidates the response.
+        val nestedStart = data.indexOfSequence(HISTORY_START, fromIndex = sampleStart)
+        if (nestedStart in sampleStart until end) return null
         val payload = data.copyOfRange(sampleStart, end)
         val completeBytes = payload.size - (payload.size % HISTORY_SAMPLE_BYTES)
         val trailingBytes = payload.size - completeBytes
-        if (trailingBytes != 0) return null
-        // Live E3 requests know the requested slot count (including zero
-        // blocks). The documented footer length is 4 * slotCount + 9.
-        // Legacy cached captures without a full footer remain readable.
-        if (expectedSlotCount != null) {
-            if (expectedSlotCount <= 0 ||
-                payload.size.toLong() != expectedSlotCount.toLong() * HISTORY_SAMPLE_BYTES ||
-                end + 6 > data.size) return null
-            val footerLength = ((data[end + 3].toInt() and 0xff) shl 16) or
-                ((data[end + 4].toInt() and 0xff) shl 8) or (data[end + 5].toInt() and 0xff)
-            if (footerLength.toLong() != payload.size.toLong() + 9L) return null
+        val diagnostics = buildList {
+            if (start != data.indexOfSequence(HISTORY_START)) add("Repeated initial history header ignored")
+            if (trailingBytes != 0) add("Trailing payload bytes: $trailingBytes")
+            // E7 is a snapshot preceding E3. Neither equality to that count
+            // nor the observed footer formula is guaranteed for every BM2.
+            // Restore the pre-0.5.6 compatibility behavior: parse complete
+            // four-byte words between markers, report discrepancies locally.
+            if (expectedSlotCount != null) {
+                val slots = completeBytes / HISTORY_SAMPLE_BYTES
+                if (slots != expectedSlotCount) add("Requested $expectedSlotCount slots; received $slots")
+                if (end + 6 <= data.size) {
+                    val footerLength = ((data[end + 3].toInt() and 0xff) shl 16) or
+                        ((data[end + 4].toInt() and 0xff) shl 8) or (data[end + 5].toInt() and 0xff)
+                    if (footerLength.toLong() != payload.size.toLong() + 9L) {
+                        add("Footer length $footerLength; expected ${payload.size.toLong() + 9L}")
+                    }
+                } else {
+                    add("History end marker received without full length field")
+                }
+            }
         }
         val samples = ArrayList<HistorySample>(completeBytes / HISTORY_SAMPLE_BYTES)
         var zeroBlocks = 0
@@ -334,6 +361,7 @@ object Bm2Protocol {
             rawPayloadBytes = payload.size,
             zeroBlocks = zeroBlocks,
             trailingBytes = trailingBytes,
+            diagnostics = diagnostics,
         )
     }
 

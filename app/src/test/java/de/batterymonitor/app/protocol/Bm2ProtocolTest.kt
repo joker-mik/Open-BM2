@@ -119,17 +119,49 @@ class Bm2ProtocolTest {
     }
 
     @Test
-    fun `live history validates slot count and footer including zero blocks`() {
+    fun `history tolerates count and footer discrepancies without losing valid samples`() {
         val header = hex("FF FF FE " + "00 ".repeat(13))
         val samples = hex("51611113 00000000 5DF10002")
         val valid = header + samples + hex("FF FE FE 00 00 15")
         val parsed = requireNotNull(Bm2Protocol.parseHistoryTransfer(valid, expectedSlotCount = 3))
         assertEquals(listOf(0, 2), parsed.samples.map { it.slotIndex })
         assertEquals(1, parsed.zeroBlocks)
-        org.junit.Assert.assertNull(Bm2Protocol.parseHistoryTransfer(valid, expectedSlotCount = 4))
-        org.junit.Assert.assertNull(Bm2Protocol.parseHistoryTransfer(valid.dropLast(1).toByteArray(), expectedSlotCount = 3))
-        org.junit.Assert.assertNull(Bm2Protocol.parseHistoryTransfer(header + samples + hex("FF FE FE 00 00 14"), expectedSlotCount = 3))
-        org.junit.Assert.assertNull(Bm2Protocol.parseHistoryTransfer(header + samples + hex("00 FF FE FE")))
+        assertEquals(emptyList<String>(), parsed.diagnostics)
+        val variants = listOf(
+            valid to 4,
+            valid.dropLast(1).toByteArray() to 3,
+            (header + samples + hex("FF FE FE 00 00 14")) to 3,
+            (header + samples + hex("00 FF FE FE")) to 3,
+        )
+        for ((bytes, requested) in variants) {
+            org.junit.Assert.assertTrue(Bm2Protocol.hasHistoryTerminator(bytes))
+            val recovered = requireNotNull(Bm2Protocol.parseHistoryTransfer(bytes, expectedSlotCount = requested))
+            assertEquals(parsed.samples, recovered.samples)
+            org.junit.Assert.assertTrue(recovered.diagnostics.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `opaque header contents are not payload markers`() {
+        val header = hex("FF FF FE FF FE FE FF FF FE 00 00 00 00 00 00 00")
+        val samples = hex("51611113 5DF10002")
+        org.junit.Assert.assertFalse(Bm2Protocol.hasHistoryTerminator(header))
+        val data = header + samples + hex("FF FE FE")
+        org.junit.Assert.assertTrue(Bm2Protocol.hasHistoryTerminator(data))
+        assertEquals(2, requireNotNull(Bm2Protocol.parseHistoryTransfer(data, expectedSlotCount = 2)).samples.size)
+    }
+
+    @Test
+    fun `identical repeated initial header is not decoded as samples`() {
+        val header = hex("FF FF FE " + "00 ".repeat(13))
+        val samples = hex("51611113 5DF10002")
+        val end = hex("FF FE FE 00 00 11")
+        val normal = requireNotNull(Bm2Protocol.parseHistoryTransfer(header + samples + end, 2))
+        val duplicate = requireNotNull(Bm2Protocol.parseHistoryTransfer(header + header + samples + end, 2))
+        assertEquals(normal.samples, duplicate.samples)
+        org.junit.Assert.assertTrue(duplicate.diagnostics.isNotEmpty())
+        org.junit.Assert.assertNull(Bm2Protocol.parseHistoryTransfer(header + samples + header + samples + end, 2))
+        org.junit.Assert.assertFalse(Bm2Protocol.hasHistoryTerminator(header + samples))
     }
 
     @Test

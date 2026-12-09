@@ -55,6 +55,9 @@ jobs:
         with:
           gradle-version: '9.6.0'
 
+      - name: Restore verified BM2 history replay fixtures
+        run: python3 docs/captures/2026-09-08/restore_captures.py
+
       - name: Unit tests and unsigned release build
         run: gradle --no-daemon --stacktrace testDebugUnitTest assembleRelease
 
