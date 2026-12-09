@@ -111,6 +111,28 @@ class Bm2ProtocolTest {
     }
 
     @Test
+    fun `rejects repeated history start marker inside payload`() {
+        val header = hex("FF FF FE " + "00 ".repeat(13))
+        val transfer = header + hex("FFFFFE00 51611113 5DF10002 FF FE FE 00 00 15")
+        org.junit.Assert.assertNull(Bm2Protocol.parseHistoryTransfer(transfer))
+        org.junit.Assert.assertNull(Bm2Protocol.parseHistoryTransfer(transfer, expectedSlotCount = 3))
+    }
+
+    @Test
+    fun `live history validates slot count and footer including zero blocks`() {
+        val header = hex("FF FF FE " + "00 ".repeat(13))
+        val samples = hex("51611113 00000000 5DF10002")
+        val valid = header + samples + hex("FF FE FE 00 00 15")
+        val parsed = requireNotNull(Bm2Protocol.parseHistoryTransfer(valid, expectedSlotCount = 3))
+        assertEquals(listOf(0, 2), parsed.samples.map { it.slotIndex })
+        assertEquals(1, parsed.zeroBlocks)
+        org.junit.Assert.assertNull(Bm2Protocol.parseHistoryTransfer(valid, expectedSlotCount = 4))
+        org.junit.Assert.assertNull(Bm2Protocol.parseHistoryTransfer(valid.dropLast(1).toByteArray(), expectedSlotCount = 3))
+        org.junit.Assert.assertNull(Bm2Protocol.parseHistoryTransfer(header + samples + hex("FF FE FE 00 00 14"), expectedSlotCount = 3))
+        org.junit.Assert.assertNull(Bm2Protocol.parseHistoryTransfer(header + samples + hex("00 FF FE FE")))
+    }
+
+    @Test
     fun `parses real style crank response`() {
         val parsed = requireNotNull(Bm2Protocol.parseCrankTest(hex("F4 FF 00 01 38 02 4F 63 80 FF FE FE")))
         assertEquals(1, parsed.block)

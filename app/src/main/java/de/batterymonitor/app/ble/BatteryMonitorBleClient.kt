@@ -1258,7 +1258,10 @@ class BatteryMonitorBleClient(private val context: Context) {
             val received = historyBuffer.size()
             _state.value = _state.value.copy(historyLoading = true, historyReceivedBytes = received, statusText = "History: $received Byte empfangen")
             if (received > MAX_HISTORY_TRANSFER_BYTES) { abortHistory("History abgebrochen: Transfer zu groß"); return }
-            val all = historyBuffer.toByteArray(); if (all.indexOfSequence(TRANSFER_END) >= 0) finishHistory(all)
+            val all = historyBuffer.toByteArray()
+            val end = all.indexOfSequence(TRANSFER_END)
+            // The six-byte E3 footer may span notification boundaries.
+            if (end >= 0 && end + 6 <= all.size) finishHistory(all)
         }
     }
 
@@ -1290,9 +1293,11 @@ class BatteryMonitorBleClient(private val context: Context) {
 
         val age = Bm2Protocol.estimatedCrankAgeSeconds(parsed.block, _state.value.live)
         val crankRaw = (parsed.crankVoltage * 100f).roundToInt()
-        val currentHistoryConfirmsStart = _state.value.history.any {
-            it.eventType == 2 && it.secondaryRaw == crankRaw
-        }
+        // A cached or older start with the same voltage is not evidence that
+        // this E6 belongs to the newest stored event.
+        val currentHistoryConfirmsStart = crankRaw > 0 &&
+            _state.value.historyResultConnectionGeneration == transfer.connectionGeneration &&
+            _state.value.history.firstOrNull { it.eventType == 2 }?.secondaryRaw == crankRaw
         val enrichedHistory = address.takeIf {
             enrichment && currentHistoryConfirmsStart && historyStore.latestStartNeedsRating(it)
         }?.let {
@@ -1376,8 +1381,12 @@ class BatteryMonitorBleClient(private val context: Context) {
     private fun finishHistory(raw: ByteArray) {
         if (!historyMode || historyRequestConnectionGeneration != _state.value.connectionGeneration) return
         val includeStartDetails = enrichHistoryStartDetails
-        val parsed = Bm2Protocol.parseHistoryTransfer(raw) ?: run {
-            abortHistory("History-Antwort unvollständig")
+        val requested = _state.value.historyRequestedCount ?: run {
+            abortHistory("History-Abrufanzahl fehlt")
+            return
+        }
+        val parsed = Bm2Protocol.parseHistoryTransfer(raw, expectedSlotCount = requested) ?: run {
+            abortHistory("History-Antwort fehlerhaft: Rahmen oder Anzahl stimmen nicht")
             return
         }
         val now = System.currentTimeMillis()

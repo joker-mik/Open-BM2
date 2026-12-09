@@ -4,7 +4,7 @@ Open-BM2 is a free, open-source Android client for BM2 battery monitors.
 It communicates directly with the monitor over Bluetooth Low Energy (BLE)
 and works without an account, internet connection or cloud service.
 
-**Current version: 0.5.5** (version code 102).
+**Current version: 0.5.6** (version code 103).
 
 ## Features
 

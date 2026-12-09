@@ -75,7 +75,7 @@ internal fun TripLogScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean
     val address = vm.preferredAddress
     val zone = ZoneId.systemDefault()
     // F5 updates must not repeatedly regroup an unchanged history. Filtering never sends BLE commands.
-    val trips = remember(snapshot.history, snapshot.historyLastUpdatedMillis, snapshot.deviceAddress, address) {
+    val trips = remember(snapshot.storedHistory, snapshot.deviceAddress, address) {
         if (address != null && snapshot.deviceAddress.equals(address, true)) vm.trips() else emptyList()
     }
     val recorded = remember(trips, zone) { tripDaysWithCounts(trips, zone) }

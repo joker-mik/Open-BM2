@@ -266,7 +266,7 @@ object Bm2Protocol {
      * samples VVV K YYY E. History is newest-first. Event 2 = engine start,
      * event 3 = engine stop. For event 2, YYY matched the measured crank voltage.
      */
-    fun parseHistoryTransfer(data: ByteArray): HistoryTransfer? {
+    fun parseHistoryTransfer(data: ByteArray, expectedSlotCount: Int? = null): HistoryTransfer? {
         val start = data.indexOfSequence(HISTORY_START)
         val end = data.indexOfSequence(HISTORY_END, fromIndex = if (start >= 0) start + HISTORY_START.size else 0)
         if (start < 0 || end <= start) return null
@@ -275,9 +275,26 @@ object Bm2Protocol {
         if (sampleStart > end) return null
 
         val headerHex = data.copyOfRange(start, minOf(sampleStart, data.size)).toHex()
+        // A second start marker in the payload is a framing error, not a
+        // 40.95 V sample. Reject the entire transfer; never advance the
+        // history anchor or count using a malformed stream.
+        val nestedStart = data.indexOfSequence(HISTORY_START, fromIndex = start + HISTORY_START.size)
+        if (nestedStart in 0 until end) return null
         val payload = data.copyOfRange(sampleStart, end)
         val completeBytes = payload.size - (payload.size % HISTORY_SAMPLE_BYTES)
         val trailingBytes = payload.size - completeBytes
+        if (trailingBytes != 0) return null
+        // Live E3 requests know the requested slot count (including zero
+        // blocks). The documented footer length is 4 * slotCount + 9.
+        // Legacy cached captures without a full footer remain readable.
+        if (expectedSlotCount != null) {
+            if (expectedSlotCount <= 0 ||
+                payload.size.toLong() != expectedSlotCount.toLong() * HISTORY_SAMPLE_BYTES ||
+                end + 6 > data.size) return null
+            val footerLength = ((data[end + 3].toInt() and 0xff) shl 16) or
+                ((data[end + 4].toInt() and 0xff) shl 8) or (data[end + 5].toInt() and 0xff)
+            if (footerLength.toLong() != payload.size.toLong() + 9L) return null
+        }
         val samples = ArrayList<HistorySample>(completeBytes / HISTORY_SAMPLE_BYTES)
         var zeroBlocks = 0
 
