@@ -122,6 +122,45 @@ class HistorySyncFlowTest {
     }
 
     @Test
+    fun latestStartOnlyReadsOnlyE6AndAcceptsFreshCurve() = runBlocking {
+        val reader = FakeReader()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            runHistorySync(HistorySyncScope.LATEST_START_ONLY, address, generation, reader)
+        }
+        assertEquals(listOf(HistorySyncRead.LATEST_START), reader.started)
+        reader.completeStart()
+        assertTrue(result.await())
+        assertEquals(3L, reader.state.value.historyResultRevision)
+    }
+
+    @Test
+    fun latestStartOnlyAcceptsConfirmedEmptyButNotStaleOrFailedResult() = runBlocking {
+        for (case in 0..3) {
+            val reader = FakeReader()
+            val result = async(start = CoroutineStart.UNDISPATCHED) {
+                runHistorySync(HistorySyncScope.LATEST_START_ONLY, address, generation, reader)
+            }
+            reader.state.value = reader.state.value.copy(
+                crankLoading = false,
+                crankTest = lastStart,
+                crankEmptyResultRevision = if (case == 0 || case == 2) 1L else 0L,
+                crankEmptyResultConnectionGeneration = if (case == 2) generation + 1 else generation,
+                crankFailureDetail = if (case == 3) "Transport failure" else null,
+            )
+            assertEquals(case == 0, result.await())
+            assertEquals(listOf(HistorySyncRead.LATEST_START), reader.started)
+            assertEquals(lastStart, reader.state.value.crankTest)
+        }
+    }
+
+    @Test
+    fun latestStartOnlyRejectsAnUnacceptedRequest() = runBlocking {
+        val reader = FakeReader().apply { reject = HistorySyncRead.LATEST_START }
+        assertFalse(runHistorySync(HistorySyncScope.LATEST_START_ONLY, address, generation, reader))
+        assertEquals(listOf(HistorySyncRead.LATEST_START), reader.started)
+    }
+
+    @Test
     fun allDataReadsInfoHistoryAndLastStartAndWaitsForFinalSuccessEvenWithEmptyHistory() = runBlocking {
         val reader = FakeReader()
         val result = async(start = CoroutineStart.UNDISPATCHED) {

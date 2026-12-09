@@ -1,6 +1,8 @@
 # Automatische History-Aktualisierung
 
-## Aktueller Stand: 0.5.0-alpha77 (2026-12-08)
+## Aktueller Stand: manueller Abruf per Pull-to-Refresh
+
+Die automatische Abrufpolitik entspricht weiterhin alpha77 (2026-12-08).
 
 | Auslöser | Immer | Bei Motorstart | Nie |
 |---|---|---|---|
@@ -9,15 +11,17 @@
 | Ladebeginn (Status 4) | Kein eigener zusätzlicher Abruf | E6, danach History gemeinsam über GATT | Kein Abruf |
 | Ladeende (4 → 1/2/3) | History + E6 | Nur History | Kein Abruf |
 | Über 80 % prognostizierte unbekannte History | Reguläre Abrufe | Falls Schutz aktiviert: bei Kontakt History + E6, auch ohne Laden | Kein Abruf |
-| Manueller Sync (beide Buttons) | Device-Info + History + E6 | Gleich | Gleich |
+| Manuell: Fahrten / History herunterziehen | History (E8/E9, E7/E3) | Gleich | Gleich |
+| Manuell: Startvorgang herunterziehen | E6 | Gleich | Gleich |
+| Manuell: Sync-Button in Einstellungen | Device-Info + History + E6 | Gleich | Gleich |
 
 **Immer** orientiert sich am untersuchten OEM-Verhalten (Kontakt/Initialisierung, Ladeende und History vor E6), ohne dauerhaft GATT offenzuhalten. Ein OEM-Intervalltimer wurde nicht nachgewiesen. Die 15 Minuten sind eine eigene Open-BM2-Regel. Ein verpasster neuer Kontakt während einer anderen BLE-Aktion bleibt vorgemerkt; fehlgeschlagene History-Versuche sind durch die 60-s-Sperre begrenzt. F5 und erfolgreiche History belegen Kontakt während langer GATT-Transfers und vermeiden einen fälschlichen Wiederkehr-Trigger.
 
 **Bei Motorstart** ist die frühere Auswahl „Laden erkannt“ (gespeicherter Modus `charging` bleibt erhalten). Nur dieser Modus erzeugt eine separate E6-Vormerkung pro Ladephase. Bei Ladeende wird sie verworfen; E6-Transportfehler können bei frischem Signal in derselben Phase wiederholt werden. Status 4 kann auch ein externes Ladegerät bedeuten. Neue relevante Ladeflanken umgehen die History-Retry-Sperre; während eines Downloads neu beobachtete Flanken bleiben vorgemerkt. Der 80-%-Schutz ist nur in diesem Modus aktivierbar: mehr als 20.160 geschätzte unbekannte Slots (mehr als rund 28 Tage), bei unbekannter Referenzzeit vorsorglicher Abruf. Bei reinem Schutzabruf folgt E6 der History; ist für die laufende Ladephase noch E6 vorgemerkt, wird es zuerst gelesen. Bei einem gleichzeitig anstehenden Ladeende gilt der History-only-Ladeende-Abruf; er deckt den Speicherschutz mit ab.
 
-**Nie** schaltet automatische History, E6 und Speicherschutz vollständig ab. Beide manuellen Buttons bleiben in allen Modi verfügbar. Ein Moduswechsel beendet alte automatische Lesevorgänge bzw. verwirft ihre Vormerkungen, nicht lokal gespeicherte Daten. Laufende Geräteaktionen bleiben gegen parallelen GATT-Zugriff geschützt.
+**Nie** schaltet automatische History, E6 und Speicherschutz vollständig ab. Alle manuellen Abrufe bleiben in allen Modi verfügbar. Ein Moduswechsel beendet alte automatische Lesevorgänge bzw. verwirft ihre Vormerkungen, nicht lokal gespeicherte Daten. Laufende Geräteaktionen bleiben gegen parallelen GATT-Zugriff geschützt.
 
-Beide Buttons rufen unverändert `syncAllHistoryNow()` auf: Device-Info, E8/E9, E7/E3, optional E6. E6 ohne neue Daten ist ein normaler Zustand; eine bereits gespeicherte Kurve bleibt erhalten. Der zuvor bestätigte History-Erfolg bleibt auch bei fehlender optionaler E6-Antwort gültig. Die App kehrt nach dem Abruf in den Broadcast-Modus zurück, sofern kein anderer Leser die Verbindung benötigt.
+Der Sync-Button in den Einstellungen ruft unverändert `syncAllHistoryNow()` auf: Device-Info, E8/E9, E7/E3, optional E6. Die Wischgeste nutzt dieselbe GATT-Sperre mit begrenztem Abrufumfang. Ein E6-only-Abruf setzt weder die History-Referenzzeit noch den automatischen History-Retry-Zeitpunkt zurück. Im History-Reiter entfällt der Sync-Button; bei Fahrten erklärt ein Fragezeichen die Zeitauflösung und die verzögerte Sichtbarkeit abgeschlossener Fahrten. Die Fahrtenermittlung selbst bleibt unverändert. E6 ohne neue Daten ist ein normaler Zustand; eine bereits gespeicherte Kurve bleibt erhalten. Der zuvor bestätigte History-Erfolg bleibt auch bei fehlender optionaler E6-Antwort gültig. Die App kehrt nach dem Abruf in den Broadcast-Modus zurück, sofern kein anderer Leser die Verbindung benötigt.
 
 **Ladeprüfung unabhängig vom Abrufmodus:** Wenn aktiviert, erst ab 30 Sekunden nach beobachtetem Ladeende bei weiterhin fehlender Ladung frisches F5 prüfen. Flag 1 → Warnhinweis, Flag 0 → keine Meldung. Erneute Ladung verwirft die Prüfung. Keine zyklische Ladeprüfung im Ruhezustand; bestehende GATT-Verbindung kann sie erledigen. Keine Änderung der Warnlogik in alpha77.
 

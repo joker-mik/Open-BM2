@@ -165,6 +165,7 @@ internal object HistorySyncPreferences {
         nowMillis: Long = System.currentTimeMillis(),
         manual: Boolean = false,
         reason: HistorySyncReason? = null,
+        trackHistoryAttempt: Boolean = true,
     ): Boolean {
         // A user-triggered full download is allowed even in "Never" mode and
         // does not have to wait for the automatic retry cooldown.
@@ -179,6 +180,8 @@ internal object HistorySyncPreferences {
         if (!manual && lastAttempt > 0L && nowMillis - lastAttempt in 0L until HISTORY_AUTO_MIN_RETRY_MS &&
             !currentEdges.isNew(reason)) return false
         val editor = p.edit()
+        // E6-only manual refresh takes the same lease without moving the history retry clock.
+        if (manual && !trackHistoryAttempt) return editor.putLong(KEY_LEASE, nowMillis + LEASE_DURATION_MS).commit()
         if (!manual && config.mode == HistorySyncMode.ALWAYS && reason == HistorySyncReason.REACHABLE)
             editor.putBoolean(KEY_REACHABLE_PENDING, true)
         return editor
@@ -214,12 +217,10 @@ internal object HistorySyncPreferences {
     }
 
     @Synchronized
-    fun completeAttempt(context: Context, address: String, successful: Boolean) {
-        val p = devicePrefs(context, address)
-        p.edit()
-            .remove(KEY_LEASE)
-            .putString(KEY_LAST_OUTCOME, if (successful) "success" else "failed")
-            .apply()
+    fun completeAttempt(context: Context, address: String, successful: Boolean, recordOutcome: Boolean = true) {
+        val editor = devicePrefs(context, address).edit().remove(KEY_LEASE)
+        if (recordOutcome) editor.putString(KEY_LAST_OUTCOME, if (successful) "success" else "failed")
+        editor.apply()
     }
 
     fun lastSuccessMillis(context: Context, address: String): Long? =

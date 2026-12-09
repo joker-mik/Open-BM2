@@ -17,7 +17,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -172,29 +172,28 @@ internal fun HistoryChartScreen(
             }
         }
     }
-    val sync: @Composable () -> Unit = {
-        HistorySyncControl(vm, state, german)
-    }
     val chart: @Composable (Modifier) -> Unit = { modifier ->
         Card(colors = CardDefaults.cardColors(containerColor = Color.Black), modifier = modifier) {
             HistoryPlot(visible, startDay, days, showVoltage, showSoc, german, zone, Modifier.fillMaxSize().padding(4.dp))
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().padding(pad).background(HistoryBackground).padding(horizontal = 10.dp, vertical = 4.dp)) {
-        if (maxWidth > maxHeight && maxWidth >= 540.dp) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) { controls() }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    chart(Modifier.fillMaxWidth().weight(1f))
-                    sync()
+    Bm2PullToRefresh(vm, state, HistorySyncScope.HISTORY_ONLY, german,
+        modifier = Modifier.fillMaxSize().padding(pad).background(HistoryBackground),
+        nonScrollingContent = true) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 4.dp)) {
+            if (maxWidth > maxHeight && maxWidth >= 540.dp) {
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) { controls() }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        chart(Modifier.fillMaxWidth().weight(1f))
+                    }
                 }
-            }
-        } else {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                controls()
-                chart(Modifier.fillMaxWidth().weight(1f))
-                sync()
+            } else {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    controls()
+                    chart(Modifier.fillMaxWidth().weight(1f))
+                }
             }
         }
     }
@@ -260,9 +259,9 @@ private fun HistoryPlot(
                         val target = startMillis + ((endMillis - startMillis) * fraction).toLong()
                         selectedPoint = nearestHistoryPoint(points, target)
                     }
-                    detectDragGestures(
+                    detectHorizontalDragGestures(
                         onDragStart = { choose(it.x) },
-                        onDrag = { change, _ -> choose(change.position.x) },
+                        onHorizontalDrag = { change, _ -> choose(change.position.x) },
                     )
                 },
         ) {
@@ -778,8 +777,8 @@ private fun HistoryToolbar(day: LocalDate, days: Int, german: Boolean, selectDay
                 Text(tr("Der BM2 speichert etwa alle zwei Minuten einen Spannungswert. Tippe auf das Datum, um einen Tag mit Messwerten auszuwählen. Durch Antippen der Kurve liest du einzelne Werte ab.",
                     "The BM2 stores a voltage reading about every two minutes. Tap the date to choose a recorded day. Tap the curve to inspect a reading."))
                 Text(tr("Synchronisieren", "Sync"), fontWeight = FontWeight.Bold)
-                Text(tr("Hier wird die gesamte verfügbare History aktualisiert, unabhängig vom angezeigten Zeitraum. Die App verbindet sich bei Bedarf automatisch mit dem BM2 in Reichweite. Für Geräteinformationen und den letzten verfügbaren Startvorgang verwende „Synchronisieren“ unter „Aktualisierung History“.",
-                    "This updates all available history, regardless of the displayed period. The app connects automatically when the BM2 is in range. To also retrieve device information and the last available cranking record, use “Sync” under “History updates”."))
+                Text(tr("Ziehe die Ansicht nach unten, um die gesamte verfügbare History zu aktualisieren, unabhängig vom angezeigten Zeitraum. Die App verbindet sich bei Bedarf automatisch mit dem BM2 in Reichweite. Für Geräteinformationen und den letzten verfügbaren Startvorgang verwende „Synchronisieren“ unter „Aktualisierung History“.",
+                    "Pull down to refresh all available history, regardless of the displayed period. The app connects automatically when the BM2 is in range. To also retrieve device information and the last available cranking record, use “Sync” under “History updates”."))
                 Text(tr("Kurzer Einbruch", "Brief dip"), fontWeight = FontWeight.Bold)
                 Text(tr("Ein einzelner tiefer Wert kann beim Motorstart entstehen. Die Startkurve zeigt den kurzen Spannungseinbruch genauer.",
                     "A single low reading may coincide with engine start. The cranking curve shows the brief dip in more detail."))

@@ -108,6 +108,9 @@ data class BatteryMonitorState(
     // Preserve the source GATT session when the BM2 disconnects immediately
     // after delivering the last E6 notification.
     val crankResultConnectionGeneration: Long? = null,
+    // A confirmed empty E6 read is not a new curve or a transport failure.
+    val crankEmptyResultRevision: Long = 0L,
+    val crankEmptyResultConnectionGeneration: Long? = null,
     val crankLoading: Boolean = false,
     val crankReceivedBytes: Int = 0,
     val crankStageText: String = "Bereit",
@@ -1325,7 +1328,8 @@ class BatteryMonitorBleClient(private val context: Context) {
     private fun finishCrankWithoutNewData(receivedBytes: Int) {
         // Silence on a still-connected accepted request is a normal empty result.
         // A disconnect or partial reply instead leaves the pending observation intact.
-        if (receivedBytes == 0 && _state.value.connected) {
+        val confirmedEmpty = receivedBytes == 0 && _state.value.connected
+        if (confirmedEmpty) {
             _state.value.deviceAddress?.let {
                 CrankAutoReadPreferences.completeRead(context, it, crankPendingRevision)
             }
@@ -1340,6 +1344,8 @@ class BatteryMonitorBleClient(private val context: Context) {
             crankReceivedBytes = receivedBytes,
             crankStageText = "Keine neue Startkurve",
             crankFailureDetail = null,
+            crankEmptyResultRevision = _state.value.crankEmptyResultRevision + if (confirmedEmpty) 1L else 0L,
+            crankEmptyResultConnectionGeneration = if (confirmedEmpty) _state.value.connectionGeneration else _state.value.crankEmptyResultConnectionGeneration,
             statusText = if (enrichment) previousHistoryStatus ?: _state.value.statusText
                 else "Keine neue Startkurve verfügbar",
         )

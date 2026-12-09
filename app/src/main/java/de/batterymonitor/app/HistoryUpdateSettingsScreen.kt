@@ -250,8 +250,8 @@ private fun historyHelpText(help: HistoryHelp, german: Boolean, hasBackgroundPer
             "Retrieve history and the available cranking curve when the selected device comes into range, again after 15 minutes of continuous presence, and at charging end. Charging start alone does not trigger an extra retrieval. GATT disconnects after each retrieval.",
         )
         HistoryHelp.NEVER -> tr("Nie", "Never") to tr(
-            "History und Startkurven werden ausschließlich über einen der beiden Sync-Buttons abgeholt. Live-Anzeige und aktivierte Benachrichtigungen einschließlich der Ladeprüfung bleiben unabhängig davon aktiv.",
-            "History and cranking curves are retrieved only using either manual Sync button. Live readings and enabled notifications, including the charging check, remain independent.",
+            "History und Startkurven werden ausschließlich manuell abgerufen: durch Herunterziehen der jeweiligen Ansicht oder über den vollständigen Sync-Button. Live-Anzeige und aktivierte Benachrichtigungen einschließlich der Ladeprüfung bleiben unabhängig davon aktiv.",
+            "History and cranking curves are retrieved only manually: by pulling down the corresponding view or using the full Sync button. Live readings and enabled notifications, including the charging check, remain independent.",
         )
         HistoryHelp.CHARGING -> tr("Bei Motorstart", "At engine start") to tr(
             "Bei Ladebeginn (Gerätestatus 4) werden die Startkurve und die History über dieselbe GATT-Verbindung abgeholt. Bei Ladeende wird nur die History erneut abgeholt. Externes Laden kann ebenfalls Status 4 auslösen: Das ist kein sicherer Motorlaufnachweis.",
@@ -278,8 +278,8 @@ private fun historyHelpText(help: HistoryHelp, german: Boolean, hasBackgroundPer
             },
         )
         HistoryHelp.MANUAL -> tr("Synchronisieren", "Sync") to tr(
-            "Hier werden die Geräteinformationen, die gesamte verfügbare History und der letzte im BM2 verfügbare Startvorgang abgerufen. Die App verbindet sich bei Bedarf automatisch mit dem Gerät in Reichweite. Ein neuer Start- oder Ladetest wird dabei nicht gestartet. Bereits gespeicherte Daten bleiben erhalten, auch wenn ein Abruf fehlschlägt. Beide Sync-Buttons führen denselben vollständigen Abruf aus, auch bei „Nie“. Eine bereits abgeholte Startkurve kann ohne Antwort bleiben; das ist kein Fehler.",
-            "This retrieves device information, all available history and the last cranking record available on the BM2. The app connects automatically when the device is in range. It does not start a new cranking or charging test. Previously saved data is preserved even if a retrieval fails. Both Sync buttons perform the same complete retrieval, including in “Never” mode. A previously retrieved cranking curve may return no reply; this is normal.",
+            "Hier werden die Geräteinformationen, die gesamte verfügbare History und der letzte im BM2 verfügbare Startvorgang abgerufen. Die App verbindet sich bei Bedarf automatisch mit dem Gerät in Reichweite. Ein neuer Start- oder Ladetest wird dabei nicht gestartet. Bereits gespeicherte Daten bleiben erhalten, auch wenn ein Abruf fehlschlägt. Dieser Button führt den vollständigen Abruf auch bei „Nie“ aus. Herunterziehen in Fahrten oder History lädt nur die History, im Startvorgang nur die verfügbare Startkurve. Eine bereits abgeholte Startkurve kann ohne Antwort bleiben; das ist kein Fehler.",
+            "This retrieves device information, all available history and the last cranking record available on the BM2. The app connects automatically when the device is in range. It does not start a new cranking or charging test. Previously saved data is preserved even if a retrieval fails. This button performs the complete retrieval, including in “Never” mode. Pulling down in Trips or History retrieves only history, while Cranking retrieves only the available cranking curve. A previously retrieved cranking curve may return no reply; this is normal.",
         )
     }
 }

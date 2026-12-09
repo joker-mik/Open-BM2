@@ -24,6 +24,7 @@ internal suspend fun runHistorySync(
 ): Boolean = runHistoryReads(
     reads = when (scope) {
         HistorySyncScope.HISTORY_ONLY -> listOf(HistorySyncRead.HISTORY)
+        HistorySyncScope.LATEST_START_ONLY -> listOf(HistorySyncRead.LATEST_START)
         HistorySyncScope.ALL_DATA -> listOf(HistorySyncRead.DEVICE_INFO, HistorySyncRead.HISTORY, HistorySyncRead.LATEST_START)
     },
     address = address,
@@ -31,6 +32,7 @@ internal suspend fun runHistorySync(
     reader = reader,
     timeoutMillis = timeoutMillis,
     allowMissingLatestStart = allowMissingLatestStart,
+    allowEmptyLatestStart = scope == HistorySyncScope.LATEST_START_ONLY,
 )
 
 /** Run the mode-specific automatic plan on one connection. History success
@@ -60,6 +62,7 @@ internal suspend fun runHistoryReads(
     reader: HistorySyncReader,
     timeoutMillis: Long = 240_000L,
     allowMissingLatestStart: Boolean = false,
+    allowEmptyLatestStart: Boolean = false,
 ): Boolean = withTimeoutOrNull(timeoutMillis) {
     val expectedGeneration = connectionGeneration
     fun BatteryMonitorState.sameConnection() = connected &&
@@ -87,6 +90,10 @@ internal suspend fun runHistoryReads(
         val freshCrankFromThisConnection = finished.crankResultRevision > before.crankResultRevision &&
             finished.crankTest != null && finished.deviceAddress.equals(address, ignoreCase = true) &&
             finished.crankResultConnectionGeneration == expectedGeneration
+        val freshEmptyCrankFromThisConnection = allowEmptyLatestStart &&
+            finished.crankEmptyResultRevision > before.crankEmptyResultRevision &&
+            finished.deviceAddress.equals(address, ignoreCase = true) &&
+            finished.crankEmptyResultConnectionGeneration == expectedGeneration
         val successful = when (read) {
             HistorySyncRead.DEVICE_INFO -> finished.sameConnection() &&
                 finished.firmwareFresh && finished.firmware != null && finished.firmwareError == null
@@ -95,7 +102,7 @@ internal suspend fun runHistoryReads(
             HistorySyncRead.HISTORY -> finished.deviceAddress.equals(address, ignoreCase = true) &&
                 finished.historyResultRevision > before.historyResultRevision &&
                 finished.historyResultConnectionGeneration == expectedGeneration
-            HistorySyncRead.LATEST_START -> freshCrankFromThisConnection &&
+            HistorySyncRead.LATEST_START -> (freshCrankFromThisConnection || freshEmptyCrankFromThisConnection) &&
                 (!finished.crankLoading || !finished.connected)
         }
         if (!successful) {
