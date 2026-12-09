@@ -22,6 +22,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
 import de.batterymonitor.app.HistoryStore
 import de.batterymonitor.app.HistorySyncMode
@@ -1259,9 +1260,9 @@ class BatteryMonitorBleClient(private val context: Context) {
             _state.value = _state.value.copy(historyLoading = true, historyReceivedBytes = received, statusText = "History: $received Byte empfangen")
             if (received > MAX_HISTORY_TRANSFER_BYTES) { abortHistory("History abgebrochen: Transfer zu groß"); return }
             val all = historyBuffer.toByteArray()
-            val end = all.indexOfSequence(TRANSFER_END)
-            // The six-byte E3 footer may span notification boundaries.
-            if (end >= 0 && end + 6 <= all.size) finishHistory(all)
+            // Recognize the original three-byte terminator after the actual
+            // header. A missing/nonstandard footer length must not block E3.
+            if (Bm2Protocol.hasHistoryTerminator(all)) finishHistory(all)
         }
     }
 
@@ -1386,9 +1387,11 @@ class BatteryMonitorBleClient(private val context: Context) {
             return
         }
         val parsed = Bm2Protocol.parseHistoryTransfer(raw, expectedSlotCount = requested) ?: run {
-            abortHistory("History-Antwort fehlerhaft: Rahmen oder Anzahl stimmen nicht")
+            Log.w("BatteryMonitor", "E3 framing rejected: requested=$requested, receivedBytes=${raw.size}")
+            abortHistory("History-Antwort fehlerhaft: Start-/Endrahmen oder zusätzlicher Header")
             return
         }
+        parsed.diagnostics.forEach { Log.w("BatteryMonitor", "E3: $it") }
         val now = System.currentTimeMillis()
         val address = _state.value.deviceAddress ?: run {
             abortHistory("History konnte keinem Gerät zugeordnet werden")
