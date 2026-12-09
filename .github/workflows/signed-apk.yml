@@ -149,12 +149,10 @@ jobs:
             echo "::error::Release $TAG already exists; refusing to overwrite it."
             exit 1
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+          EXISTING_REFS="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[].ref')"
+          if grep -Fxq "refs/tags/$TAG" <<< "$EXISTING_REFS"; then
             echo "::error::Tag $TAG already exists; refusing to retarget it."
             exit 1
-          else
-            STATUS=$?
-            test "$STATUS" -eq 2
           fi
 
           mkdir -p release
