@@ -2,7 +2,6 @@ package de.batterymonitor.app
 
 import android.content.ContentValues
 import android.content.Context
-import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import de.batterymonitor.app.protocol.HistorySample
@@ -122,6 +121,23 @@ internal class HistoryStore(context: Context) :
             for ((address, generation) in generations) {
                 val rows = loadGenerationNewest(db, address, generation, includeFramingWords = true)
                 applyTimeCorrections(db, address, generation, legacyHistoryEstimates(rows))
+            }
+        }
+        // The unreleased v4 development build accidentally read last_seen_at
+        // as the display timestamp. If a later merge used those values to
+        // reconcile a join, invalid estimates may also have been persisted.
+        // Leave valid estimates (including actual E7 anchors) untouched.
+        if (oldVersion == 4 && newVersion >= 5) {
+            val generations = db.rawQuery(
+                "SELECT DISTINCT device_address, generation FROM history_sample", null,
+            ).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getInt(1)) }
+            }
+            for ((address, generation) in generations) {
+                val rows = loadGenerationNewest(db, address, generation, includeFramingWords = true)
+                if (historyEstimatesNeedRepair(rows)) {
+                    applyTimeCorrections(db, address, generation, legacyHistoryEstimates(rows))
+                }
             }
         }
     }
@@ -345,56 +361,24 @@ internal class HistoryStore(context: Context) :
     ): List<StoredHistoryPoint> =
         db.rawQuery(
             """
-            SELECT device_address, device_serial, generation, time_millis, voltage,
-                   estimated_soc, soc_curve_fingerprint, unknown_nibble, secondary_raw,
-                   secondary_voltage, start_voltage, start_rating, event_type, raw_value,
-                   first_seen_at, last_seen_at, estimated_time_millis
+            SELECT ${HISTORY_SAMPLE_PROJECTION}
             FROM history_sample
             WHERE device_address=? AND generation=?
             ORDER BY time_millis DESC
             """.trimIndent(),
             arrayOf(address, generation.toString()),
-        ).use(::readPoints).filter { includeFramingWords || !isHistoryFramingWord(it.rawValue) }
+        ).use(::readHistoryPoints).filter { includeFramingWords || !isHistoryFramingWord(it.rawValue) }
 
     private fun loadPointsFromDb(db: SQLiteDatabase, address: String): List<StoredHistoryPoint> =
         db.rawQuery(
             """
-            SELECT device_address, device_serial, generation, time_millis, voltage,
-                   estimated_soc, soc_curve_fingerprint, unknown_nibble, secondary_raw,
-                   secondary_voltage, start_voltage, start_rating, event_type, raw_value,
-                   first_seen_at, last_seen_at, estimated_time_millis
+            SELECT ${HISTORY_SAMPLE_PROJECTION}
             FROM history_sample
             WHERE device_address=?
             ORDER BY COALESCE(estimated_time_millis, time_millis) ASC, generation ASC
             """.trimIndent(),
             arrayOf(address),
-        ).use(::readPoints).let(::visibleStoredHistory)
-
-    private fun readPoints(cursor: Cursor): List<StoredHistoryPoint> = buildList {
-        while (cursor.moveToNext()) {
-            add(
-                StoredHistoryPoint(
-                    deviceAddress = cursor.getString(0),
-                    deviceSerial = if (cursor.isNull(1)) null else cursor.getString(1),
-                    generation = cursor.getInt(2),
-                    timeMillis = if (cursor.isNull(15)) cursor.getLong(3) else cursor.getLong(15),
-                    slotKeyMillis = cursor.getLong(3),
-                    voltage = cursor.getFloat(4),
-                    estimatedSoc = if (cursor.isNull(5)) null else cursor.getFloat(5),
-                    socCurveFingerprint = if (cursor.isNull(6)) null else cursor.getString(6),
-                    unknownNibble = cursor.getInt(7),
-                    secondaryRaw = cursor.getInt(8),
-                    secondaryVoltage = cursor.getFloat(9),
-                    startVoltage = if (cursor.isNull(10)) null else cursor.getFloat(10).takeIf { it > 0f },
-                    startRating = if (cursor.isNull(11)) null else cursor.getInt(11),
-                    eventType = cursor.getInt(12),
-                    rawValue = cursor.getLong(13),
-                    firstSeenAtMillis = cursor.getLong(14),
-                    lastSeenAtMillis = cursor.getLong(15),
-                ),
-            )
-        }
-    }
+        ).use(::readHistoryPoints).let(::visibleStoredHistory)
 
     private fun applyTimeCorrections(
         db: SQLiteDatabase,
@@ -469,6 +453,6 @@ internal class HistoryStore(context: Context) :
 
     companion object {
         private const val DB_NAME = "bm2-history.db"
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
     }
 }

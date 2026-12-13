@@ -98,3 +98,10 @@ internal fun legacyHistoryEstimates(
     }
     return projected.associate { it.slotKeyMillis to it.timeMillis }
 }
+
+/** Detect impossible stored v4 estimates; do not re-anchor a valid history. */
+internal fun historyEstimatesNeedRepair(points: List<StoredHistoryPoint>): Boolean {
+    val valid = points.filterNot { isHistoryFramingWord(it.rawValue) }.sortedBy { it.slotKeyMillis }
+    return valid.any { it.timeMillis > it.firstSeenAtMillis } ||
+        valid.zipWithNext().any { (older, newer) -> newer.timeMillis <= older.timeMillis }
+}

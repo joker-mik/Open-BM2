@@ -52,3 +52,22 @@ were later than first observation, which is not a valid historical estimate.
 The timestamp migration tests replicate anonymized acquisition batch sizes and
 timing offsets. Hardware verification, especially background notification
 delivery under device-specific Android restrictions, remains necessary.
+
+## Development build correction
+
+A test of the unreleased 0.5.8-dev build showed all four trips on
+2026-12-13 at 16:45, with the original durations unchanged.
+The SQLite projection returned last_seen_at at index 15 and
+estimated_time_millis at index 16. The decoder incorrectly used index 15
+for both values. This was a read-side error, not evidence that the actual
+E7 formula assigned identical times.
+
+The decoder now resolves all fields by name. Both production queries use
+the same projection and unit tests exercise the decoder using a Cursor
+test double with distinct slot, estimate and observation times, including
+reordered columns and null estimates. DB version 5 checks existing
+development v4 estimates for impossible ordering or timestamps later than
+first observation, because merges made while reading incorrect estimates
+could have persisted an invalid join. Only invalid generations are
+re-estimated from their first-observation batches; raw rows and keys are
+preserved. The stable v3-to-current migration remains unchanged.
