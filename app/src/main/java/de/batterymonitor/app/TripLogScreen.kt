@@ -170,8 +170,8 @@ internal fun TripLogScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean
                 Text(tr("Die Fahrten werden anhand der vom BM2 gespeicherten Motorstart- und Motor-Aus-Ereignisse ermittelt. Es werden nur abgeschlossene Fahrten angezeigt.",
                     "Trips are derived from the engine-start and engine-stop events stored by the BM2. Only completed trips are shown."))
                 Text(tr("Zeitliche Genauigkeit", "Timing accuracy"), fontWeight = FontWeight.Bold)
-                Text(tr("Der BM2 speichert seine History im Zwei-Minuten-Raster. Startzeit, Endzeit und Fahrtdauer können deshalb von den tatsächlichen Zeiten abweichen. Kurze Motorunterbrechungen werden möglicherweise nicht als separate Fahrten erkannt.",
-                    "The BM2 stores history in two-minute slots. Start time, end time and duration may therefore differ from the actual times. Brief engine interruptions may not be recognized as separate trips."))
+                Text(tr("Der BM2 speichert seine History im Zwei-Minuten-Raster. Start- und Endzeit werden geschätzt; die Dauer ergibt sich aus der Anzahl der Slots. Bei Zeitkorrekturen kann die Dauer geringfügig von der Differenz der angezeigten Zeiten abweichen. Kurze Motorunterbrechungen werden möglicherweise nicht als separate Fahrten erkannt.",
+                    "The BM2 stores history in two-minute slots. Start and end times are estimates; duration comes from the number of slots. Clock corrections can make it differ slightly from the displayed time difference. Brief engine interruptions may not be recognized as separate trips."))
                 Text(tr("Aktualisierung", "Refresh"), fontWeight = FontWeight.Bold)
                 Text(tr("Nach dem Abstellen des Motors kann es einige Minuten dauern, bis die Fahrt in der History verfügbar ist. Ziehe die Ansicht nach unten, um die Daten bei erreichbarem BM2 zu aktualisieren.",
                     "After stopping the engine, it may take a few minutes for the trip to become available in history. Pull down to refresh the data when the BM2 is in range."))

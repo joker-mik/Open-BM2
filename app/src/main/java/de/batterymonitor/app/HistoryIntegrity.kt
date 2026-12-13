@@ -25,23 +25,23 @@ internal fun visibleStoredHistory(points: List<StoredHistoryPoint>): List<Stored
     val hide = mutableSetOf<Pair<String, Int>>()
 
     for (key in corrupt.map { it.deviceAddress to it.generation }.distinct()) {
-        val older = byGeneration[key]?.sortedBy { it.timeMillis } ?: continue
+        val older = byGeneration[key]?.sortedBy { it.slotKeyMillis } ?: continue
         val newerKey = key.first to (key.second + 1)
-        val newer = byGeneration[newerKey]?.sortedBy { it.timeMillis } ?: continue
+        val newer = byGeneration[newerKey]?.sortedBy { it.slotKeyMillis } ?: continue
         if (older.size < 6 || newer.size < older.size ||
             older.none { it.eventType == 2 } || older.none { it.eventType == 3 }) continue
         // Never hide an interrupted, gapped or partially matching generation.
-        if (older.zipWithNext().any { (a, b) -> b.timeMillis - a.timeMillis != HISTORY_SLOT_MILLIS }) continue
+        if (older.zipWithNext().any { (a, b) -> b.slotKeyMillis - a.slotKeyMillis != HISTORY_SLOT_MILLIS }) continue
         val previousSeen = older.maxOf { it.lastSeenAtMillis }
-        val firstTime = older.first().timeMillis
+        val firstTime = older.first().slotKeyMillis
         val matches = (0..newer.size - older.size).filter { offset ->
-            val shift = newer[offset].timeMillis - firstTime
+            val shift = newer[offset].slotKeyMillis - firstTime
             if (abs(shift) >= HISTORY_SLOT_MILLIS) return@filter false
             older.indices.all { i ->
                 val old = older[i]
                 val new = newer[offset + i]
                 new.rawValue == old.rawValue &&
-                    new.timeMillis - old.timeMillis == shift &&
+                    new.slotKeyMillis - old.slotKeyMillis == shift &&
                     new.firstSeenAtMillis - previousSeen in 0 until HISTORY_SLOT_MILLIS &&
                     // Avoid hiding the only copy of richer historical metadata.
                     (old.estimatedSoc == null || old.estimatedSoc == new.estimatedSoc) &&

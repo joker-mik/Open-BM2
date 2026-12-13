@@ -45,6 +45,7 @@ internal class HistoryStore(context: Context) :
                 device_serial TEXT,
                 generation INTEGER NOT NULL,
                 time_millis INTEGER NOT NULL,
+                estimated_time_millis INTEGER,
                 voltage REAL NOT NULL,
                 estimated_soc REAL,
                 soc_curve_fingerprint TEXT,
@@ -108,6 +109,20 @@ internal class HistoryStore(context: Context) :
             db.execSQL(
                 "UPDATE history_sample SET start_voltage=secondary_voltage WHERE event_type=2 AND start_voltage IS NULL",
             )
+        }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE history_sample ADD COLUMN estimated_time_millis INTEGER")
+            // SQLiteOpenHelper wraps onUpgrade in a transaction. Preserve
+            // primary keys, raw values, SOC and both observation timestamps.
+            val generations = db.rawQuery(
+                "SELECT DISTINCT device_address, generation FROM history_sample", null,
+            ).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getInt(1)) }
+            }
+            for ((address, generation) in generations) {
+                val rows = loadGenerationNewest(db, address, generation, includeFramingWords = true)
+                applyTimeCorrections(db, address, generation, legacyHistoryEstimates(rows))
+            }
         }
     }
 
@@ -185,10 +200,11 @@ internal class HistoryStore(context: Context) :
     fun merge(
         deviceAddress: String,
         samplesNewestFirst: List<HistorySample>,
-        deviceCount: Int,
+        deviceCount: Int?,
         syncAtMillis: Long,
         socCurve: List<Float>? = null,
         socCurveReadAtMillis: Long? = null,
+        estimatedAnchorMillis: Long = historyOemAnchorMillis(syncAtMillis),
     ): HistoryStoreMergeResult {
         val address = normalize(deviceAddress)
         val serial = deviceSerialNumber(address)
@@ -215,6 +231,7 @@ internal class HistoryStore(context: Context) :
                 latestGeneration = meta,
                 deviceCount = deviceCount,
                 syncAtMillis = syncAtMillis,
+                estimatedAnchorMillis = estimatedAnchorMillis,
             )
 
             if (plan.newGeneration) {
@@ -224,7 +241,7 @@ internal class HistoryStore(context: Context) :
                     put("generation", plan.generation)
                     put("created_at", syncAtMillis)
                     put("last_sync_at", syncAtMillis)
-                    put("last_device_count", deviceCount)
+                    if (deviceCount == null) putNull("last_device_count") else put("last_device_count", deviceCount)
                     put("reason", plan.reason)
                     curveFingerprint?.let { put("soc_curve_fingerprint", it) }
                 }
@@ -233,7 +250,7 @@ internal class HistoryStore(context: Context) :
                 val values = ContentValues().apply {
                     serial?.let { put("device_serial", it) }
                     put("last_sync_at", syncAtMillis)
-                    put("last_device_count", deviceCount)
+                    if (deviceCount == null) putNull("last_device_count") else put("last_device_count", deviceCount)
                     put("reason", plan.reason)
                     curveFingerprint?.let { put("soc_curve_fingerprint", it) }
                 }
@@ -245,6 +262,7 @@ internal class HistoryStore(context: Context) :
                 )
             }
 
+            applyTimeCorrections(db, address, plan.generation, plan.timeCorrections)
             plan.samplesToInsert.forEach { (sample, timeMillis) ->
                 insertSample(
                     db = db,
@@ -253,6 +271,7 @@ internal class HistoryStore(context: Context) :
                     generation = plan.generation,
                     sample = sample,
                     timeMillis = timeMillis,
+                    estimatedTimeMillis = plan.estimatedAnchorMillis - sample.slotIndex * HISTORY_SLOT_MILLIS,
                     seenAtMillis = syncAtMillis,
                     socCurve = validCurve,
                     curveFingerprint = curveFingerprint,
@@ -275,7 +294,7 @@ internal class HistoryStore(context: Context) :
                         "history_sample",
                         values,
                         "device_address=? AND generation=? AND time_millis=?",
-                        arrayOf(address, plan.generation.toString(), existingPoint.timeMillis.toString()),
+                        arrayOf(address, plan.generation.toString(), existingPoint.slotKeyMillis.toString()),
                     )
                 }
             }
@@ -322,19 +341,20 @@ internal class HistoryStore(context: Context) :
         db: SQLiteDatabase,
         address: String,
         generation: Int,
+        includeFramingWords: Boolean = false,
     ): List<StoredHistoryPoint> =
         db.rawQuery(
             """
             SELECT device_address, device_serial, generation, time_millis, voltage,
                    estimated_soc, soc_curve_fingerprint, unknown_nibble, secondary_raw,
                    secondary_voltage, start_voltage, start_rating, event_type, raw_value,
-                   first_seen_at, last_seen_at
+                   first_seen_at, last_seen_at, estimated_time_millis
             FROM history_sample
             WHERE device_address=? AND generation=?
             ORDER BY time_millis DESC
             """.trimIndent(),
             arrayOf(address, generation.toString()),
-        ).use(::readPoints).filterNot { isHistoryFramingWord(it.rawValue) }
+        ).use(::readPoints).filter { includeFramingWords || !isHistoryFramingWord(it.rawValue) }
 
     private fun loadPointsFromDb(db: SQLiteDatabase, address: String): List<StoredHistoryPoint> =
         db.rawQuery(
@@ -342,10 +362,10 @@ internal class HistoryStore(context: Context) :
             SELECT device_address, device_serial, generation, time_millis, voltage,
                    estimated_soc, soc_curve_fingerprint, unknown_nibble, secondary_raw,
                    secondary_voltage, start_voltage, start_rating, event_type, raw_value,
-                   first_seen_at, last_seen_at
+                   first_seen_at, last_seen_at, estimated_time_millis
             FROM history_sample
             WHERE device_address=?
-            ORDER BY time_millis ASC, generation ASC
+            ORDER BY COALESCE(estimated_time_millis, time_millis) ASC, generation ASC
             """.trimIndent(),
             arrayOf(address),
         ).use(::readPoints).let(::visibleStoredHistory)
@@ -357,7 +377,8 @@ internal class HistoryStore(context: Context) :
                     deviceAddress = cursor.getString(0),
                     deviceSerial = if (cursor.isNull(1)) null else cursor.getString(1),
                     generation = cursor.getInt(2),
-                    timeMillis = cursor.getLong(3),
+                    timeMillis = if (cursor.isNull(15)) cursor.getLong(3) else cursor.getLong(15),
+                    slotKeyMillis = cursor.getLong(3),
                     voltage = cursor.getFloat(4),
                     estimatedSoc = if (cursor.isNull(5)) null else cursor.getFloat(5),
                     socCurveFingerprint = if (cursor.isNull(6)) null else cursor.getString(6),
@@ -375,6 +396,26 @@ internal class HistoryStore(context: Context) :
         }
     }
 
+    private fun applyTimeCorrections(
+        db: SQLiteDatabase,
+        address: String,
+        generation: Int,
+        corrections: Map<Long, Long>,
+    ) {
+        if (corrections.isEmpty()) return
+        db.compileStatement(
+            "UPDATE history_sample SET estimated_time_millis=? WHERE device_address=? AND generation=? AND time_millis=?",
+        ).use { statement ->
+            for ((key, estimate) in corrections) {
+                statement.bindLong(1, estimate)
+                statement.bindString(2, address)
+                statement.bindLong(3, generation.toLong())
+                statement.bindLong(4, key)
+                statement.executeUpdateDelete()
+            }
+        }
+    }
+
     private fun insertSample(
         db: SQLiteDatabase,
         address: String,
@@ -382,6 +423,7 @@ internal class HistoryStore(context: Context) :
         generation: Int,
         sample: HistorySample,
         timeMillis: Long,
+        estimatedTimeMillis: Long,
         seenAtMillis: Long,
         socCurve: List<Float>?,
         curveFingerprint: String?,
@@ -391,6 +433,7 @@ internal class HistoryStore(context: Context) :
             serial?.let { put("device_serial", it) }
             put("generation", generation)
             put("time_millis", timeMillis)
+            put("estimated_time_millis", estimatedTimeMillis)
             put("voltage", sample.voltage)
             estimateHistorySoc(sample.voltage, socCurve)?.let { put("estimated_soc", it) }
             curveFingerprint?.let { put("soc_curve_fingerprint", it) }
@@ -426,6 +469,6 @@ internal class HistoryStore(context: Context) :
 
     companion object {
         private const val DB_NAME = "bm2-history.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
     }
 }

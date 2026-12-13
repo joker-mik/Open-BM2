@@ -36,7 +36,7 @@ class HistoryIntegrityTest {
     @Test fun keepsUncertainDuplicatesAndGenuineAdditionalData() {
         val changed = second.toMutableList().apply { this[3] = this[3].copy(rawValue = 0x5DE11111L) }
         assertEquals(first + changed, visibleStoredHistory(first + header + changed))
-        val distant = second.map { it.copy(timeMillis = it.timeMillis + HISTORY_SLOT_MILLIS) }
+        val distant = second.map { it.copy(timeMillis = it.timeMillis + HISTORY_SLOT_MILLIS, slotKeyMillis = it.slotKeyMillis + HISTORY_SLOT_MILLIS) }
         assertEquals(first + distant, visibleStoredHistory(first + header + distant))
         val extra = point(18, 8, 0x51611111L, lastSeen = base + 878_700L)
         assertEquals(first + extra + second, visibleStoredHistory(first + extra + header + second))

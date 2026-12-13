@@ -64,6 +64,7 @@ class HistorySyncLogicTest {
             null,
             deviceCount = 3,
             syncAtMillis = 1_000_000L,
+            estimatedAnchorMillis = 1_000_000L,
         )
         assertEquals(
             listOf(1_000_000L, 1_000_000L - 2 * HISTORY_SLOT_MILLIS, 1_000_000L - 3 * HISTORY_SLOT_MILLIS),
@@ -153,6 +154,7 @@ class HistorySyncLogicTest {
         assertFalse(plan.newGeneration)
         assertEquals(0, plan.samplesToInsert.size)
         assertEquals(0, plan.overlap?.newIndex)
+        assertTrue(plan.timeCorrections.isEmpty())
     }
 
     @Test fun firstSamplesAfterEmptySyncReuseEmptyGeneration() {
@@ -188,4 +190,42 @@ class HistorySyncLogicTest {
         assertEquals(3, plan.samplesToInsert.size)
         assertEquals(3, plan.overlap?.newIndex)
     }
+    @Test fun newE7AnchorDoesNotChangeStableIdentityAndCorrectsLateJoin() {
+        val raw = (100L..109L).toList()
+        val existing = raw.mapIndexed { i, value -> stored(i, value, newestAt = 3_000_000L) }
+        val incoming = (listOf(500L, 501L, 502L) + raw).mapIndexed { i, value -> sample(i, value) }
+        val plan = planHistoryMerge(incoming, existing, HistoryGenerationMeta(1, 10, 3_000_000L),
+            deviceCount = 13, syncAtMillis = 3_300_000L, estimatedAnchorMillis = 3_240_000L)
+        assertFalse(plan.newGeneration)
+        assertEquals(3_360_000L, plan.anchorMillis)
+        assertEquals(3_240_000L, plan.estimatedAnchorMillis)
+        assertEquals(2_880_000L, plan.timeCorrections[existing.first().slotKeyMillis])
+        assertEquals(listOf(3_360_000L, 3_240_000L, 3_120_000L), plan.samplesToInsert.map { it.second })
+        val corrected = existing.map { it.copy(timeMillis = plan.timeCorrections[it.slotKeyMillis] ?: it.timeMillis) }
+        val replay = incoming.mapIndexed { i, s ->
+            if (i < 3) stored(i, s.rawValue, newestAt = plan.anchorMillis)
+                .copy(timeMillis = plan.estimatedAnchorMillis - i * HISTORY_SLOT_MILLIS)
+            else corrected[i - 3]
+        }
+        val repeated = planHistoryMerge(incoming, replay, HistoryGenerationMeta(1, 13, 3_300_000L),
+            deviceCount = 13, syncAtMillis = 3_500_000L, estimatedAnchorMillis = 3_480_000L)
+        assertFalse(repeated.newGeneration)
+        assertTrue(repeated.samplesToInsert.isEmpty())
+        assertTrue(repeated.timeCorrections.isEmpty())
+    }
+
+    @Test fun mismatchingCountHintCanUseUniqueCompleteRawOverlap() {
+        val raw = (100L..109L).toList()
+        val existing = raw.mapIndexed { i, value -> stored(i, value) }
+        val incoming = (listOf(500L, 501L) + raw).mapIndexed { i, value -> sample(i, value) }
+        val plan = planHistoryMerge(incoming, existing, HistoryGenerationMeta(1, 10, 1_000_000L),
+            deviceCount = 13, syncAtMillis = 1_400_000L)
+        assertFalse(plan.newGeneration)
+        assertEquals(2, plan.samplesToInsert.size)
+        val unverified = planHistoryMerge(incoming, existing, HistoryGenerationMeta(1, 10, 1_000_000L),
+            deviceCount = null, syncAtMillis = 1_400_000L)
+        assertFalse(unverified.newGeneration)
+        assertEquals(2, unverified.samplesToInsert.size)
+    }
+
 }

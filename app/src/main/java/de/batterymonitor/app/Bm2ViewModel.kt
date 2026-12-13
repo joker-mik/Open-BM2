@@ -1097,17 +1097,17 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             .groupBy { it.generation }
             .values
             .forEach { generationEvents ->
-                var pendingStart: Long? = null
-                generationEvents.sortedBy { it.timeMillis }.forEach { point ->
+                var pendingStart: StoredHistoryPoint? = null
+                generationEvents.sortedBy { it.slotKeyMillis }.forEach { point ->
                     if (point.eventType == 2) {
-                        pendingStart = point.timeMillis
+                        pendingStart = point
                     } else if (point.eventType == 3) {
                         val start = pendingStart
-                        if (start != null && point.timeMillis >= start) {
+                        if (start != null && point.slotKeyMillis >= start.slotKeyMillis) {
                             out += TripRecord(
-                                startMillis = start,
+                                startMillis = start.timeMillis,
                                 endMillis = point.timeMillis,
-                                durationMinutes = ((point.timeMillis - start) / 60_000L).toInt(),
+                                durationMinutes = ((point.slotKeyMillis - start.slotKeyMillis) / 60_000L).toInt(),
                             )
                             pendingStart = null
                         }
@@ -1120,12 +1120,12 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun exportHistoryCsv(uri: Uri): Boolean = runCatching {
         val samples = state.value.storedHistory
         openWriter(uri).use { writer ->
-            writer.appendLine("time_ms,device_serial,generation,voltage_v,estimated_soc_pct,soc_curve_fingerprint,start_voltage_v,start_rating,secondary_raw,secondary_v,event_type,event_name,raw_hex,first_seen_ms,last_seen_ms")
+            writer.appendLine("time_ms,device_serial,generation,voltage_v,estimated_soc_pct,soc_curve_fingerprint,start_voltage_v,start_rating,secondary_raw,secondary_v,event_type,event_name,raw_hex,first_seen_ms,last_seen_ms,slot_key_ms")
             samples.forEach { sample ->
                 writer.appendLine(
                     String.format(
                         Locale.US,
-                        "%d,%s,%d,%.2f,%s,%s,%s,%s,%d,%s,%d,%s,%08X,%d,%d",
+                        "%d,%s,%d,%.2f,%s,%s,%s,%s,%d,%s,%d,%s,%08X,%d,%d,%d",
                         sample.timeMillis,
                         sample.deviceSerial.orEmpty(),
                         sample.generation,
@@ -1141,6 +1141,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                         sample.rawValue,
                         sample.firstSeenAtMillis,
                         sample.lastSeenAtMillis,
+                        sample.slotKeyMillis,
                     ),
                 )
             }
