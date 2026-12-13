@@ -254,9 +254,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         get() = prefs.getString(KEY_DEVICE_BT_NAME, null)
 
     val preferredDisplayName: String
-        get() = prefs.getString(KEY_DEVICE_DISPLAY_NAME, null)
-            ?: preferredBluetoothName
-            ?: "Mein BM2"
+        get() = deviceDisplayTitle(
+            preferredAddress, prefs.getString(KEY_DEVICE_DISPLAY_NAME, null),
+            preferredBluetoothName, fallback = "Mein BM2",
+        )
 
     val preferredPtype: String?
         get() = prefs.getString(KEY_DEVICE_PTYPE, null)
@@ -1044,10 +1045,13 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun renamePreferredDevice(name: String) {
         val clean = name.trim().take(40)
         val address = preferredAddress ?: return
-        if (clean.isEmpty() || clean == preferredDisplayName) return
-        prefs.edit().putString(KEY_DEVICE_DISPLAY_NAME, clean).apply()
-        _displayName.value = clean
+        if (clean.isNotEmpty() && clean == preferredDisplayName) return
+        val editor = prefs.edit()
+        if (clean.isEmpty()) editor.remove(KEY_DEVICE_DISPLAY_NAME)
+        else editor.putString(KEY_DEVICE_DISPLAY_NAME, clean)
+        editor.apply()
         _knownDevices.value = knownDeviceStore.updateDisplayName(address, clean)
+        _displayName.value = preferredDisplayName
     }
 
     fun setLanguageMode(mode: String) {

@@ -22,6 +22,23 @@ class DeviceMenuPresentationTest {
         assertNull(deviceSerialNumber("AA:BB:CC:DD:EE"))
     }
 
+    @Test fun defaultDeviceTitleUsesTheSerialRatherThanAdvertisingName() {
+        assertEquals("AABBCCDDEE01", deviceDisplayTitle(address, null, "Battery Monitor"))
+        assertEquals("AABBCCDDEE01", deviceDisplayTitle(address.lowercase(), "  ", "Battery Monitor"))
+        assertEquals("AABBCCDDEE02", deviceDisplayTitle(other, null, "Li Battery Monitor"))
+        assertEquals("Battery Monitor", deviceDisplayTitle("invalid", null, "Battery Monitor"))
+        assertEquals("Mein BM2", deviceDisplayTitle(null, null, null, fallback = "Mein BM2"))
+    }
+
+    @Test fun customNamesRemainUnchangedIncludingTheOldDefaultName() {
+        val known = KnownDevice(address, "Battery Monitor", null, 0)
+        assertEquals("AABBCCDDEE01", known.title)
+        assertEquals("Mein Auto", known.copy(displayName = "Mein Auto").title)
+        assertEquals("Battery Monitor", known.copy(displayName = "Battery Monitor").title)
+        assertEquals("AABBCCDDEE01", known.copy(displayName = "").title)
+        assertEquals("Mein Auto", deviceDisplayTitle(address, "Mein Auto", "Battery Monitor"))
+    }
+
     @Test fun passiveScanDoesNotShowStopDiscoveryButton() {
         val passive = BatteryMonitorState(scanning = true)
         assertFalse(passive.discoveryScanning)

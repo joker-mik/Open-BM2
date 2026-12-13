@@ -177,7 +177,8 @@ private fun DeviceMenuScreen(
         }
         items(results, key = { "found-${it.address.uppercase(Locale.ROOT)}" }) { device ->
             val selected = device.address.equals(preferred, true)
-            val title = known.firstOrNull { it.address.equals(device.address, true) }?.title ?: device.name
+            val title = known.firstOrNull { it.address.equals(device.address, true) }?.title
+                ?: deviceDisplayTitle(device.address, null, device.name)
             val sample = state.menuMeasurement(device.address, now)
             DeviceSummaryCard(
                 title = title,
@@ -404,13 +405,16 @@ private fun DeviceNameEditor(vm: Bm2ViewModel, german: Boolean) {
     }
     val cleanName = name.trim().take(40)
     OutlinedTextField(value = name, onValueChange = { name = it.take(40); savedFeedback = false },
-        label = { Text(if (german) "Anzeigename" else "Display name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        label = { Text(if (german) "Anzeigename" else "Display name") }, singleLine = true,
+        supportingText = { Text(if (german) "Leer lassen, um die Seriennummer zu verwenden."
+            else "Leave empty to use the serial identifier.") },
+        modifier = Modifier.fillMaxWidth())
     Button(onClick = {
         vm.renamePreferredDevice(cleanName)
-        savedName = cleanName
-        name = cleanName
+        savedName = vm.preferredDisplayName
+        name = savedName
         savedFeedback = true
-    }, enabled = address != null && cleanName.isNotEmpty() && cleanName != savedName, modifier = Modifier.fillMaxWidth()) {
+    }, enabled = address != null && cleanName != savedName, modifier = Modifier.fillMaxWidth()) {
         Text(if (savedFeedback) { if (german) "Gespeichert" else "Saved" } else { if (german) "Name speichern" else "Save name" })
     }
 }

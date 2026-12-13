@@ -19,7 +19,8 @@ and works without an account, internet connection or cloud service.
 - Configurable automatic synchronization, including background reception
   when the required Android permissions are granted.
 - Pull-to-refresh in **Trips**, **History** and **Cranking**.
-- Support for multiple known monitors, local device names and supported
+- Support for multiple known monitors, local device names (default: MAC-derived
+  serial identifier) and supported
   battery/SOC settings.
 - Optional parking location for each monitor.
 - CSV export of history, trips, cranking records and the last charging test.
