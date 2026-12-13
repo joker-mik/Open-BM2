@@ -4,7 +4,7 @@ Open-BM2 is a free, open-source Android client for BM2 battery monitors.
 It communicates directly with the monitor over Bluetooth Low Energy (BLE)
 and works without an account, internet connection or cloud service.
 
-**Current version: 0.5.7** (version code 104).
+**Current version: 0.5.8** (version code 105).
 
 ## Features
 
@@ -25,9 +25,12 @@ and works without an account, internet connection or cloud service.
 - CSV export of history, trips, cranking records and the last charging test.
 - German and English user interface.
 
-The BM2 stores history in approximately two-minute slots. Trip start and end
-times are therefore estimates reconstructed from stored events, not exact
-engine timestamps. Only completed trips are shown; a short interruption may
+The BM2 stores history in approximately two-minute slots. Open-BM2 anchors new
+slots to the E7 receipt time rounded down to the last odd local minute (as in
+BM2 3.8.1). Stable raw-slot identities keep repeated downloads from duplicating
+records even if the estimated clock time changes. Start/end times are estimates;
+trip duration is derived from the number of slots. Existing history is migrated
+using its saved first-observation times when the original E7 time is unknown. Only completed trips are shown; a short interruption may
 not produce separate start/stop events, and the final record may become
 available only after the next device history write.
 
@@ -115,6 +118,9 @@ Manual retrieval works in every mode:
 
 No new cranking or charging test is started by these manual reads.
 Stored data remains available if the BM2 is out of range or a read fails.
+Notification reports are evaluated on fresh advertising or F5 measurements,
+without starting additional BLE connections for periodic reports. The Notifications
+settings include a test notification and local permission/scan diagnostics.
 A separate charging warning can evaluate fresh F5 activity at least
 30 seconds after observed charging loss.
 

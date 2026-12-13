@@ -251,6 +251,11 @@ class BatteryMonitorBleClient(private val context: Context) {
         val receivedAt = scanObservationTimeMillis(result.timestampNanos, SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
         if (acceptedAdv != null && device.address.equals(selectedAddress, true)) {
             ParkingLocation.onSample(context, device.address, acceptedAdv.status, receivedAt)
+            // Do not depend on the ViewModel's conflated StateFlow collector:
+            // a real foreground scan result must reach the same alert policy
+            // as PendingIntent/background and connected F5 observations.
+            BackgroundAlertEvaluator.evaluateBroadcast(context, acceptedAdv.voltage, acceptedAdv.soc,
+                acceptedAdv.status, acceptedAdv.savedCrankVoltage, acceptedAdv.crankStatus, receivedAt)
         }
         val addressKey = device.address.uppercase(java.util.Locale.ROOT)
         val lastAdvertisementAt = old.deviceAdvertisementReceivedAtMillis[addressKey] ?: 0L

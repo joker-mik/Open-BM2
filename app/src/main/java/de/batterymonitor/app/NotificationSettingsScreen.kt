@@ -2,6 +2,8 @@ package de.batterymonitor.app
 
 import android.Manifest
 import android.os.Build
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -21,6 +23,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +36,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.batterymonitor.app.background.BackgroundBleMonitor
+import de.batterymonitor.app.background.BackgroundAlertEvaluator
+import de.batterymonitor.app.background.NotificationDelivery
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
 import de.batterymonitor.app.background.NotificationConfig
 import de.batterymonitor.app.background.NotificationSettings
 
@@ -42,12 +53,43 @@ internal fun NotificationSettingsScreen(pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
 
     var config by remember { mutableStateOf(NotificationSettings.load(context)) }
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    var diagnostics by remember { mutableStateOf(BackgroundAlertEvaluator.diagnostics(context)) }
+    var testResult by remember { mutableStateOf<Boolean?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        BackgroundAlertEvaluator.evaluateLatestSnapshot(context)
+        diagnostics = BackgroundAlertEvaluator.diagnostics(context)
+    }
+    DisposableEffect(context, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                BackgroundAlertEvaluator.evaluateLatestSnapshot(context)
+                diagnostics = BackgroundAlertEvaluator.diagnostics(context)
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val locale = if (german) Locale.GERMANY else Locale.US
+    fun date(at: Long?): String = at?.let {
+        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM, locale).format(Date(it))
+    } ?: tr("noch nicht", "not yet")
+    fun deliveryLabel(value: String): String = when (value) {
+        "READY" -> tr("Freigegeben", "Allowed")
+        "POSTED" -> tr("An Android übergeben", "Posted to Android")
+        "PERMISSION_MISSING" -> tr("Android-Berechtigung fehlt", "Android permission missing")
+        "APP_DISABLED" -> tr("App-Meldungen deaktiviert", "App notifications disabled")
+        "CHANNEL_DISABLED" -> tr("Meldungskanal deaktiviert", "Notification channel disabled")
+        "SYSTEM_ERROR" -> tr("Android hat die Meldung abgelehnt", "Android rejected the notification")
+        else -> value
+    }
 
     fun save(newConfig: NotificationConfig) {
         config = newConfig
         NotificationSettings.save(context, newConfig)
         BackgroundBleMonitor.startForPreferredDevice(context)
+        BackgroundAlertEvaluator.evaluateLatestSnapshot(context)
+        diagnostics = BackgroundAlertEvaluator.diagnostics(context)
     }
 
     LazyColumn(
@@ -55,12 +97,39 @@ internal fun NotificationSettingsScreen(pad: PaddingValues, german: Boolean) {
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (Build.VERSION.SDK_INT >= 33) item {
-            Button(
-                onClick = { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(tr("Benachrichtigungen erlauben", "Allow notifications"))
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("Meldungsdiagnose", "Notification diagnostics"), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(tr("Android: ", "Android: ") + deliveryLabel(diagnostics.availability.name))
+                    Text(tr("Letzter BLE-Broadcast: ", "Last BLE advertisement: ") + date(diagnostics.lastAdvertisementAt))
+                    Text(tr("Letzte Messwertprüfung: ", "Last reading evaluation: ") + date(diagnostics.lastEvaluationAt) +
+                        (diagnostics.lastSource?.let { " · $it" } ?: ""))
+                    Text(tr("Hintergrund-Standort: ", "Background location: ") +
+                        if (diagnostics.backgroundAllowed) tr("erlaubt", "allowed") else tr("fehlt", "missing"))
+                    diagnostics.scanError?.let { Text(tr("BLE-Scanfehler: ", "BLE scan error: ") + it) }
+                    diagnostics.lastAttempt?.let {
+                        Text(tr("Letzter Meldeversuch: ", "Last notification attempt: ") + date(diagnostics.lastAttemptAt) + " · " + deliveryLabel(it))
+                    }
+                    if (Build.VERSION.SDK_INT >= 33 && diagnostics.availability == NotificationDelivery.PERMISSION_MISSING) {
+                        Button(onClick = { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                            modifier = Modifier.fillMaxWidth()) { Text(tr("Benachrichtigungen erlauben", "Allow notifications")) }
+                    }
+                    Button(onClick = {
+                        context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                    }, modifier = Modifier.fillMaxWidth()) { Text(tr("Android-Meldungseinstellungen", "Android notification settings")) }
+                    Button(onClick = {
+                        testResult = BackgroundAlertEvaluator.sendTestNotification(context, german)
+                        diagnostics = BackgroundAlertEvaluator.diagnostics(context)
+                    }, modifier = Modifier.fillMaxWidth()) { Text(tr("Testmeldung senden", "Send test notification")) }
+                    testResult?.let {
+                        Text(if (it) tr("An Android übergeben. Bitte Benachrichtigungsleiste prüfen.", "Posted to Android. Check the notification shade.")
+                            else tr("Testmeldung blockiert. Bitte Android-Einstellungen prüfen.", "Test notification blocked. Check Android settings."))
+                    }
+                    Button(onClick = { diagnostics = BackgroundAlertEvaluator.diagnostics(context) },
+                        modifier = Modifier.fillMaxWidth()) { Text(tr("Status aktualisieren", "Refresh status")) }
+                }
             }
         }
 
@@ -70,7 +139,7 @@ internal fun NotificationSettingsScreen(pad: PaddingValues, german: Boolean) {
                 checked = config.voltageReportEnabled,
                 onChecked = { save(config.copy(voltageReportEnabled = it)) },
             ) {
-                Text(tr("Einmal alle ${config.voltageReportHours} Stunden", "Once every ${config.voltageReportHours} hours"), color = Color.LightGray)
+                Text(tr("Einmal alle ${config.voltageReportHours} Stunden beim nächsten frischen BM2-Messwert. Kein zusätzlicher Bluetooth-Abruf nur für die Meldung.", "Once every ${config.voltageReportHours} hours on the next fresh BM2 reading. No extra Bluetooth connection just to send the report."), color = Color.LightGray)
                 Slider(value = config.voltageReportHours.toFloat(), onValueChange = { save(config.copy(voltageReportHours = it.toInt().coerceIn(1, 24))) }, valueRange = 1f..24f, steps = 22)
             }
         }

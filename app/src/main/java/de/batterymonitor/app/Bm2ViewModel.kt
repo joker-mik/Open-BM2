@@ -240,16 +240,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     maybeStartAutomaticCrankRead()
                     if (isRecentMeasurement(s.advertisementReceivedAtMillis)) {
                         if (adv.status in 1..3) considerAlarmProbe(advAddress)
-                        BackgroundAlertEvaluator.evaluateBroadcast(
-                            context = application,
-                            voltage = adv.voltage,
-                            soc = adv.soc,
-                            status = adv.status,
-                            crankVoltage = adv.savedCrankVoltage,
-                            crankStatus = adv.crankStatus,
-                            now = s.advertisementReceivedAtMillis,
-                        )
-                    }
+                     }
                     lastAdvertisementAt = s.advertisementReceivedAtMillis
                 }
             }
@@ -372,6 +363,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         client.refreshBluetoothAvailability()
         BackgroundBleMonitor.startForKnownDevices(getApplication())
         publishBackgroundSnapshot()
+        if (enteringForeground) BackgroundAlertEvaluator.evaluateLatestSnapshot(getApplication())
         if (settingsPage != SettingsPage.NONE) {
             if (enteringForeground) settingsConnectionAttempted = false
             startSettingsConnectionIfNeeded()
