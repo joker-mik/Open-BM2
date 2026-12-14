@@ -22,6 +22,9 @@ data class StoredHistoryPoint(
     val rawValue: Long,
     val firstSeenAtMillis: Long,
     val lastSeenAtMillis: Long,
+    // Database identity in the device's slot sequence, NOT a wall-clock
+    // estimate. Once stored, this key does not change when time is corrected.
+    val slotKeyMillis: Long = timeMillis,
 )
 
 internal data class HistoryGenerationMeta(
@@ -43,16 +46,22 @@ internal data class HistoryMergePlan(
     val overlap: HistoryOverlap?,
     val anchorMillis: Long,
     val samplesToInsert: List<Pair<HistorySample, Long>>,
+    val estimatedAnchorMillis: Long = anchorMillis,
+    val timeCorrections: Map<Long, Long> = emptyMap(),
 )
 
 internal fun planHistoryMerge(
     samplesNewestFirst: List<HistorySample>,
     existingNewestFirst: List<StoredHistoryPoint>,
     latestGeneration: HistoryGenerationMeta?,
-    deviceCount: Int,
+    deviceCount: Int?,
     syncAtMillis: Long,
+    // A real E7 receipt is supplied by the live reader. The default retains
+    // a conservative estimate for legacy/import callers with no E7 timestamp.
+    estimatedAnchorMillis: Long = historyOemAnchorMillis(syncAtMillis),
 ): HistoryMergePlan {
-    require(deviceCount >= 0)
+    require(deviceCount == null || deviceCount >= 0)
+    require(estimatedAnchorMillis <= syncAtMillis)
     if (samplesNewestFirst.isEmpty()) {
         val generation = latestGeneration?.generation ?: 1
         return HistoryMergePlan(
@@ -61,7 +70,7 @@ internal fun planHistoryMerge(
             resetDetected = false,
             reason = if (latestGeneration == null) "first_empty_sync" else "empty_sync",
             overlap = null,
-            anchorMillis = syncAtMillis,
+            anchorMillis = estimatedAnchorMillis,
             samplesToInsert = emptyList(),
         )
     }
@@ -73,6 +82,7 @@ internal fun planHistoryMerge(
             syncAtMillis = syncAtMillis,
             resetDetected = false,
             reason = "first_sync",
+            estimatedAnchorMillis = estimatedAnchorMillis,
         )
     }
 
@@ -83,30 +93,31 @@ internal fun planHistoryMerge(
             resetDetected = false,
             reason = "first_samples_after_empty_sync",
             overlap = null,
-            anchorMillis = syncAtMillis,
+            anchorMillis = estimatedAnchorMillis,
             samplesToInsert = samplesNewestFirst.map { sample ->
-                sample to (syncAtMillis - sample.slotIndex * HISTORY_SLOT_MILLIS)
+                sample to (estimatedAnchorMillis - sample.slotIndex * HISTORY_SLOT_MILLIS)
             },
         )
     }
 
     val previousCount = latestGeneration.lastDeviceCount
-    if (previousCount != null && deviceCount < previousCount) {
+    if (previousCount != null && deviceCount != null && deviceCount < previousCount) {
         return newGenerationPlan(
             samplesNewestFirst,
             latestGeneration.generation + 1,
             syncAtMillis,
             resetDetected = true,
             reason = "device_count_decreased",
+            estimatedAnchorMillis = estimatedAnchorMillis,
         )
     }
 
     val overlap = findHistoryOverlap(
         samplesNewestFirst = samplesNewestFirst,
         existingNewestFirst = existingNewestFirst,
-        expectedNewSamples = previousCount
-            ?.takeIf { deviceCount > it }
-            ?.let { deviceCount - it },
+        expectedNewSamples = if (previousCount != null && deviceCount != null && deviceCount > previousCount) {
+            deviceCount - previousCount
+        } else null,
     )
 
     if (overlap == null) {
@@ -116,15 +127,23 @@ internal fun planHistoryMerge(
             syncAtMillis,
             resetDetected = true,
             reason = "no_confirmed_overlap",
+            estimatedAnchorMillis = estimatedAnchorMillis,
         )
     }
 
     val newestKnown = existingNewestFirst.first()
     val overlapSlot = samplesNewestFirst[overlap.newIndex].slotIndex
-    val anchor = newestKnown.timeMillis + overlapSlot * HISTORY_SLOT_MILLIS
+    val anchor = newestKnown.slotKeyMillis + overlapSlot * HISTORY_SLOT_MILLIS
     val inserts = samplesNewestFirst
         .take(overlap.newIndex)
         .map { sample -> sample to (anchor - sample.slotIndex * HISTORY_SLOT_MILLIS) }
+    // Never move old points on an unchanged download. For a new prefix,
+    // reconcile only a contradictory join to the freshly anchored sequence.
+    // The overlap and all inserts are identified by stable slot keys.
+    val targetPreviousNewest = estimatedAnchorMillis - overlapSlot * HISTORY_SLOT_MILLIS
+    val corrections = if (inserts.isNotEmpty()) {
+        reconcileHistoryJoin(existingNewestFirst, targetPreviousNewest)
+    } else emptyMap()
 
     return HistoryMergePlan(
         generation = latestGeneration.generation,
@@ -134,6 +153,8 @@ internal fun planHistoryMerge(
         overlap = overlap,
         anchorMillis = anchor,
         samplesToInsert = inserts,
+        estimatedAnchorMillis = estimatedAnchorMillis,
+        timeCorrections = corrections,
     )
 }
 
@@ -143,15 +164,16 @@ private fun newGenerationPlan(
     syncAtMillis: Long,
     resetDetected: Boolean,
     reason: String,
+    estimatedAnchorMillis: Long,
 ): HistoryMergePlan = HistoryMergePlan(
     generation = generation,
     newGeneration = true,
     resetDetected = resetDetected,
     reason = reason,
     overlap = null,
-    anchorMillis = syncAtMillis,
+    anchorMillis = estimatedAnchorMillis,
     samplesToInsert = samplesNewestFirst.map { sample ->
-        sample to (syncAtMillis - sample.slotIndex * HISTORY_SLOT_MILLIS)
+        sample to (estimatedAnchorMillis - sample.slotIndex * HISTORY_SLOT_MILLIS)
     },
 )
 
@@ -173,7 +195,9 @@ internal fun findHistoryOverlap(
         val max = min(samplesNewestFirst.size - newIndex, existingNewestFirst.size)
         while (
             matched < max &&
-            samplesNewestFirst[newIndex + matched].rawValue == existingNewestFirst[matched].rawValue
+            samplesNewestFirst[newIndex + matched].rawValue == existingNewestFirst[matched].rawValue &&
+            (samplesNewestFirst[newIndex + matched].slotIndex - samplesNewestFirst[newIndex].slotIndex).toLong() *
+                HISTORY_SLOT_MILLIS == existingNewestFirst[0].slotKeyMillis - existingNewestFirst[matched].slotKeyMillis
         ) {
             matched++
         }
@@ -185,13 +209,20 @@ internal fun findHistoryOverlap(
             samplesNewestFirst[it].slotIndex == expectedNewSamples
         }
         val matches = expectedIndices.mapNotNull(::matchAt)
-        return matches.singleOrNull()
+        matches.singleOrNull()?.let { return it }
+        // A count snapshot may disagree with the actual E3 stream. Do not
+        // create a duplicate generation solely because the count hint failed.
+        // Fall back only to a full, unambiguous raw/slot sequence match.
     }
 
     val candidates = buildList {
         for (newIndex in samplesNewestFirst.indices) {
             if (samplesNewestFirst[newIndex].rawValue != existingNewestFirst.first().rawValue) continue
-            matchAt(newIndex)?.let(::add)
+            val candidate = matchAt(newIndex) ?: continue
+            if (expectedNewSamples != null &&
+                (candidate.length < HISTORY_OVERLAP_CONFIRM_SAMPLES ||
+                    candidate.length != min(samplesNewestFirst.size - newIndex, existingNewestFirst.size))) continue
+            add(candidate)
         }
     }
     if (candidates.isEmpty()) return null

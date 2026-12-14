@@ -191,8 +191,8 @@ internal fun ChargeTestScreen(
                         ChargeInfoCard(
                             title = tr("Motor im Leerlauf", "Engine idling"),
                             text = tr(
-                                "• Motor starten und im Leerlauf laufen lassen.\n• Größere Verbraucher wie Klimaanlage, Sitzheizung und Heckscheibenheizung möglichst ausschalten.\n• Danach die Leerlaufmessung starten.",
-                                "• Start the engine and let it idle.\n• Switch off major electrical loads such as air conditioning, seat heating and rear-window heating where possible.\n• Then start the idle measurement.",
+                                "• Motor starten und im Leerlauf laufen lassen.\n• Scheinwerfer einschalten.\n• Klimaanlage und andere nicht benötigte Verbraucher (z. B. Sitz- und Heckscheibenheizung) ausschalten.\n• Danach die Leerlaufmessung starten.",
+                                "• Start the engine and let it idle.\n• Switch on the headlights.\n• Switch off air conditioning and other nonessential electrical loads (e.g. seat and rear-window heating).\n• Then start the idle measurement.",
                             ),
                         )
                         state.chargeError?.let { Text(it, color = ChargeWarn, fontSize = 13.sp) }
@@ -291,8 +291,12 @@ internal fun ChargeTestScreen(
 private fun ChargeIntro(german: Boolean, onCancel: () -> Unit, onStart: () -> Unit) {
     fun tr(de: String, en: String) = if (german) de else en
     ChargeStepPanel(tr("Ablauf des Ladetests", "Charging test steps")) {
-        Text(tr("• Motor im Leerlauf laufen lassen und die erste Messung starten.",
-            "• Let the engine idle and start the first measurement."))
+        Text(tr("• Motor starten und im Leerlauf laufen lassen.",
+            "• Start the engine and let it idle."))
+        Text(tr("• Scheinwerfer einschalten, Klimaanlage und andere nicht benötigte Verbraucher ausschalten.",
+            "• Switch on the headlights; switch off air conditioning and other nonessential electrical loads."))
+        Text(tr("• Leerlaufmessung starten.",
+            "• Start the idle measurement."))
         Text(tr("• Drehzahl auf etwa 2500 U/min erhöhen und „Schritt 2 starten“ antippen.",
             "• Raise engine speed to about 2500 rpm and tap “Start step 2”."))
         Text(tr("• Drehzahl stabil halten. Die zweite Messung erfolgt 8 Sekunden nach dem Antippen.",

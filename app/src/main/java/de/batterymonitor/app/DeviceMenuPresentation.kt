@@ -14,6 +14,20 @@ internal fun deviceSerialNumber(address: String?): String? {
     return normalized.takeIf { it.length == 12 && it.all { c -> c in '0'..'9' || c in 'A'..'F' } }
 }
 
+/** A user-defined name takes priority over the OEM-style serial identifier.
+ * The Bluetooth advertising name is only a fallback when no valid MAC exists.
+ * Never persist this calculated default as a custom name.
+ */
+internal fun deviceDisplayTitle(
+    address: String?,
+    customName: String?,
+    bluetoothName: String?,
+    fallback: String = "BM2",
+): String = customName?.takeIf { it.isNotBlank() }
+    ?: deviceSerialNumber(address)
+    ?: bluetoothName?.takeIf { it.isNotBlank() }
+    ?: fallback
+
 internal fun deviceBatteryTypeName(type: Int?, german: Boolean): String = when (type) {
     1 -> if (german) "Blei-Säure" else "Lead-acid"
     2 -> "AGM"

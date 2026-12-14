@@ -24,3 +24,12 @@
 - Test aus passivem Scan heraus starten: automatisch verbinden, E1/E2, Ergebnis, automatisch trennen.
 - E1/E2-Timeout und Verbindungsverlust: altes Ergebnis bleibt erhalten.
 - Sprachwechsel DE/EN: keine sichtbaren BM2-Nennungen, keine Stringinterpolations-Platzhalter.
+
+## Vorbereitung der Leerlaufmessung (0.5.8)
+
+Gemaess der in der OEM-App angezeigten Anleitung: Motor starten und im
+Leerlauf laufen lassen, Scheinwerfer einschalten, Klimaanlage und andere
+nicht benoetigte Verbraucher ausschalten, dann die Leerlaufmessung starten.
+Die Hinweise stehen in der Ablaufuebersicht und direkt vor Schritt 1 (DE/EN).
+Messablauf, BLE-Kommandos, Drehzahlvorgabe und Bewertungsgrenzen bleiben
+unveraendert.

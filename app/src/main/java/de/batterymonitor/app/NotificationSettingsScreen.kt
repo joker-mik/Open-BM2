@@ -21,6 +21,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.batterymonitor.app.background.BackgroundBleMonitor
+import de.batterymonitor.app.background.BackgroundAlertEvaluator
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import de.batterymonitor.app.background.NotificationConfig
 import de.batterymonitor.app.background.NotificationSettings
 
@@ -42,12 +47,24 @@ internal fun NotificationSettingsScreen(pad: PaddingValues, german: Boolean) {
     fun tr(de: String, en: String) = if (german) de else en
 
     var config by remember { mutableStateOf(NotificationSettings.load(context)) }
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        BackgroundAlertEvaluator.evaluateLatestSnapshot(context)
+    }
+    DisposableEffect(context, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                BackgroundAlertEvaluator.evaluateLatestSnapshot(context)
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     fun save(newConfig: NotificationConfig) {
         config = newConfig
         NotificationSettings.save(context, newConfig)
         BackgroundBleMonitor.startForPreferredDevice(context)
+        BackgroundAlertEvaluator.evaluateLatestSnapshot(context)
     }
 
     LazyColumn(
@@ -70,7 +87,7 @@ internal fun NotificationSettingsScreen(pad: PaddingValues, german: Boolean) {
                 checked = config.voltageReportEnabled,
                 onChecked = { save(config.copy(voltageReportEnabled = it)) },
             ) {
-                Text(tr("Einmal alle ${config.voltageReportHours} Stunden", "Once every ${config.voltageReportHours} hours"), color = Color.LightGray)
+                Text(tr("Einmal alle ${config.voltageReportHours} Stunden beim nächsten frischen BM2-Messwert. Kein zusätzlicher Bluetooth-Abruf nur für die Meldung.", "Once every ${config.voltageReportHours} hours on the next fresh BM2 reading. No extra Bluetooth connection just to send the report."), color = Color.LightGray)
                 Slider(value = config.voltageReportHours.toFloat(), onValueChange = { save(config.copy(voltageReportHours = it.toInt().coerceIn(1, 24))) }, valueRange = 1f..24f, steps = 22)
             }
         }

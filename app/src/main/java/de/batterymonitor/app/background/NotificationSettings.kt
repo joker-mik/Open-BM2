@@ -45,6 +45,15 @@ object NotificationSettings {
         if (!config.insufficientChargingEnabled) BackgroundScanReceiver.preferredAddress(context)?.let {
             ChargingLossPreferences.clearPending(context, it)
         }
+        val previous = load(context)
+        BackgroundScanReceiver.preferredAddress(context)?.let { address ->
+            val editor = BackgroundScanReceiver.devicePreferences(context, address).edit()
+            if (config.voltageReportEnabled && !previous.voltageReportEnabled) editor.remove("last_voltage_report")
+            if (config.voltageAlarmEnabled && !previous.voltageAlarmEnabled) editor.remove("last_soc_level")
+            if (config.overVoltageEnabled && !previous.overVoltageEnabled) editor.remove("over_voltage_notified")
+            if (config.unusualStartEnabled && !previous.unusualStartEnabled) editor.remove("last_crank_fp")
+            editor.apply()
+        }
         val warning = config.warningSoc.coerceIn(1, 99)
         val critical = config.criticalSoc.coerceIn(1, warning)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()

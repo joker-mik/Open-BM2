@@ -11,7 +11,7 @@ data class KnownDevice(
     val lastConnectedMillis: Long,
 ) {
     val title: String
-        get() = displayName?.takeIf { it.isNotBlank() } ?: bluetoothName.ifBlank { "BM2" }
+        get() = deviceDisplayTitle(address, displayName, bluetoothName)
 }
 
 internal class KnownDeviceStore(private val prefs: SharedPreferences) {

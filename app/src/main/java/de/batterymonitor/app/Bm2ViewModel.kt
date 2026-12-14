@@ -240,16 +240,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     maybeStartAutomaticCrankRead()
                     if (isRecentMeasurement(s.advertisementReceivedAtMillis)) {
                         if (adv.status in 1..3) considerAlarmProbe(advAddress)
-                        BackgroundAlertEvaluator.evaluateBroadcast(
-                            context = application,
-                            voltage = adv.voltage,
-                            soc = adv.soc,
-                            status = adv.status,
-                            crankVoltage = adv.savedCrankVoltage,
-                            crankStatus = adv.crankStatus,
-                            now = s.advertisementReceivedAtMillis,
-                        )
-                    }
+                     }
                     lastAdvertisementAt = s.advertisementReceivedAtMillis
                 }
             }
@@ -263,9 +254,10 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         get() = prefs.getString(KEY_DEVICE_BT_NAME, null)
 
     val preferredDisplayName: String
-        get() = prefs.getString(KEY_DEVICE_DISPLAY_NAME, null)
-            ?: preferredBluetoothName
-            ?: "Mein BM2"
+        get() = deviceDisplayTitle(
+            preferredAddress, prefs.getString(KEY_DEVICE_DISPLAY_NAME, null),
+            preferredBluetoothName, fallback = "Mein BM2",
+        )
 
     val preferredPtype: String?
         get() = prefs.getString(KEY_DEVICE_PTYPE, null)
@@ -372,6 +364,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         client.refreshBluetoothAvailability()
         BackgroundBleMonitor.startForKnownDevices(getApplication())
         publishBackgroundSnapshot()
+        if (enteringForeground) BackgroundAlertEvaluator.evaluateLatestSnapshot(getApplication())
         if (settingsPage != SettingsPage.NONE) {
             if (enteringForeground) settingsConnectionAttempted = false
             startSettingsConnectionIfNeeded()
@@ -1052,10 +1045,13 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun renamePreferredDevice(name: String) {
         val clean = name.trim().take(40)
         val address = preferredAddress ?: return
-        if (clean.isEmpty() || clean == preferredDisplayName) return
-        prefs.edit().putString(KEY_DEVICE_DISPLAY_NAME, clean).apply()
-        _displayName.value = clean
+        if (clean.isNotEmpty() && clean == preferredDisplayName) return
+        val editor = prefs.edit()
+        if (clean.isEmpty()) editor.remove(KEY_DEVICE_DISPLAY_NAME)
+        else editor.putString(KEY_DEVICE_DISPLAY_NAME, clean)
+        editor.apply()
         _knownDevices.value = knownDeviceStore.updateDisplayName(address, clean)
+        _displayName.value = preferredDisplayName
     }
 
     fun setLanguageMode(mode: String) {
@@ -1097,17 +1093,17 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
             .groupBy { it.generation }
             .values
             .forEach { generationEvents ->
-                var pendingStart: Long? = null
-                generationEvents.sortedBy { it.timeMillis }.forEach { point ->
+                var pendingStart: StoredHistoryPoint? = null
+                generationEvents.sortedBy { it.slotKeyMillis }.forEach { point ->
                     if (point.eventType == 2) {
-                        pendingStart = point.timeMillis
+                        pendingStart = point
                     } else if (point.eventType == 3) {
                         val start = pendingStart
-                        if (start != null && point.timeMillis >= start) {
+                        if (start != null && point.slotKeyMillis >= start.slotKeyMillis) {
                             out += TripRecord(
-                                startMillis = start,
+                                startMillis = start.timeMillis,
                                 endMillis = point.timeMillis,
-                                durationMinutes = ((point.timeMillis - start) / 60_000L).toInt(),
+                                durationMinutes = ((point.slotKeyMillis - start.slotKeyMillis) / 60_000L).toInt(),
                             )
                             pendingStart = null
                         }
@@ -1120,12 +1116,12 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun exportHistoryCsv(uri: Uri): Boolean = runCatching {
         val samples = state.value.storedHistory
         openWriter(uri).use { writer ->
-            writer.appendLine("time_ms,device_serial,generation,voltage_v,estimated_soc_pct,soc_curve_fingerprint,start_voltage_v,start_rating,secondary_raw,secondary_v,event_type,event_name,raw_hex,first_seen_ms,last_seen_ms")
+            writer.appendLine("time_ms,device_serial,generation,voltage_v,estimated_soc_pct,soc_curve_fingerprint,start_voltage_v,start_rating,secondary_raw,secondary_v,event_type,event_name,raw_hex,first_seen_ms,last_seen_ms,slot_key_ms")
             samples.forEach { sample ->
                 writer.appendLine(
                     String.format(
                         Locale.US,
-                        "%d,%s,%d,%.2f,%s,%s,%s,%s,%d,%s,%d,%s,%08X,%d,%d",
+                        "%d,%s,%d,%.2f,%s,%s,%s,%s,%d,%s,%d,%s,%08X,%d,%d,%d",
                         sample.timeMillis,
                         sample.deviceSerial.orEmpty(),
                         sample.generation,
@@ -1141,6 +1137,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                         sample.rawValue,
                         sample.firstSeenAtMillis,
                         sample.lastSeenAtMillis,
+                        sample.slotKeyMillis,
                     ),
                 )
             }

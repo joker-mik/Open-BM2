@@ -25,6 +25,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import de.batterymonitor.app.HistoryStore
+import de.batterymonitor.app.historyOemAnchorMillis
 import de.batterymonitor.app.HistorySyncMode
 import de.batterymonitor.app.CrankStore
 import de.batterymonitor.app.background.CrankAutoReadPreferences
@@ -150,6 +151,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var historyMode = false
     private var historyRequestStartedElapsedNanos: Long? = null
     private var historyRequestConnectionGeneration: Long? = null
+    private var historyEstimatedAnchorMillis: Long? = null
     private var pendingHistoryRequest: Int? = null
     private var historyCountRequestGeneration = 0L
     private var historyCountRequestedElapsedNanos: Long? = null
@@ -249,6 +251,11 @@ class BatteryMonitorBleClient(private val context: Context) {
         val receivedAt = scanObservationTimeMillis(result.timestampNanos, SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
         if (acceptedAdv != null && device.address.equals(selectedAddress, true)) {
             ParkingLocation.onSample(context, device.address, acceptedAdv.status, receivedAt)
+            // Do not depend on the ViewModel's conflated StateFlow collector:
+            // a real foreground scan result must reach the same alert policy
+            // as PendingIntent/background and connected F5 observations.
+            BackgroundAlertEvaluator.evaluateBroadcast(context, acceptedAdv.voltage, acceptedAdv.soc,
+                acceptedAdv.status, acceptedAdv.savedCrankVoltage, acceptedAdv.crankStatus, receivedAt)
         }
         val addressKey = device.address.uppercase(java.util.Locale.ROOT)
         val lastAdvertisementAt = old.deviceAdvertisementReceivedAtMillis[addressKey] ?: 0L
@@ -643,6 +650,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         enrichHistoryStartDetails = enrichStartDetails
         historyRequestStartedElapsedNanos = null
         historyRequestConnectionGeneration = null
+        historyEstimatedAnchorMillis = null
         beginBatteryConfig("Lese E8/E9 für History-SOC …")
         awaitingBatteryReadback = true
         _state.value = _state.value.copy(
@@ -1243,7 +1251,7 @@ class BatteryMonitorBleClient(private val context: Context) {
             pendingHistoryRequest = null
             if (pending != null) {
                 if (count > 0) {
-                    requestHistory(if (pending == ALL_HISTORY) count else pending.coerceIn(1, count))
+                    requestHistory(if (pending == ALL_HISTORY) count else pending.coerceIn(1, count), receivedAtMillis)
                 } else {
                     recordEmptyHistorySync(count)
                 }
@@ -1371,8 +1379,9 @@ class BatteryMonitorBleClient(private val context: Context) {
         )
     }
 
-    private fun requestHistory(count: Int) {
+    private fun requestHistory(count: Int, e7ReceivedAtMillis: Long) {
         val safe = count.coerceIn(1, 0xFFFFFF); historyMode = true; historyBuffer.reset()
+        historyEstimatedAnchorMillis = historyOemAnchorMillis(e7ReceivedAtMillis)
         historyRequestStartedElapsedNanos = SystemClock.elapsedRealtimeNanos()
         historyRequestConnectionGeneration = _state.value.connectionGeneration
         _state.value = _state.value.copy(historyLoading = true, historyRequestedCount = safe, historyReceivedBytes = 0, statusText = "Lese $safe History-Punkte …")
@@ -1408,7 +1417,14 @@ class BatteryMonitorBleClient(private val context: Context) {
             abortHistory("History abgebrochen: E9-Zeitstempel fehlt")
             return
         }
-        val deviceCount = current.historyCount ?: parsed.samples.size
+        // E7 is a snapshot. A partial or mismatching E3 must not make
+        // a reliable count delta out of an unverified number of slots.
+        val deviceCount = current.historyCount?.takeIf {
+            it == requested && parsed.trailingBytes == 0 &&
+                parsed.rawPayloadBytes / 4 == requested
+        }
+        val anchor = historyEstimatedAnchorMillis?.coerceAtMost(now) ?: historyOemAnchorMillis(now)
+        Log.d("BatteryMonitor", "History E7 anchor=$anchor; E3 finished=$now; verifiedCount=$deviceCount")
         val merge = runCatching {
             historyStore.merge(
                 deviceAddress = address,
@@ -1417,6 +1433,7 @@ class BatteryMonitorBleClient(private val context: Context) {
                 syncAtMillis = now,
                 socCurve = curve,
                 socCurveReadAtMillis = curveReadAt,
+                estimatedAnchorMillis = anchor,
             )
         }.getOrElse {
             abortHistory("History konnte lokal nicht gespeichert werden")
@@ -1440,6 +1457,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         historyMode = false
         historyRequestStartedElapsedNanos = null
         historyRequestConnectionGeneration = null
+        historyEstimatedAnchorMillis = null
         enrichHistoryStartDetails = true
         historyBuffer.reset()
         val status = when {
@@ -1476,6 +1494,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private fun recordEmptyHistorySync(deviceCount: Int) {
         historyRequestStartedElapsedNanos = null
         historyRequestConnectionGeneration = null
+        historyEstimatedAnchorMillis = null
         enrichHistoryStartDetails = true
         val current = _state.value
         val address = current.deviceAddress ?: return
@@ -1515,6 +1534,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         historyMode = false
         historyRequestStartedElapsedNanos = null
         historyRequestConnectionGeneration = null
+        historyEstimatedAnchorMillis = null
         enrichHistoryStartDetails = true
         historyBuffer.reset()
         _state.value = _state.value.copy(historyLoading = false, statusText = message)
@@ -1791,6 +1811,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         historyMode = false
         historyRequestStartedElapsedNanos = null
         historyRequestConnectionGeneration = null
+        historyEstimatedAnchorMillis = null
         pendingHistoryRequest = null
         historyCountRequestedElapsedNanos = null
         historyCountRequestGeneration += 1
