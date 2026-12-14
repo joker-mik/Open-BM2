@@ -29,7 +29,7 @@ object NotificationSettings {
     fun load(context: Context): NotificationConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         return NotificationConfig(
-            voltageReportEnabled = p.getBoolean(KEY_VOLTAGE_REPORT, false),
+            voltageReportEnabled = p.getBoolean(KEY_VOLTAGE_REPORT, true),
             voltageReportHours = p.getInt(KEY_VOLTAGE_REPORT_HOURS, 9).coerceIn(1, 24),
             unusualStartEnabled = p.getBoolean(KEY_UNUSUAL_START, true),
             unusualStartCooldownHours = p.getInt(KEY_UNUSUAL_START_HOURS, 6).coerceIn(1, 24),

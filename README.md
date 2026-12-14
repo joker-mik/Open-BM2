@@ -119,6 +119,11 @@ user-initiated device operation.
 | At engine start | E6 followed by history at charging start; history only at charging end. Optional buffer protection retrieves data on contact when more than an estimated 80% of the history is unknown. |
 | Never | No automatic history or E6 reads. Manual retrieval remains available. |
 
+Default settings: At engine start with buffer protection enabled (above
+80% estimated unknown history), and periodic voltage reports enabled
+(the existing default interval of 9 hours is unchanged). Previously saved
+settings are not overwritten.
+
 Manual retrieval works in every mode:
 
 - **Trips / History:** pull down to retrieve the available history when the

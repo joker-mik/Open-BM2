@@ -13,8 +13,8 @@ import de.batterymonitor.app.automaticHistoryReasonAllowed
 import java.util.Locale
 
 internal data class HistorySyncConfiguration(
-    val mode: HistorySyncMode = HistorySyncMode.NEVER,
-    val preventBufferLoss: Boolean = false,
+    val mode: HistorySyncMode = HistorySyncMode.CHARGING,
+    val preventBufferLoss: Boolean = true,
 )
 
 /**
@@ -47,7 +47,7 @@ internal object HistorySyncPreferences {
         val p = context.getSharedPreferences(USER_PREFS, Context.MODE_PRIVATE)
         return HistorySyncConfiguration(
             mode = HistorySyncMode.fromStored(p.getString(KEY_MODE, null)),
-            preventBufferLoss = p.getBoolean(KEY_SAFETY, false),
+            preventBufferLoss = p.getBoolean(KEY_SAFETY, HistorySyncConfiguration().preventBufferLoss),
         )
     }
 

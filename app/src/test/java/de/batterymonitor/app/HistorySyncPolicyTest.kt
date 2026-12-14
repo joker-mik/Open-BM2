@@ -9,6 +9,17 @@ import org.junit.Test
 class HistorySyncPolicyTest {
     private val now = 35L * 24L * 60L * 60_000L + 1_000_000L
 
+    @Test fun missingPreferenceDefaultsToMotorStartButSavedModesArePreserved() {
+        assertEquals(HistorySyncMode.CHARGING, HistorySyncMode.fromStored(null))
+        for (mode in HistorySyncMode.entries) {
+            assertEquals(mode, HistorySyncMode.fromStored(mode.storedValue))
+        }
+        assertEquals(HistorySyncMode.NEVER, HistorySyncMode.fromStored("invalid"))
+        val defaults = de.batterymonitor.app.background.HistorySyncConfiguration()
+        assertEquals(HistorySyncMode.CHARGING, defaults.mode)
+        assertTrue(defaults.preventBufferLoss)
+    }
+
     @Test fun neverDoesNotAutomaticallyOpenGatt() {
         for (charging in listOf(false, true)) {
             assertNull(historySyncReason(

@@ -152,3 +152,11 @@ Ist automatische History zugleich fällig, liest die App zunächst E6 und anschl
 History-Reiter und Menü → Aktualisierung History rufen jetzt dieselbe parameterlose Sync-Aktion auf: Geräteinformationen (E5), Batterieparameter (E8/E9), gesamte History (E7/E3), optional zuletzt verfügbare E6-Startkurve. Der erprobte Ablauf aus dem Menü bleibt erhalten. Keine neue E6-Antwort ist normal und macht einen bereits erfolgreichen History-Abruf nicht zum Fehler. Ein vorhandener lokaler Datensatz bleibt erhalten. Die manuelle Aktion ist in allen History-Modi und bei jedem Ladestatus verfügbar, sobald ein frisches Signal oder eine nutzbare Verbindung vorliegt; laufende Geräteaktionen bleiben gegen Parallelzugriff geschützt. Eine kurze GATT-Advertising-Übergangsphase ist kein Reichweitenfehler.
 
 Die History-Modi bleiben erhalten: „Nie“ deaktiviert die automatische History, nicht die manuelle oder die automatische E6-Abfrage bei Ladebeginn. „Laden erkannt“ und „Immer“ berücksichtigen neue Ladebeginn-/-ende-Ereignisse sofort, zusätzlich zu den bisherigen Intervall-/Speicherschutzregeln. Neue Ladewechsel umgehen die bisherige 60-s-Wiederholsperre, nur Versuche desselben Ereignisses bzw. sonstige automatische Abrufe bleiben begrenzt. Ein anstehender neuer Ladebeginn hat Vorrang vor einem separaten E6-Aufbau, damit zuerst E6 und dann History auf einer Verbindung gelesen werden können. F5 und Advertising merken Ladewechsel geordnet vor. Ein History-Commit bestätigt nur Ereignisse bis zum Zeitpunkt der zugehörigen E7-Anfrage; ein während des Downloads neu beobachteter Ladewechsel bleibt vorgemerkt. Unbekannte Statuswerte lösen keine Ladewechsel aus. Die separate Ladeprüfung nach 30 Sekunden und ihre Einstellung bleiben unverändert. Ein E6-Transportfehler kann während derselben Ladephase weiterhin einen zeitnahen separaten Wiederholversuch rechtfertigen, weil die Detailkurve nur einmal verfügbar sein kann. Keine Hardwareprüfung dieser Version.
+
+## Standardkonfiguration (0.5.8)
+
+Ohne gespeicherte Benutzereinstellung ist **Bei Motorstart** mit aktiviertem
+Schutz bei ueber 80 % geschaetzter unbekannter History vorausgewaehlt.
+Die taegliche Spannungsmeldung ist ebenfalls standardmaessig aktiviert;
+das bestehende Intervall von 9 Stunden bleibt unveraendert. Gespeicherte
+Einstellungen haben Vorrang. Die Abruflogik und der Schwellwert bleiben gleich.

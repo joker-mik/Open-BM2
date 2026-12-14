@@ -11,7 +11,7 @@ internal enum class HistorySyncMode(val storedValue: String) {
 
     companion object {
         fun fromStored(value: String?): HistorySyncMode =
-            entries.firstOrNull { it.storedValue == value } ?: NEVER
+            if (value == null) CHARGING else entries.firstOrNull { it.storedValue == value } ?: NEVER
     }
 }
 
