@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import de.batterymonitor.app.MainActivity
+import de.batterymonitor.app.KnownDeviceStore
 import de.batterymonitor.app.overviewStatusName
 import de.batterymonitor.app.protocol.LiveData
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +49,7 @@ object BackgroundAlertEvaluator {
             val cooldown = cfg.unusualStartCooldownHours * 3_600_000L
             if (fingerprint != p.getString("last_crank_fp", null) &&
                 periodicNotificationDue(now, p.getLong("last_crank_notify", 0L), cooldown)) {
-                if (notify(context, 1002, "BM2: Ungewöhnlicher Startvorgang",
+                if (notify(context, address, 1002, "Ungewöhnlicher Startvorgang",
                         String.format(Locale.GERMANY, "Startspannung %.2f V", crankVoltage))) {
                     p.edit().putLong("last_crank_notify", now).putString("last_crank_fp", fingerprint).apply()
                 }
@@ -98,19 +99,19 @@ object BackgroundAlertEvaluator {
             ChargeAlarmLog.record(context, address, "Broadcast", "Status=$status Alarmstufe=$level", reading, observedAt)
         }
         val accepted = if (level > previousLevel) {
-            val title = if (level == 2) "BM2: Batterie kritisch" else "BM2: Batteriewarnung"
-            notify(context, 1001, title, reading)
+            val title = if (level == 2) "Batterie kritisch" else "Batteriewarnung"
+            notify(context, address, 1001, title, reading)
         } else false
         val nextLevel = notifiedAlarmLevel(previousLevel, level, accepted)
         if (nextLevel != previousLevel) p.edit().putInt("last_soc_level", nextLevel).apply()
 
         if (cfg.voltageReportEnabled &&
             periodicNotificationDue(observedAt, p.getLong("last_voltage_report", 0L), cfg.voltageReportHours * 3_600_000L)) {
-            if (notify(context, 1003, "BM2: Spannungsbericht", "$reading · ${overviewStatusName(status, german = true)}")) {
+            if (notify(context, address, 1003, "Spannungsbericht", "$reading · ${overviewStatusName(status, german = true)}")) {
                 p.edit().putLong("last_voltage_report", observedAt).apply()
             }
         }
-        evaluateOverVoltage(context, voltage, cfg, p)
+        evaluateOverVoltage(context, address, voltage, cfg, p)
     }
 
     @Synchronized
@@ -130,7 +131,7 @@ object BackgroundAlertEvaluator {
             now < loss.lastObservedAt || !loss.due(now) -> ChargingOutcome.TIMING
             !ChargingLossPreferences.consume(context, address, loss.pendingSince) -> ChargingOutcome.IDLE
             live.activityFlag == 0 -> ChargingOutcome.INACTIVE
-            notify(context, 1005, "BM2: Ladespannung ungenügend", String.format(Locale.GERMANY,
+            notify(context, address, 1005, "Ladespannung ungenügend", String.format(Locale.GERMANY,
                 "%.2f V · 30 s nach Ladeende weiterhin Aktivitätsflag gesetzt", live.voltage)) -> ChargingOutcome.SENT
             else -> ChargingOutcome.BLOCKED
         }
@@ -139,7 +140,7 @@ object BackgroundAlertEvaluator {
         latestCheck.value = ChargingCheck(address, now, live.voltage, live.activityFlag, live.status, elapsed, null, outcome)
     }
 
-    private fun evaluateOverVoltage(context: Context, voltage: Float, cfg: NotificationConfig, p: SharedPreferences) {
+    private fun evaluateOverVoltage(context: Context, address: String, voltage: Float, cfg: NotificationConfig, p: SharedPreferences) {
         if (!cfg.overVoltageEnabled) {
             p.edit().putBoolean("over_voltage_notified", false).apply()
             return
@@ -147,7 +148,7 @@ object BackgroundAlertEvaluator {
         val high = voltage > OVER_VOLTAGE_THRESHOLD
         val notified = p.getBoolean("over_voltage_notified", false)
         val accepted = if (high && !notified) {
-            notify(context, 1004, "BM2: Spannung zu hoch", String.format(Locale.GERMANY, "%.2f V · über 15,00 V", voltage))
+            notify(context, address, 1004, "Spannung zu hoch", String.format(Locale.GERMANY, "%.2f V · über 15,00 V", voltage))
         } else false
         val next = notifiedAlarmLevel(if (notified) 1 else 0, if (high) 1 else 0, accepted) == 1
         if (next != notified) p.edit().putBoolean("over_voltage_notified", next).apply()
@@ -168,13 +169,26 @@ object BackgroundAlertEvaluator {
         }.getOrDefault(NotificationDelivery.SYSTEM_ERROR)
     }
 
-    private fun notify(context: Context, id: Int, title: String, text: String): Boolean {
+    private fun notify(context: Context, address: String, id: Int, title: String, text: String): Boolean {
         val availability = deliveryAvailability(context)
         val accepted = availability == NotificationDelivery.READY && runCatching {
             val openApp = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            // Read the current saved name at delivery time; no BLE lookup
+            // and no dependency on an open Activity or ViewModel.
+            val userPrefs = context.getSharedPreferences("batterymonitor_user", Context.MODE_PRIVATE)
+            val selectedAddress = userPrefs.getString("preferred_device_address", null)
+            val notificationTitle = batteryNotificationTitle(
+                address = address,
+                subject = title,
+                selectedAddress = selectedAddress,
+                selectedDisplayName = userPrefs.getString("preferred_device_display_name", null),
+                selectedBluetoothName = userPrefs.getString("preferred_device_bt_name", null),
+                knownDevices = if (address.equals(selectedAddress, true)) emptyList()
+                    else KnownDeviceStore(userPrefs).load(),
+            )
             val notification = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_notify_more)
-                .setContentTitle(title)
+                .setContentTitle(notificationTitle)
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(openApp)
