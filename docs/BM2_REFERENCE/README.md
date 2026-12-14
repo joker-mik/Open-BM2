@@ -2,6 +2,11 @@
 
 Stand: 2026-09-12, Dokumentversion 3.9. Kapitel 5/6 unterscheiden Live-Status, Aktivitaetsflag und Starttest-Bewertung und beschreiben die veraltbare Broadcast-Anzeige. Kapitel 10 trennt nun explizit 2-Minuten-Historyslot, Eventmarker, regulaere Slotspannung und exakten physikalischen Ereigniszeitpunkt. Kapitel 14/15 enthalten den abgeschlossenen Schuettel-Wiederholungstest. Neu dokumentiert sind ausserdem die E6-Auswahllogik, die Widerlegung eines festen 1-V-Offsets und die Abrufregel, jeden neuen Start einmal per E6 abzuholen und lokal zu sichern.
 
+**Nachtrag 2026-12-14 (SOC):** Kapitel 11/12 enthalten die drei
+SOC-Tabellen mit allen elf Stuetzpunkten, die Trennung von E8-Typwahl,
+aktiver Firmware-Kennlinie und per E9 lesbarer Custom-Kennlinie
+sowie die Grenzen der History-SOC-Schaetzung.
+
 Diese Referenz konsolidiert V8-Firmware, V9-Mitschnitte, BM2-3.8.0-Android-App und gezielte Original-Maschinencode-Replays. Konfidenzsprache: **Bestaetigt**, **Glaube ich**, **Unsicher**, **Weiss ich nicht**. Code-Replay ist kein Hardwaretest und kein vollstaendiger V9-Nachweis.
 
 **Aktuelle App-Policy (0.5.0-alpha77):** „Immer“: Kontakt, 15-min-Intervall und Ladeende, jeweils History und anschliessend E6. „Bei Motorstart“: bei Ladebeginn E6 und History; bei Ladeende nur History; optional bei ueber 80 % geschaetzten unbekannten Daten bei Kontakt History und E6. „Nie“: beide Datenarten nur manuell. Optionale Ladepruefung ab 30 s unabhaengig; beide Sync-Buttons verwenden den Vollabruf. Details: [aktuelle Abrufregeln](../features/history-auto-update.md). Der [Messdatenabgleich alpha76](../audits/2026-12-08-alpha76-sync-check/README.md) dokumentiert unveraenderte Protokollbefunde und die damalige App-Policy.
@@ -37,7 +42,8 @@ Diese Referenz konsolidiert V8-Firmware, V9-Mitschnitte, BM2-3.8.0-Android-App u
 - `E9 03` und `E9 E3` sind im untersuchten V8-Dispatcher nicht implementiert; dort 01/02, kein belegter Reset. Startkurven werden mit E6 gelesen, E9 ist die SOC-Tabelle.
 - V8-Historywriter: `K=1` konstant, `YYY=0x111` bei Normal/Stop, gespeicherter Startkennwert beim Start-Ereignis. Der F5-Builder uebergibt neun Nutzbytes; Behandlung der weiteren AES-Bytes bleibt offen.
 
-- **V8-A-SOC-Berechnung:** 25-Werte-Vorfilter, stueckweise lineare E9-Interpolation und anschliessender zustandsbehafteter 360er SOC-Ring mit Update alle zehn SOC-Durchlaeufe. Im Normalpfad wird ueber den Ring gemittelt; Ladepfad und E8-CC-Sonderfall umgehen die Mittelung. **History enthaelt keinen SOC:** Fuer 2-Minuten-History den SOC nur aus Spannung + E9 als Schaetzwert ableiten, den OEM-Ring nicht aus groben Slots nachbilden. [Details im V8-A-SOC-Audit](../audits/2026-10-23-v8a-soc/README.md).
+- **V8-A-SOC-Kennlinien:** E8 liefert den Batterietyp, E9 01 nur die gespeicherte Custom-Tabelle. Blei-Saeure (100 % bei 12,60 V) und AGM (100 % bei 12,96 V) sind im V8-A-Code fest hinterlegt; kein direkter Abruf dieser Standardtabellen nachgewiesen. Die Custom-Default-Kurve (100 % bei 12,90 V) kann durch eigene Stuetzpunkte ersetzt werden. [Alle elf Werte und Befehle in Kapitel 12](07_13.md#120-abrufbarkeit-und-fest-hinterlegte-kennlinien-v8-a).
+- **V8-A-SOC-Berechnung:** 25-Werte-Vorfilter, stueckweise lineare Interpolation der aktiven typabhaengigen Tabelle und anschliessender zustandsbehafteter 360er SOC-Ring mit Update alle zehn SOC-Durchlaeufe. Im Normalpfad wird ueber den Ring gemittelt; Ladepfad und E8-CC-Sonderfall umgehen die Mittelung. **History enthaelt keinen SOC:** Schaetzwert aus Spannung und zur E8-Konfiguration passender Tabelle; E9 nur fuer Custom. OEM-Ring nicht aus groben Slots nachbilden. V9-Tabellengleichheit ist noch nicht nachgewiesen. [Details im V8-A-SOC-Audit](../audits/2026-10-23-v8a-soc/README.md).
 
 ## Audit und App-Grundlage
 

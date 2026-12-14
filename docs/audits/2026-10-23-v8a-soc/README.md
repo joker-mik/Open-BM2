@@ -1,6 +1,6 @@
 # V8-A SOC-Berechnung und Filterung
 
-Stand: 2026-10-23.
+Stand: 2026-10-23; Nachpruefung der typabhaengigen Tabellen am 2026-12-14.
 
 ## 1. Quelle und Geltungsbereich
 
@@ -21,7 +21,7 @@ Der BM2 bildet den uebertragenen SOC nicht direkt aus einem einzelnen Spannungsw
 ```text
 Spannungswerte
   -> Vorfilter ueber 25 Werte
-  -> E9-Kennlinie mit 11 Punkten (0,10,...100 %)
+  -> aktive, typabhaengige Kennlinie mit 11 Punkten (0,10,...100 %)
   -> stueckweise lineare Integer-Interpolation
   -> SOC-Rohwert
   -> zustandsbehafteter 360-Byte-SOC-Ring
@@ -47,9 +47,9 @@ Unmittelbar vor der E9-Auswertung liegt bei FILE `0x425E..0x429D` ein 25er-Pfad:
 
 **Weiss ich nicht:** Die exakte Zeitdauer dieser 25 Werte. Aus der Schleifenlaenge allein darf keine Sekundenangabe abgeleitet werden; dafuer muss der Scheduler-/Aufruftakt separat nachgewiesen werden.
 
-## 4. E9-Kennlinie und Interpolation
+## 4. Aktive Kennlinie und Interpolation
 
-Die Firmware greift ab FILE `0x429E` auf die E9-Tabelle ab XDATA `0x1C78` zu. Die Tabelle repraesentiert die elf SOC-Stuetzpunkte 0, 10, ..., 100 %.
+Die Firmware greift ab FILE `0x429E` auf die aktive Tabelle ab XDATA `0x1C78` zu. Diese ist von der per E9 ausgelesenen gespeicherten Custom-Tabelle ab `0x1C91` zu unterscheiden (Nachweis in Abschnitt 10). Die Tabelle repraesentiert die elf SOC-Stuetzpunkte 0, 10, ..., 100 %.
 
 **Bestaetigt:** Zwischen zwei benachbarten Stuetzpunkten wird stueckweise linear mit Integerarithmetik interpoliert. Die zehn Zweige addieren nach der normierten Zwischenrechnung jeweils die Basiswerte:
 
@@ -178,7 +178,7 @@ Die E3-History speichert je Slot den regulaeren Spannungswert, aber keinen SOC u
 Deshalb gilt:
 
 ```text
-History-Spannung + E9
+History-Spannung + typabhaengige Kennlinie (E8, E9 nur bei Custom)
         -> rekonstruierbarer SOC-Schaetzwert
 
 History-Spannung allein
@@ -187,13 +187,13 @@ History-Spannung allein
 
 **Bestaetigt:** Eine bitgenaue Nachbildung des damals uebertragenen Live-SOC ist aus den 2-Minuten-Historyslots allein nicht moeglich. Es fehlen insbesondere die dichter aufeinanderfolgenden Zwischenwerte, Ringinhalt, Ringposition und der Lade-/Sonderzustand zwischen zwei Historyslots.
 
-**Implementationsregel fuer Battery Monitor:** Fuer History einen abgeleiteten Wert wie `estimatedSoc` aus dem History-Spannungswert und der zum Geraet gehoerenden E9-Kennlinie berechnen. Die E9-Interpolation entspricht dem Roh-SOC-Kern der Firmware. Den 360er OEM-Livefilter nicht aus 2-Minuten-Samples pseudo-genau nachbauen.
+**Implementationsregel fuer Battery Monitor (praezisiert 2026-12-14):** Fuer History `estimatedSoc` aus dem History-Spannungswert und der zum E8-Batterietyp passenden Kennlinie berechnen: Blei-Saeure/AGM aus den nachgewiesenen V8-A-Literaltabellen, Custom aus E9. Die stueckweise lineare Interpolation entspricht dem Prinzip des Roh-SOC-Kerns, nicht zwingend dessen exakter Integer-Rundung. Den 360er OEM-Livefilter nicht aus 2-Minuten-Samples pseudo-genau nachbauen. E9 allein ist kein Nachweis der aktiven Tabelle. Die Auswahl beim Abruf beweist auch nicht den damals aktiven Batterietyp.
 
 Live bleibt getrennt:
 
 ```text
 Live SOC    -> vom BM2 uebertragenen SOC verwenden
-History SOC -> aus History-Spannung + E9 abgeleitet, als Schaetzung kennzeichnen
+History SOC -> aus History-Spannung + passender Typ-Kennlinie, als Schaetzung kennzeichnen
 ```
 
 Eine optionale UI-Glaettung der History ist eine App-Funktion und darf nicht als Rekonstruktion des OEM-SOC bezeichnet werden.
@@ -216,7 +216,7 @@ Eine optionale UI-Glaettung der History ist eine App-Funktion und darf nicht als
 - fachliche Semantik von E8-`CC == 2`,
 - vollstaendige Herkunft/Setzlogik von XDATA `0x1C8E`,
 - Nachweis, ob V8-B und V9 denselben SOC-Filter unveraendert verwenden,
-- exakte Auswahlbedingungen der im Image enthaltenen Literal-SOC-Tabellen.
+- verbleibende Detailbedingungen der Literal-/Custom-Initialisierung, insbesondere unmittelbar nach Typwechsel (Typ-1/2-Tabellen und E9-Custom-Trennung in Abschnitt 10 geklaert).
 
 Bis diese Punkte geklaert sind, keine Zeitdauer fuer das 360er Fenster behaupten und den History-SOC klar als abgeleiteten Schaetzwert behandeln.
 
