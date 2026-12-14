@@ -15,7 +15,9 @@ and works without an account, internet connection or cloud service.
 - Trip log derived from the BM2's stored start/stop events, with day filtering
   and an explanation of how trips are calculated.
 - Cranking analysis with saved voltage curves and start-voltage ratings.
-- Charging test and optional charging-related notifications.
+- Charging test with preparation instructions (headlights on, air conditioning
+  and other nonessential electrical loads off) and optional charging-related
+  notifications.
 - Configurable automatic synchronization, including background reception
   when the required Android permissions are granted.
 - Pull-to-refresh in **Trips**, **History** and **Cranking**.
@@ -120,8 +122,9 @@ Manual retrieval works in every mode:
 No new cranking or charging test is started by these manual reads.
 Stored data remains available if the BM2 is out of range or a read fails.
 Notification reports are evaluated on fresh advertising or F5 measurements,
-without starting additional BLE connections for periodic reports. The Notifications
-settings include a test notification and local permission/scan diagnostics.
+without starting additional BLE connections for periodic reports. Android
+permission and notification-channel checks prevent blocked posts from
+consuming the next reporting interval.
 A separate charging warning can evaluate fresh F5 activity at least
 30 seconds after observed charging loss.
 

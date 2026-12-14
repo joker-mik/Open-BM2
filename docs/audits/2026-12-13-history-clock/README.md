@@ -71,3 +71,13 @@ first observation, because merges made while reading incorrect estimates
 could have persisted an invalid join. Only invalid generations are
 re-estimated from their first-observation batches; raw rows and keys are
 preserved. The stable v3-to-current migration remains unchanged.
+
+## Stable release scope
+
+A real-device test confirmed that notifications worked in the development
+build. The dedicated notification diagnostics panel, test notification and
+additional delivery-attempt logging were development-only aids and have been
+removed before merging. Permission/channel checks, fresh-reading evaluation,
+retry semantics and the existing charging alarm logic remain. The ordinary
+notification permission button and settings are retained. No additional BLE
+connection or periodic polling is introduced.

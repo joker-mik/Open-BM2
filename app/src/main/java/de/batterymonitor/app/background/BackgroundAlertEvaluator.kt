@@ -85,7 +85,7 @@ object BackgroundAlertEvaluator {
     ) {
         if (!voltage.isFinite() || voltage <= 0f || soc !in 0..100 || status !in 1..4 ||
             !freshOrderedAlertReading(observedAt, p.getLong("last_alert_measurement_at", 0L), System.currentTimeMillis())) return
-        p.edit().putLong("last_alert_measurement_at", observedAt).putString("last_alert_source", source).apply()
+        p.edit().putLong("last_alert_measurement_at", observedAt).apply()
         val reading = String.format(Locale.GERMANY, "%.2f V · SOC %d %%", voltage, soc)
         if (p.contains("last_voltage_status_level")) {
             NotificationManagerCompat.from(context).cancel(1006)
@@ -93,7 +93,10 @@ object BackgroundAlertEvaluator {
         }
         val previousLevel = p.getInt("last_soc_level", 0)
         val level = if (cfg.voltageAlarmEnabled) voltageAlarmLevel(status, soc, cfg.warningSoc, cfg.criticalSoc) else 0
-        ChargeAlarmLog.record(context, address, "$source-Wert", "Status=$status Alarmstufe=$level", reading, observedAt)
+        // Keep the existing charging alarm log; no extra per-F5 diagnostic log.
+        if (source == "Broadcast") {
+            ChargeAlarmLog.record(context, address, "Broadcast", "Status=$status Alarmstufe=$level", reading, observedAt)
+        }
         val accepted = if (level > previousLevel) {
             val title = if (level == 2) "BM2: Batterie kritisch" else "BM2: Batteriewarnung"
             notify(context, 1001, title, reading)
@@ -150,7 +153,7 @@ object BackgroundAlertEvaluator {
         if (next != notified) p.edit().putBoolean("over_voltage_notified", next).apply()
     }
 
-    internal fun deliveryAvailability(context: Context): NotificationDelivery {
+    private fun deliveryAvailability(context: Context): NotificationDelivery {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             return NotificationDelivery.PERMISSION_MISSING
         return runCatching {
@@ -163,28 +166,6 @@ object BackgroundAlertEvaluator {
                 else -> NotificationDelivery.READY
             }
         }.getOrDefault(NotificationDelivery.SYSTEM_ERROR)
-    }
-
-    /** Same channel and Android posting path as real alerts. No BLE or cooldown. */
-    internal fun sendTestNotification(context: Context, german: Boolean): Boolean =
-        notify(context, 1099, "BM2: " + if (german) "Testmeldung" else "Test notification",
-            if (german) "Der Benachrichtigungskanal ist erreichbar." else "The notification channel is reachable.")
-
-    internal fun diagnostics(context: Context): NotificationDiagnostics {
-        val address = BackgroundScanReceiver.preferredAddress(context)
-        val p = address?.let { BackgroundScanReceiver.devicePreferences(context, it) }
-        val scan = context.getSharedPreferences(BackgroundScanReceiver.PREFS, Context.MODE_PRIVATE)
-        val delivery = context.getSharedPreferences("batterymonitor_notification_diagnostics", Context.MODE_PRIVATE)
-        return NotificationDiagnostics(
-            availability = deliveryAvailability(context),
-            lastAdvertisementAt = address?.let { BackgroundScanReceiver.loadSnapshot(context, it)?.receivedAtMillis },
-            lastEvaluationAt = p?.getLong("last_alert_measurement_at", 0L)?.takeIf { it > 0L },
-            lastSource = p?.getString("last_alert_source", null),
-            lastAttemptAt = delivery.getLong("last_attempt_at", 0L).takeIf { it > 0L },
-            lastAttempt = delivery.getString("last_attempt", null),
-            scanError = scan.getInt("scan_error", 0).takeIf { it != 0 },
-            backgroundAllowed = BackgroundBleMonitor.hasBackgroundPermission(context),
-        )
     }
 
     private fun notify(context: Context, id: Int, title: String, text: String): Boolean {
@@ -202,29 +183,11 @@ object BackgroundAlertEvaluator {
             NotificationManagerCompat.from(context).notify(id, notification)
             true
         }.getOrDefault(false)
-        val result = if (accepted) "POSTED" else if (availability == NotificationDelivery.READY) "SYSTEM_ERROR" else availability.name
-        val now = System.currentTimeMillis()
-        context.getSharedPreferences("batterymonitor_notification_diagnostics", Context.MODE_PRIVATE)
-            .edit().putLong("last_attempt_at", now).putString("last_attempt", result).apply()
-        BackgroundScanReceiver.preferredAddress(context)?.let {
-            ChargeAlarmLog.record(context, it, "Notification", "$id $result", now = now)
-        }
         return accepted
     }
 }
 
-internal enum class NotificationDelivery { READY, PERMISSION_MISSING, APP_DISABLED, CHANNEL_DISABLED, SYSTEM_ERROR }
-
-internal data class NotificationDiagnostics(
-    val availability: NotificationDelivery,
-    val lastAdvertisementAt: Long?,
-    val lastEvaluationAt: Long?,
-    val lastSource: String?,
-    val lastAttemptAt: Long?,
-    val lastAttempt: String?,
-    val scanError: Int?,
-    val backgroundAllowed: Boolean,
-)
+private enum class NotificationDelivery { READY, PERMISSION_MISSING, APP_DISABLED, CHANNEL_DISABLED, SYSTEM_ERROR }
 
 internal fun voltageAlarmLevel(status: Int, soc: Int, warningSoc: Int, criticalSoc: Int): Int = when {
     status == 3 || soc <= criticalSoc -> 2
