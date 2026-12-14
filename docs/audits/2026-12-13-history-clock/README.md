@@ -81,3 +81,15 @@ removed before merging. Permission/channel checks, fresh-reading evaluation,
 retry semantics and the existing charging alarm logic remain. The ordinary
 notification permission button and settings are retained. No additional BLE
 connection or periodic polling is introduced.
+
+## Removal of one-off legacy repairs (2026-12-14)
+
+Before the stable 0.5.8 release, remove the first-observation batch migration
+and the development-v4 invalid-estimate repair at the user's request. Keep
+schema upgrades, name-based cursor decoding, E7 anchoring and ongoing
+confirmed-overlap reconciliation. The earlier migration description and
+results above document the development history, not current behavior.
+Old estimates are not retroactively corrected. Export needed local-only
+records before clearing app storage and re-downloading available device
+history; do not reset the monitor itself. No guarantee that already
+rotated-out slots or consumed E6 curves can be recovered.

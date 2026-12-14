@@ -26,6 +26,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import de.batterymonitor.app.HistoryStore
 import de.batterymonitor.app.historyOemAnchorMillis
+import de.batterymonitor.app.historySocCurveForBatteryType
 import de.batterymonitor.app.HistorySyncMode
 import de.batterymonitor.app.CrankStore
 import de.batterymonitor.app.background.CrankAutoReadPreferences
@@ -643,9 +644,8 @@ class BatteryMonitorBleClient(private val context: Context) {
     fun readHistory(maxPoints: Int? = null, enrichStartDetails: Boolean = true): Boolean {
         if (!canStartOperation()) return false
 
-        // History SOC must be reproducible. Always read the current E8/E9
-        // configuration first and only continue with E7/E3 after the full
-        // 11-point voltage/SOC curve has been confirmed.
+        // Read E8/E9 before E7/E3. E8 selects the built-in lead-acid/AGM
+        // estimate curve; E9 returns the saved custom table for type 3.
         pendingHistoryAfterBatteryConfig = maxPoints ?: ALL_HISTORY
         enrichHistoryStartDetails = enrichStartDetails
         historyRequestStartedElapsedNanos = null
@@ -1407,16 +1407,18 @@ class BatteryMonitorBleClient(private val context: Context) {
             return
         }
         val current = _state.value
-        val curve = current.socCurve?.voltages?.takeIf {
-            current.batteryConfigFresh && it.size == 11
-        } ?: run {
-            abortHistory("History abgebrochen: E9-Kennlinie fehlt")
+        if (!current.batteryConfigFresh) {
+            abortHistory("History abgebrochen: Batteriekonfiguration fehlt")
             return
         }
-        val curveReadAt = current.socCurveReceivedAtMillis ?: run {
-            abortHistory("History abgebrochen: E9-Zeitstempel fehlt")
-            return
-        }
+        val curve = historySocCurveForBatteryType(current.batteryType?.typeNormalized, current.socCurve?.voltages)
+        // Do not block a valid voltage history solely because the type or
+        // its custom SOC table is unknown. A missing estimate stays null
+        // in storage/CSV; only the chart's explicitly estimated fallback
+        // remains available for such rows.
+        val curveReadAt = if (current.batteryType?.typeNormalized == 3) {
+            current.socCurveReceivedAtMillis
+        } else current.batteryTypeReceivedAtMillis
         // E7 is a snapshot. A partial or mismatching E3 must not make
         // a reliable count delta out of an unverified number of slots.
         val deviceCount = current.historyCount?.takeIf {
@@ -1498,12 +1500,15 @@ class BatteryMonitorBleClient(private val context: Context) {
         enrichHistoryStartDetails = true
         val current = _state.value
         val address = current.deviceAddress ?: return
-        val curve = current.socCurve?.voltages?.takeIf {
-            current.batteryConfigFresh && it.size == 11
-        } ?: run {
-            abortHistory("History abgebrochen: E9-Kennlinie fehlt")
+        if (!current.batteryConfigFresh) {
+            abortHistory("History abgebrochen: Batteriekonfiguration fehlt")
             return
         }
+        val curve = historySocCurveForBatteryType(current.batteryType?.typeNormalized, current.socCurve?.voltages)
+        // Do not block a valid voltage history solely because the type or
+        // its custom SOC table is unknown. A missing estimate stays null
+        // in storage/CSV; only the chart's explicitly estimated fallback
+        // remains available for such rows.
         val now = System.currentTimeMillis()
         val merge = runCatching {
             historyStore.merge(
@@ -1512,7 +1517,9 @@ class BatteryMonitorBleClient(private val context: Context) {
                 deviceCount = deviceCount,
                 syncAtMillis = now,
                 socCurve = curve,
-                socCurveReadAtMillis = current.socCurveReceivedAtMillis,
+                socCurveReadAtMillis = if (current.batteryType?.typeNormalized == 3) {
+                    current.socCurveReceivedAtMillis
+                } else current.batteryTypeReceivedAtMillis,
             )
         }.getOrElse {
             abortHistory("History konnte lokal nicht gespeichert werden")

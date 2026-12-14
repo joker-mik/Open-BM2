@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import de.batterymonitor.app.ble.BatteryMonitorState
+import de.batterymonitor.app.ble.latestBatteryType
 import de.batterymonitor.app.protocol.Bm2Protocol
 import java.text.SimpleDateFormat
 import java.time.LocalDate
@@ -113,9 +114,10 @@ internal fun HistoryChartScreen(
     val context = LocalContext.current
     val address = vm.preferredAddress
     val zone = ZoneId.systemDefault()
-    val curve = state.socCurve?.voltages?.takeIf {
-        state.deviceAddress.equals(address, ignoreCase = true) && it.size == 11
-    }
+    val curve = historySocCurveForBatteryType(
+        state.latestBatteryType(address) ?: vm.preferredBatteryType,
+        state.socCurve?.voltages?.takeIf { state.deviceAddress.equals(address, ignoreCase = true) },
+    )
     val points = remember(state.storedHistory, curve, state.deviceAddress, address) {
         if (address != null && state.deviceAddress.equals(address, ignoreCase = true)) {
             storedHistoryChartPoints(state.storedHistory, curve)
@@ -424,7 +426,7 @@ private fun HistoryPlot(
         selectedPoint?.let { point ->
             val parts = mutableListOf("≈ " + touchFormat.format(Date(point.timeMillis)))
             if (showVoltage) parts += "%.2f V".format(Locale.US, point.voltage)
-            if (showSoc) parts += "%.0f %% SOC".format(Locale.US, point.soc)
+            if (showSoc) parts += "%.0f %% SOC*".format(Locale.US, point.soc)
             if (point.eventType == 2 || point.eventType == 3) parts += Bm2Protocol.eventName(point.eventType)
             Surface(
                 color = HistoryPanel2.copy(alpha = 0.94f),
@@ -798,7 +800,8 @@ private fun HistoryToolbar(day: LocalDate, days: Int, german: Boolean, selectDay
                 Text(tr("Mehrere Werte unter 12 V", "Several readings below 12 V"), fontWeight = FontWeight.Bold)
                 Text(tr("Achte bei einer 12-V-Bleibatterie darauf, ob Verbraucher wie Licht oder Lüftung eingeschaltet waren. Bleibt die Ruhespannung auch nach mehreren Stunden niedrig, lass den Batteriezustand prüfen.",
                     "For a 12 V lead-acid battery, check whether lights or ventilation were running. If resting voltage stays low after several hours, have the battery checked."))
-                Text(tr("Der angezeigte SOC wird aus Spannung und Kennlinie geschätzt.", "The displayed SOC is estimated from voltage and the battery curve."))
+                Text(tr("SOC* ist ein Schätzwert aus Spannung und der zum Batterietyp passenden Kennlinie (Blei-Säure, AGM oder benutzerdefiniert). Die History enthält nicht den damals vom Gerät gemeldeten, intern gefilterten SOC. Ist die Kennlinie unbekannt, wird eine Ersatzkennlinie verwendet.",
+                    "SOC* is estimated from voltage and the curve for the battery type (lead-acid, AGM or custom). History does not contain the device's actual filtered SOC at that time. A fallback curve is used if the curve is unknown."))
             }
         }, confirmButton = { TextButton(onClick = { help = false }) { Text(tr("Schließen", "Close")) } })
 }

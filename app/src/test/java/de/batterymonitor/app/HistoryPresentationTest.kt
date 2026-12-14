@@ -25,6 +25,30 @@ class HistoryPresentationTest {
         assertEquals(0f, historySocFromVoltage(11.5f, HistoryDefaultSocCurve), 0.001f)
     }
 
+    @Test fun builtInBatteryTypesIgnoreTheCustomE9Table() {
+        val custom = HistoryDefaultSocCurve
+        val lead = requireNotNull(historySocCurveForBatteryType(1, custom))
+        val agm = requireNotNull(historySocCurveForBatteryType(2, custom))
+        assertEquals(HistoryLeadAcidSocCurve, lead)
+        assertEquals(HistoryAgmSocCurve, agm)
+        assertEquals(100f, requireNotNull(estimateHistorySoc(12.76f, lead)), 0.001f)
+        assertEquals(100f, requireNotNull(estimateHistorySoc(12.77f, lead)), 0.001f)
+        assertEquals(83.0769f, requireNotNull(estimateHistorySoc(12.77f, agm)), 0.01f)
+        assertEquals(87f, requireNotNull(estimateHistorySoc(12.77f, custom)), 0.01f)
+        assertEquals(lead, historySocCurveForBatteryType(1, null))
+        assertEquals(agm, historySocCurveForBatteryType(2, listOf(12f)))
+        assertTrue(historySocCurveFingerprint(lead) != historySocCurveFingerprint(custom))
+    }
+
+    @Test fun customUsesValidatedE9AndUnknownTypeDoesNotClaimAKnownCurve() {
+        val custom = HistoryDefaultSocCurve.map { it + 0.05f }
+        assertEquals(custom, historySocCurveForBatteryType(3, custom))
+        assertTrue(historySocCurveForBatteryType(3, null) == null)
+        assertTrue(historySocCurveForBatteryType(3, listOf(12f)) == null)
+        assertTrue(historySocCurveForBatteryType(null, custom) == null)
+        assertTrue(historySocCurveForBatteryType(99, custom) == null)
+    }
+
     @Test fun invalidCurveFallsBackToStandardCurve() {
         assertEquals(
             historySocFromVoltage(12.45f, HistoryDefaultSocCurve),

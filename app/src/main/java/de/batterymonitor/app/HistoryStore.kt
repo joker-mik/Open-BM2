@@ -111,35 +111,10 @@ internal class HistoryStore(context: Context) :
         }
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE history_sample ADD COLUMN estimated_time_millis INTEGER")
-            // SQLiteOpenHelper wraps onUpgrade in a transaction. Preserve
-            // primary keys, raw values, SOC and both observation timestamps.
-            val generations = db.rawQuery(
-                "SELECT DISTINCT device_address, generation FROM history_sample", null,
-            ).use { cursor ->
-                buildList { while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getInt(1)) }
-            }
-            for ((address, generation) in generations) {
-                val rows = loadGenerationNewest(db, address, generation, includeFramingWords = true)
-                applyTimeCorrections(db, address, generation, legacyHistoryEstimates(rows))
-            }
         }
-        // The unreleased v4 development build accidentally read last_seen_at
-        // as the display timestamp. If a later merge used those values to
-        // reconcile a join, invalid estimates may also have been persisted.
-        // Leave valid estimates (including actual E7 anchors) untouched.
-        if (oldVersion == 4 && newVersion >= 5) {
-            val generations = db.rawQuery(
-                "SELECT DISTINCT device_address, generation FROM history_sample", null,
-            ).use { cursor ->
-                buildList { while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getInt(1)) }
-            }
-            for ((address, generation) in generations) {
-                val rows = loadGenerationNewest(db, address, generation, includeFramingWords = true)
-                if (historyEstimatesNeedRepair(rows)) {
-                    applyTimeCorrections(db, address, generation, legacyHistoryEstimates(rows))
-                }
-            }
-        }
+        // Schema compatibility only. Do not invent historical E7 anchors
+        // or rewrite previously calculated SOC. A clean local re-download
+        // is the supported way to rebuild estimates from older releases.
     }
 
     @Synchronized
@@ -357,7 +332,6 @@ internal class HistoryStore(context: Context) :
         db: SQLiteDatabase,
         address: String,
         generation: Int,
-        includeFramingWords: Boolean = false,
     ): List<StoredHistoryPoint> =
         db.rawQuery(
             """
@@ -367,7 +341,7 @@ internal class HistoryStore(context: Context) :
             ORDER BY time_millis DESC
             """.trimIndent(),
             arrayOf(address, generation.toString()),
-        ).use(::readHistoryPoints).filter { includeFramingWords || !isHistoryFramingWord(it.rawValue) }
+        ).use(::readHistoryPoints).filterNot { isHistoryFramingWord(it.rawValue) }
 
     private fun loadPointsFromDb(db: SQLiteDatabase, address: String): List<StoredHistoryPoint> =
         db.rawQuery(

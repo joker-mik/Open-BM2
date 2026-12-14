@@ -32,10 +32,19 @@ The BM2 stores history in approximately two-minute slots. Open-BM2 anchors new
 slots to the E7 receipt time rounded down to the last odd local minute (as in
 BM2 3.8.1). Stable raw-slot identities keep repeated downloads from duplicating
 records even if the estimated clock time changes. Start/end times are estimates;
-trip duration is derived from the number of slots. Existing history is migrated
-using its saved first-observation times when the original E7 time is unknown. Only completed trips are shown; a short interruption may
+trip duration is derived from the number of slots. Previously stored estimates
+are not retroactively migrated. To rebuild old history with the current
+algorithm, export any needed local records, clear Android app storage (not the
+BM2), select the device again and re-download its available history. Only
+completed trips are shown; a short interruption may
 not produce separate start/stop events, and the final record may become
 available only after the next device history write.
+
+History SOC is an estimate, selected by battery type: the V8-A lead-acid
+and AGM voltage tables or the saved custom E9 table. The live SOC is
+reported by the BM2 and may differ because its internal filter is not
+recoverable from two-minute voltage slots. The V9 built-in tables have
+not yet been verified directly.
 
 ## Offline by design and privacy
 

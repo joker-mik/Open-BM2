@@ -219,3 +219,50 @@ Eine optionale UI-Glaettung der History ist eine App-Funktion und darf nicht als
 - exakte Auswahlbedingungen der im Image enthaltenen Literal-SOC-Tabellen.
 
 Bis diese Punkte geklaert sind, keine Zeitdauer fuer das 360er Fenster behaupten und den History-SOC klar als abgeleiteten Schaetzwert behandeln.
+
+## 10. Batterietyp und getrennte Kennlinien
+
+Nachtrag 2026-12-14, identisches Image (SHA-256 siehe Abschnitt 1).
+Die Literal-Schreibroutinen wurden mit einem kleinen 8051-Interpreter
+erneut ausgefuehrt (MOV DPTR/#, MOV A/#, LCALL, MOVX @DPTR,A,
+INC DPTR, INC/DEC A, CLR A, RET, plus der abschliessende gemeinsame
+Store des Aufrufers; Bankabbildung CODE = FILE + 0x7800 fuer diese
+Routinen). Die elf Little-Endian-Centivolt-Werte wurden aus XDATA
+0x1C78..0x1C8D gelesen.
+
+| SOC | Blei-Saeure (FILE 0x5CAC) | AGM (FILE 0x5C1D) | Custom-Default (FILE 0x5C51) |
+|---:|---:|---:|---:|
+| 100 | 12.60 | 12.96 | 12.90 |
+| 90 | 12.54 | 12.86 | 12.80 |
+| 80 | 12.48 | 12.73 | 12.70 |
+| 70 | 12.42 | 12.59 | 12.60 |
+| 60 | 12.36 | 12.45 | 12.50 |
+| 50 | 12.30 | 12.31 | 12.40 |
+| 40 | 12.24 | 12.16 | 12.30 |
+| 30 | 12.18 | 12.00 | 12.20 |
+| 20 | 12.12 | 11.84 | 12.10 |
+| 10 | 12.06 | 11.65 | 12.00 |
+| 0 | 12.00 | 11.39 | 11.90 |
+
+- E8-Typwahl bei FILE 0x587A prueft XDATA 0x1C76: Typ 2 ruft
+  die AGM-Routine auf, Typ 1 bzw. der nicht-Custom-Standardpfad
+  die Blei-Saeure-Routine. Der Typ-3-Wechsel hat einen eigenen
+  Default-Initialisierungspfad (0x5893). Startup-Auswahl bei
+  FILE 0x3BEB..0x3C3B.
+- E9-01-Lesehandler ab FILE 0x56C8 liest explizit XDATA
+  0x1C91, 0x1C93, ..., 0x1CA5, also die gespeicherte Custom-Tabelle.
+  Der SOC-Kern ab 0x429E greift dagegen auf XDATA 0x1C78 zu.
+- E9-Schreibpfad ab FILE 0x59E0 schreibt im Custom-Modus sowohl
+  aktive als auch gespeicherte Stuetzpunkte. Die exakte aktive
+  Custom-Tabelle unmittelbar nach einem Typwechsel ist nicht
+  in allen Pfaden nachgewiesen. Die gespeicherte E9-Tabelle ist
+  die beste verfuegbare Custom-Schaetzgrundlage.
+- Bei 12.77 V liefert die Blei-Saeure-Tabelle 100 %, die
+  Custom-Default-Tabelle 87 %. Das erklaert die berichtete
+  Abweichung, ohne den internen Langzeitfilter nachzubilden.
+
+Open-BM2 0.5.8 verwendet die typabhaengige Kurve beim Speichern
+neuer History-Slots und ihrer Kennlinien-Fingerprints. Bereits
+persistierte SOC-Schaetzungen werden bewusst nicht migriert.
+Ein lokaler Neuabruf baut die Werte neu auf. Keine Firmware-Writes,
+keine Behauptung, dass V9 bitgenau dieselben Tabellen nutzt.

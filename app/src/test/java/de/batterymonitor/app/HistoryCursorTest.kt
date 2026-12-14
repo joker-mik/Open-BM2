@@ -56,7 +56,6 @@ class HistoryCursorTest {
             assertEquals(listOf(syncedAt - 60_000L, syncedAt - 60_000L), points.map { it.firstSeenAtMillis })
             assertEquals(listOf(2, 3), points.map { it.eventType })
             assertEquals(duration, points[1].timeMillis - points[0].timeMillis)
-            assertFalse(historyEstimatesNeedRepair(points))
         }
     }
 
@@ -66,19 +65,5 @@ class HistoryCursorTest {
         assertEquals(key, point.timeMillis)
         assertEquals(key, point.slotKeyMillis)
         assertEquals(syncedAt, point.lastSeenAtMillis)
-    }
-
-    @Test fun collapsedPersistedEstimatesCanBeRecoveredWithoutChangingSlotKeys() {
-        val key = syncedAt - 1_000_000L
-        val rows = listOf(row(key, syncedAt - 120_000L, 2),
-            row(key + 120_000L, syncedAt - 120_000L, 3))
-        val points = readHistoryPoints(cursor(columns, rows))
-        assertTrue(historyEstimatesNeedRepair(points))
-        val repaired = legacyHistoryEstimates(points.asReversed(), java.time.ZoneId.of("UTC"))
-        assertEquals(points.map { it.slotKeyMillis }.toSet(), repaired.keys)
-        assertEquals(120_000L, repaired.getValue(key + 120_000L) - repaired.getValue(key))
-        assertTrue(points.all { repaired.getValue(it.slotKeyMillis) <= it.firstSeenAtMillis })
-        val fixed = points.map { it.copy(timeMillis = repaired.getValue(it.slotKeyMillis)) }
-        assertFalse(historyEstimatesNeedRepair(fixed))
     }
 }

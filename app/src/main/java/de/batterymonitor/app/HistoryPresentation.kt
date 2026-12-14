@@ -25,8 +25,9 @@ internal data class HistoryChartPoint(
 
 /**
  * History E3 contains voltage but no historic SOC. New database rows carry the
- * SOC estimate calculated from the freshly read E9 curve at sync time. The
- * fallback path below only exists for legacy rows that predate persisted SOC.
+ * SOC estimate calculated from the battery type's selected curve at sync
+ * time (E8 built-in type or the custom E9 table). The fallback is an
+ * explicitly estimated value when the historical curve is unavailable.
  */
 internal fun historyChartPoints(
     samples: List<HistorySample>,
