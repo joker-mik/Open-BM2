@@ -223,6 +223,7 @@ private fun HistoryPlot(
     german: Boolean,
     zone: ZoneId,
     modifier: Modifier = Modifier,
+    showHourlyGrid: Boolean = false,
 ) {
     val startMillis = remember(startDay, zone) {
         startDay.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -313,6 +314,15 @@ private fun HistoryPlot(
             }
 
             if (days == 1) {
+                // In fullscreen, add subtle hourly divisions between the
+                // existing four-hour grid lines and labels.
+                if (showHourlyGrid) {
+                    for (hour in 1 until 24) {
+                        if (hour % 4 == 0) continue
+                        val x = left + (hour / 24f) * (right - left)
+                        drawLine(HistoryGrid.copy(alpha = 0.6f), Offset(x, top), Offset(x, bottom), 0.5.dp.toPx())
+                    }
+                }
                 for (hour in 0..24 step 4) {
                     val fraction = hour / 24f
                     val x = left + fraction * (right - left)
@@ -689,7 +699,10 @@ class HistoryFullscreenActivity : ComponentActivity() {
                                 }
                             }
                         })
-                    HistoryPlot(visible, day, days, showVoltage, showSoc, german, zone, Modifier.fillMaxWidth().weight(1f))
+                    HistoryPlot(
+                        visible, day, days, showVoltage, showSoc, german, zone,
+                        Modifier.fillMaxWidth().weight(1f), showHourlyGrid = true,
+                    )
                 }
                 if (calendar) HistoryStartDateDialog(recorded, weak, day, german, {
                     epoch = it.toEpochDay()
