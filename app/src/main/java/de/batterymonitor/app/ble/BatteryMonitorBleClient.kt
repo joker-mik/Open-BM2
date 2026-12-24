@@ -48,7 +48,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.asStateFlow
-import java.io.ByteArrayOutputStream
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -159,7 +158,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var historyCoverageAtMillis: Long = 0L
     private var pendingHistoryAfterBatteryConfig: Int? = null
     private var enrichHistoryStartDetails = true
-    private val historyBuffer = ByteArrayOutputStream()
+    private val historyBuffer = HistoryBuffer()
     private var crankTransfer: CrankTransfer? = null
     private val crankMode: Boolean get() = crankTransfer != null
     private var crankTimeout: Runnable? = null
@@ -651,10 +650,11 @@ class BatteryMonitorBleClient(private val context: Context) {
         historyRequestStartedElapsedNanos = null
         historyRequestConnectionGeneration = null
         historyEstimatedAnchorMillis = null
+        runCatching { gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
         beginBatteryConfig("Lese E8/E9 für History-SOC …")
         awaitingBatteryReadback = true
         _state.value = _state.value.copy(
-            historyLoading = true,
+            historyLoading = true, historyRequestedCount = null, historyReceivedBytes = 0,
             statusText = "Lese Batteriekennlinie für History-SOC …",
         )
         if (!send(Bm2Protocol.cmdBatteryType)) {
@@ -1073,7 +1073,7 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     private fun handleNotification(encrypted: ByteArray, receivedAtMillis: Long, observedElapsedNanos: Long) {
         val plain = runCatching { Bm2Protocol.decrypt(encrypted) }.getOrNull() ?: return
-        _state.value = _state.value.copy(lastSeenAtMillis = maxOf(_state.value.lastSeenAtMillis ?: 0L, receivedAtMillis))
+        if (!historyMode) _state.value = _state.value.copy(lastSeenAtMillis = maxOf(_state.value.lastSeenAtMillis ?: 0L, receivedAtMillis))
         val transfer = crankTransfer
         val live = if (transfer != null) {
             when (val update = transfer.receive(plain, observedElapsedNanos, _state.value.connectionGeneration)) {
@@ -1118,7 +1118,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
 
         // An unsolicited or cancelled E6 reply never completes a later request.
-        if (plain.indexOfSequence(CRANK_START) >= 0) return
+        if (!historyMode && plain.indexOfSequence(CRANK_START) >= 0) return
 
         if (_state.value.chargePhase == 1 && Bm2Protocol.isChargeStage1Ack(plain)) {
             _state.value = _state.value.copy(
@@ -1263,14 +1263,22 @@ class BatteryMonitorBleClient(private val context: Context) {
             val startedAt = historyRequestStartedElapsedNanos
             if (!historyMode || startedAt == null || observedElapsedNanos < startedAt ||
                 historyRequestConnectionGeneration != _state.value.connectionGeneration) return
-            historyBuffer.write(plain)
+            if (historyBuffer.size() + plain.size > MAX_HISTORY_TRANSFER_BYTES) {
+                abortHistory("History abgebrochen: Transfer zu groß")
+                return
+            }
+            val frame = historyBuffer.append(plain)
+            if (frame != null) {
+                finishHistory(frame)
+                return
+            }
             val received = historyBuffer.size()
-            _state.value = _state.value.copy(historyLoading = true, historyReceivedBytes = received, statusText = "History: $received Byte empfangen")
-            if (received > MAX_HISTORY_TRANSFER_BYTES) { abortHistory("History abgebrochen: Transfer zu groß"); return }
-            val all = historyBuffer.toByteArray()
-            // Recognize the original three-byte terminator after the actual
-            // header. A missing/nonstandard footer length must not block E3.
-            if (Bm2Protocol.hasHistoryTerminator(all)) finishHistory(all)
+            val current = _state.value
+            val percent = historyPercent(received, current.historyRequestedCount)
+            if (percent != historyPercent(current.historyReceivedBytes, current.historyRequestedCount)) {
+                _state.value = current.copy(historyReceivedBytes = received, statusText = "History: $percent %",
+                    lastSeenAtMillis = maxOf(current.lastSeenAtMillis ?: 0L, receivedAtMillis))
+            }
         }
     }
 

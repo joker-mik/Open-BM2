@@ -186,7 +186,7 @@ internal fun HistoryChartScreen(
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 4.dp)) {
             if (maxWidth > maxHeight && maxWidth >= 540.dp) {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) { controls() }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { controls() }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         chart(Modifier.fillMaxWidth().weight(1f))
                     }

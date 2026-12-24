@@ -8,6 +8,8 @@ import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import de.batterymonitor.app.ParkingLocation
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -30,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * A short foreground connected-device service: GATT -> E8/E9 -> E7/E3 -> optional E6 -> close.
+ * Keep the filtered scan in a foreground service. Each GATT read remains bounded.
  * No permanently open BLE connection and no promise of unrestricted background execution.
  */
 class HistoryAutoSyncService : Service() {
@@ -44,10 +46,75 @@ class HistoryAutoSyncService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStart = startId
+        if (intent?.action == ACTION_MONITOR) {
+            if (BackgroundBleMonitor.canMonitor(this)) {
+                monitoring = true
+                if (promote(monitorNotification())) {
+                    running = this
+                    return START_NOT_STICKY
+                }
+                monitoring = false
+                running = null
+            }
+            if (job?.isActive != true) finishRequest()
+            return START_NOT_STICKY
+        }
+        return handleRequest(intent)
+    }
+
+    private var latestStart = 0
+    private var monitoring = false
+
+    private fun promote(value: Notification): Boolean {
+        createNotificationChannel()
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val device = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                val location = monitoring && ParkingLocation.isEnabled(this) &&
+                    BackgroundBleMonitor.hasBackgroundPermission(this)
+                if (location) {
+                    try {
+                        startForeground(NOTIFICATION_ID, value, device or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                    } catch (error: SecurityException) {
+                        Log.w(TAG, "Location unavailable, keeping device monitoring", error)
+                        startForeground(NOTIFICATION_ID, value, device)
+                    }
+                } else startForeground(NOTIFICATION_ID, value, device)
+            } else startForeground(NOTIFICATION_ID, value)
+            true
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Cannot promote BLE service", error)
+            false
+        }
+    }
+
+    private fun monitorNotification(): Notification {
+        val german = java.util.Locale.getDefault().language == "de"
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setContentTitle("Battery Monitor")
+            .setContentText(if (german) "Bluetooth-Überwachung aktiv" else "Bluetooth monitoring active")
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setContentIntent(PendingIntent.getActivity(this, 0,
+                Intent(this, de.batterymonitor.app.MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .build()
+    }
+
+    private fun finishRequest() {
+        alarmOnlyPending = false
+        if (monitoring && BackgroundBleMonitor.canMonitor(this) && promote(monitorNotification())) return
+        monitoring = false
+        running = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(latestStart)
+    }
+
+    private fun handleRequest(intent: Intent?): Int {
         if (intent?.action == ACTION_CANCEL) {
             if (alarmOnlyPending && activeAddress == null && activeCrankReservation == null) return START_NOT_STICKY
-            job?.cancel()
-            stopSelf()
+            if (job?.isActive == true) job?.cancel() else finishRequest()
             return START_NOT_STICKY
         }
         val address = intent?.getStringExtra(EXTRA_ADDRESS)?.uppercase()
@@ -59,7 +126,7 @@ class HistoryAutoSyncService : Service() {
             return START_NOT_STICKY
         }
         if (address == null || !BluetoothAdapter.checkBluetoothAddress(address)) {
-            stopSelf(startId)
+            finishRequest()
             return START_NOT_STICKY
         }
         val history = intent?.action == ACTION_SYNC
@@ -84,7 +151,7 @@ class HistoryAutoSyncService : Service() {
             if (history && HistorySyncPreferences.isActive(this, address))
                 HistorySyncPreferences.completeAttempt(this, address, false)
             if (reservation != null) CrankAutoReadPreferences.release(this, address, reservation)
-            stopSelf(startId)
+            finishRequest()
             return START_NOT_STICKY
         }
         if (history) activeAddress = address
@@ -92,27 +159,21 @@ class HistoryAutoSyncService : Service() {
             activeCrankAddress = address
             activeCrankReservation = reservation
         }
-        createNotificationChannel()
-        // Must be foreground promptly after startForegroundService. The service
-        // declares connectedDevice in the manifest and requires Bluetooth permission.
-        try {
-            startForeground(NOTIFICATION_ID, notification(history, crankOnly))
-        } catch (error: RuntimeException) {
-            Log.w(TAG, "Cannot start history foreground service", error)
+        if (!promote(notification(history, crankOnly))) {
+            activeAddress = null
             if (history) HistorySyncPreferences.completeAttempt(this, address, false)
             if (reservation != null) CrankAutoReadPreferences.release(this, address, reservation)
             activeCrankAddress = null
             activeCrankReservation = null
-            if (probe) ChargeAlarmLog.record(this, address, "Hintergrund", "Dienststart abgelehnt", error.javaClass.simpleName)
+            if (probe) ChargeAlarmLog.record(this, address, "Hintergrund", "Dienststart abgelehnt")
             if (probe && Build.VERSION.SDK_INT >= 31) ChargingProbeJob.schedule(this, address)
-            stopSelf(startId)
+            finishRequest()
             return START_NOT_STICKY
         }
 
         val probeStartedAt = if (probe) ChargingLossPreferences.claim(this, address) else null
         if (!history && !crankOnly && probeStartedAt == null) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf(startId)
+            finishRequest()
             return START_NOT_STICKY
         }
         job = scope.launch {
@@ -175,14 +236,15 @@ class HistoryAutoSyncService : Service() {
                 activeCrankAddress = null
                 activeCrankReservation = null
                 activeAddress = null
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf(startId)
+                finishRequest()
             }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        monitoring = false
+        if (running === this) running = null
         alarmOnlyPending = false
         job?.cancel()
         client?.close()
@@ -232,6 +294,26 @@ class HistoryAutoSyncService : Service() {
     }
 
     companion object {
+        // Both receiver and service run on the main looper. Dispatch to an
+        // existing instance without asking Android to start a new FGS at lock.
+        private var running: HistoryAutoSyncService? = null
+        private const val ACTION_MONITOR = "de.batterymonitor.app.MONITOR"
+
+        internal fun monitor(context: Context, refresh: Boolean = false) {
+            if (running != null && !refresh) return
+            runCatching {
+                androidx.core.content.ContextCompat.startForegroundService(context,
+                    Intent(context, HistoryAutoSyncService::class.java).setAction(ACTION_MONITOR))
+            }.onFailure { Log.w(TAG, "Cannot start Bluetooth monitoring", it) }
+        }
+
+        internal fun stopMonitoring() {
+            val service = running ?: return
+            running = null
+            service.monitoring = false
+            if (service.job?.isActive != true) service.finishRequest()
+        }
+
         internal var alarmOnlyPending = false
         private const val EXTRA_PROBE = "check_charging"
         private const val EXTRA_HISTORY_REASON = "history_sync_reason"
@@ -268,7 +350,9 @@ class HistoryAutoSyncService : Service() {
                 .putExtra(EXTRA_HISTORY_REASON, historyReason?.name)
                 .putExtra(EXTRA_MODE, HistorySyncPreferences.configuration(context).mode.storedValue)
             if (reservation != null) command.putExtra(EXTRA_CRANK_RESERVATION, reservation)
-            androidx.core.content.ContextCompat.startForegroundService(context, command)
+            val service = running
+            if (service != null) service.handleRequest(command)
+            else androidx.core.content.ContextCompat.startForegroundService(context, command)
             true
         } catch (error: RuntimeException) {
             Log.w(TAG, "Android rejected background history sync", error)

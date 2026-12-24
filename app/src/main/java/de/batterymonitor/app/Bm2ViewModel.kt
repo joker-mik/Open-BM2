@@ -359,6 +359,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun onUiStarted() {
         val enteringForeground = !uiVisible
         uiVisible = true
+        _crankHistory.value = loadCrankHistory()
         client.refreshStoredHistory()
         BackgroundBleMonitor.setUiVisible(getApplication(), true)
         client.refreshBluetoothAvailability()
@@ -377,14 +378,14 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onUiStopped() {
         uiVisible = false
-        cancelCrankRead()
+        // A requested E6 can disappear from the monitor after this one read.
+        // Leave the bounded reader and its lease intact across screen lock.
+        val reading = autoHistoryAddress != null || (crankReadAddress != null && state.value.crankLoading)
+        if (!reading) cancelCrankRead()
         cancelAlarmProbe()
-        if (autoHistoryAddress != null) finishAutoHistorySync(successful = false)
         BackgroundBleMonitor.setUiVisible(getApplication(), false)
         cancelBatterySave()
-        // Im Hintergrund kein dauerhaftes GATT: sonst würde das BM2 nicht mehr
-        // advertis-en und die passiven Warnungen hätten keine Datenquelle.
-        if (state.value.connected || state.value.connecting) client.disconnect()
+        if (!reading && (state.value.connected || state.value.connecting)) client.disconnect()
         client.stopScan()
         BackgroundBleMonitor.startForKnownDevices(getApplication())
     }
@@ -711,7 +712,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val settingsReadOwnsConnection = settingsPage != SettingsPage.NONE && settingsReadGeneration == generation
         val pendingReadFinished = !snapshot.historyLoading && !snapshot.crankLoading &&
             !snapshot.firmwareLoading && !snapshot.batteryConfigLoading
-        if (keepSettings && settingsPage != SettingsPage.NONE &&
+        if (uiVisible && keepSettings && settingsPage != SettingsPage.NONE &&
             (settingsReadOwnsConnection || pendingReadFinished)) {
             settingsConnectionOwned = true
             return
@@ -719,7 +720,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         if (snapshot.canReleasePassiveGatt(
                 address, generation,
                 batterySaving = _batterySaveInProgress.value,
-                settingsActive = keepSettings && settingsReadOwnsConnection,
+                settingsActive = uiVisible && keepSettings && settingsReadOwnsConnection,
             )) disconnect()
     }
 

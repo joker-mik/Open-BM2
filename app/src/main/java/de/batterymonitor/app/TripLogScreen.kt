@@ -142,14 +142,19 @@ internal fun TripLogScreen(vm: Bm2ViewModel, pad: PaddingValues, german: Boolean
                     dayTrips.forEachIndexed { index, trip ->
                         item(key = "trip-${day.toEpochDay()}-${trip.startMillis}-${trip.endMillis}-$index") {
                             Column(Modifier.fillMaxWidth().background(TripRowBackground)) {
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                val fields: @Composable () -> Unit = {
                                     Text("${tr("Start", "Start")}: ${formatTripTime(trip.startMillis, zone, german)}",
                                         fontSize = 16.sp, lineHeight = 21.sp)
                                     Text("${tr("Ende", "End")}: ${formatTripEnd(trip, zone, german)}",
                                         fontSize = 16.sp, lineHeight = 21.sp)
                                     Text("${tr("Dauer", "Duration")}: ${trip.durationMinutes} ${tr("Min", "min")}",
                                         fontSize = 16.sp, lineHeight = 21.sp)
+                                }
+                                val row = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp)
+                                if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) {
+                                    Row(row, horizontalArrangement = Arrangement.SpaceBetween) { fields() }
+                                } else {
+                                    Column(row, verticalArrangement = Arrangement.spacedBy(3.dp)) { fields() }
                                 }
                                 if (index < dayTrips.lastIndex) {
                                     HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 0.5.dp, color = TripSeparator)

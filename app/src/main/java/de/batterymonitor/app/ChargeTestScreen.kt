@@ -95,6 +95,7 @@ internal fun ChargeTestScreen(
 
     val showingResult = !showPreparation && !state.chargeSessionActive && state.chargePhase == 0 && state.chargeTest != null
     BoxWithConstraints(Modifier.fillMaxSize().padding(pad).background(ChargeBg)) {
+        val compact = maxWidth > maxHeight && maxWidth >= 540.dp
         val showGauge = maxHeight >= 350.dp
         Column(
             Modifier.fillMaxSize()
@@ -239,6 +240,7 @@ internal fun ChargeTestScreen(
                 }
 
                 else -> {
+                    val intro: @Composable () -> Unit = {
                     ChargeInfoCard(
                         title = tr("Noch kein Ladetest vorhanden", "No charging test yet"),
                         text = tr(
@@ -246,8 +248,21 @@ internal fun ChargeTestScreen(
                             "After the first completed charging test, the results are saved here and remain available after restarting the app.",
                         ),
                     )
+                    }
+                    val prepare: @Composable () -> Unit = {
                     Button(onClick = { showPreparation = true }, modifier = Modifier.fillMaxWidth()) {
                         Text(tr("Test vorbereiten", "Prepare test"))
+                    }
+                    }
+                    if (compact) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Column(Modifier.weight(2f)) { intro() }
+                            Column(Modifier.weight(1f)) { prepare() }
+                        }
+                    } else {
+                        intro()
+                        prepare()
                     }
                 }
             }

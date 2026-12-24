@@ -47,10 +47,20 @@ object BackgroundBleMonitor {
         uiVisible = visible
         if (visible) ChargingProbeJob.cancel(context)
         if (visible && HistoryAutoSyncService.alarmOnlyPending) {
-            context.stopService(Intent(context, HistoryAutoSyncService::class.java))
+            runCatching { context.startService(Intent(context, HistoryAutoSyncService::class.java)
+                .setAction(HistoryAutoSyncService.ACTION_CANCEL)) }
             HistoryAutoSyncService.alarmOnlyPending = false
         }
         if (!visible && !hasBackgroundPermission(context)) stop(context)
+    }
+
+    internal fun canMonitor(context: Context): Boolean =
+        hasBackgroundPermission(context) && hasPermissions(context) &&
+            BackgroundScanReceiver.preferredAddress(context)?.uppercase(Locale.ROOT) in knownAddresses(context)
+
+    internal fun refreshService(context: Context, refresh: Boolean = false) {
+        if (!canMonitor(context)) HistoryAutoSyncService.stopMonitoring()
+        else if (uiVisible) HistoryAutoSyncService.monitor(context, refresh)
     }
 
     internal fun knownAddresses(context: Context): Set<String> {
@@ -66,6 +76,7 @@ object BackgroundBleMonitor {
     private fun start(context: Context, addresses: Set<String>, forceRestart: Boolean): Boolean {
         val app = context.applicationContext
         monitoringRequested = addresses.isNotEmpty()
+        refreshService(app)
         observeBluetoothState(app)
         if (addresses.isEmpty()) {
             stop(app)
@@ -117,6 +128,7 @@ object BackgroundBleMonitor {
     @Synchronized
     fun stop(context: Context) {
         monitoringRequested = false
+        HistoryAutoSyncService.stopMonitoring()
         registeredAddresses = null
         val pendingIntent = scanPendingIntent(context)
         try {
