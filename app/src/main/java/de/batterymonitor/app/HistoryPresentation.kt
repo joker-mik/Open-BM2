@@ -130,3 +130,10 @@ internal fun nearestHistoryPoint(points: List<HistoryChartPoint>, targetMillis: 
     val after = points[insertion]
     return if (targetMillis - before.timeMillis <= after.timeMillis - targetMillis) before else after
 }
+
+/** History event 2 survives even when the one-shot E6 curve is unavailable.
+ * Its estimated slot time is independent of the curve's local fetch time. */
+internal fun latestHistoryStart(points: List<StoredHistoryPoint>, address: String?): StoredHistoryPoint? =
+    points.asSequence()
+        .filter { it.deviceAddress.equals(address, true) && historyStartVoltage(it.eventType, it.secondaryRaw) != null }
+        .maxByOrNull { it.timeMillis }

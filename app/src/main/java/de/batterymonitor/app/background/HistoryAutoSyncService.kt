@@ -28,6 +28,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import de.batterymonitor.app.ble.historyPercent
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -38,6 +41,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class HistoryAutoSyncService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
+    private var progressJob: Job? = null
     private var client: BatteryMonitorBleClient? = null
     private var activeAddress: String? = null
     private var activeCrankAddress: String? = null
@@ -113,13 +117,16 @@ class HistoryAutoSyncService : Service() {
 
     private fun handleRequest(intent: Intent?): Int {
         if (intent?.action == ACTION_CANCEL) {
-            if (alarmOnlyPending && activeAddress == null && activeCrankReservation == null) return START_NOT_STICKY
+            if (alarmOnlyPending && activeAddress == null && activeCrankReservation == null && !BackgroundBleMonitor.isUiVisible()) return START_NOT_STICKY
             if (job?.isActive == true) job?.cancel() else finishRequest()
             return START_NOT_STICKY
         }
         val address = intent?.getStringExtra(EXTRA_ADDRESS)?.uppercase()
         val reservation = intent?.getLongExtra(EXTRA_CRANK_RESERVATION, 0L)?.takeIf { it > 0L }
         if (job?.isActive == true) {
+            if (intent?.action == ACTION_SYNC && address != null && !address.equals(activeAddress, true)) {
+                HistorySyncPreferences.completeAttempt(this, address, false)
+            }
             if (address != null && reservation != null && reservation != activeCrankReservation) {
                 CrankAutoReadPreferences.release(this, address, reservation)
             }
@@ -181,6 +188,14 @@ class HistoryAutoSyncService : Service() {
             try {
                 val ble = BatteryMonitorBleClient(applicationContext)
                 client = ble
+                progressJob = if (history) scope.launch {
+                    ble.state.collect { snapshot ->
+                        val percent = if (snapshot.historyLoading)
+                            historyPercent(snapshot.historyReceivedBytes, snapshot.historyRequestedCount)
+                        else null
+                        _progress.value = percent?.let { address to it }
+                    }
+                } else null
                 val preferredName = getSharedPreferences("batterymonitor_user", MODE_PRIVATE)
                     .getString("preferred_device_bt_name", "Battery Monitor") ?: "Battery Monitor"
                 ble.connectAddress(address, preferredName)
@@ -229,6 +244,9 @@ class HistoryAutoSyncService : Service() {
                     Log.w(TAG, "History auto sync failed", error)
                 }
             } finally {
+                progressJob?.cancel()
+                progressJob = null
+                _progress.value = null
                 client?.close()
                 client = null
                 if (history) HistorySyncPreferences.completeAttempt(applicationContext, address, success)
@@ -307,6 +325,12 @@ class HistoryAutoSyncService : Service() {
             }.onFailure { Log.w(TAG, "Cannot start Bluetooth monitoring", it) }
         }
 
+        internal fun cancelProbe(context: Context) {
+            val service = running
+            if (service == null) context.stopService(Intent(context, HistoryAutoSyncService::class.java))
+            else if (service.activeAddress == null && service.activeCrankReservation == null) service.job?.cancel()
+        }
+
         internal fun stopMonitoring() {
             val service = running ?: return
             running = null
@@ -314,6 +338,8 @@ class HistoryAutoSyncService : Service() {
             if (service.job?.isActive != true) service.finishRequest()
         }
 
+        private val _progress = MutableStateFlow<Pair<String, Int>?>(null)
+        internal val progress = _progress.asStateFlow()
         internal var alarmOnlyPending = false
         private const val EXTRA_PROBE = "check_charging"
         private const val EXTRA_HISTORY_REASON = "history_sync_reason"

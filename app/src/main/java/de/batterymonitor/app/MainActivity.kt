@@ -173,6 +173,18 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
     fun tr(de: String, en: String) = if (german) de else en
 
     val compact = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val serviceProgress by de.batterymonitor.app.background.HistoryAutoSyncService.progress.collectAsState()
+    val backgroundPercent = serviceProgress?.takeIf { it.first.equals(vm.preferredAddress, true) }?.second
+    var completed by remember(state.deviceAddress) { mutableStateOf(false) }
+    var previousRevision by remember(state.deviceAddress) { mutableStateOf(state.historyResultRevision) }
+    LaunchedEffect(state.historyResultRevision, state.historyLoading) {
+        completed = !state.historyLoading && state.historyResultRevision > previousRevision
+        previousRevision = state.historyResultRevision
+        if (completed) {
+            delay(1500L)
+            completed = false
+        }
+    }
     var page by rememberSaveable { mutableIntStateOf(0) }
     var drawerPage by rememberSaveable { mutableStateOf(DrawerPage.NONE) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -281,8 +293,12 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                         }
                     },
                     actions = {
-                        if (state.historyLoading) {
-                            val percent = de.batterymonitor.app.ble.historyPercent(state.historyReceivedBytes, state.historyRequestedCount)
+                        if (state.historyLoading || completed || backgroundPercent != null) {
+                            val percent = when {
+                                state.historyLoading -> de.batterymonitor.app.ble.historyPercent(state.historyReceivedBytes, state.historyRequestedCount)
+                                backgroundPercent != null -> backgroundPercent
+                                else -> 100
+                            }
                             Text(percent?.let { "History $it %" } ?: "History …", color = Accent, fontSize = 14.sp)
                         }
                         if (drawerPage in listOf(DrawerPage.NONE, DrawerPage.SETTINGS, DrawerPage.DEVICE_INFO)) {
@@ -594,7 +610,7 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
             BoxWithConstraints(Modifier.weight(1.2f).fillMaxHeight()) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     details()
-                    Box(Modifier.fillMaxWidth().height((maxHeight - 80.dp).coerceAtLeast(116.dp))) {
+                    Box(Modifier.fillMaxWidth().height((this@BoxWithConstraints.maxHeight - 80.dp).coerceAtLeast(116.dp))) {
                         VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
                     }
                 }
@@ -767,6 +783,9 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
     val all by vm.crankHistory.collectAsState()
     val readPhase by vm.crankReadPhase.collectAsState()
     val stored = all.filter { it.deviceAddress.equals(vm.preferredAddress, ignoreCase = true) }.take(5)
+    val historyStart = remember(vm.preferredAddress, state.storedHistory) {
+        latestHistoryStart(state.storedHistory, vm.preferredAddress)
+    }
     val pager = rememberPagerState(pageCount = { stored.size.coerceAtLeast(1) })
     LaunchedEffect(vm.preferredAddress, stored.firstOrNull()?.fetchedAtMillis) {
         if (stored.isNotEmpty()) pager.scrollToPage(0)
@@ -783,8 +802,15 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
             if (readPhase in listOf(CrankReadPhase.WAITING, CrankReadPhase.CONNECTING)) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            // Opening this tab never starts a GATT request. Missing E6 results
-            // are normal: retain and display locally saved curves without errors.
+            historyStart?.let { point ->
+                val label = if (german) "Letzter Start laut History" else "Latest start in history"
+                val value = "%.2f V".format(Locale.US, point.secondaryRaw / 100f)
+                Text("$label · $value · ≈ ${formatDate(point.timeMillis)}", color = Accent, fontSize = 13.sp)
+            }
+            state.crankFailureDetail?.takeIf { state.deviceAddress.equals(vm.preferredAddress, true) }?.let { detail ->
+                Text(if (german) detail else "Could not read the cranking curve.",
+                    color = Warn, fontSize = 13.sp)
+            }
             if (stored.isEmpty()) {
                 CrankHelpButton(german, Modifier.align(Alignment.End))
                 Text(if (german) "Noch keine Startkurven gespeichert." else "No cranking curves saved yet.", color = Color.LightGray)
@@ -792,7 +818,8 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
                 HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { index ->
                     val item = stored[index]
                     val summary: @Composable () -> Unit = {
-                        Text(formatDate(item.fetchedAtMillis), color = Color.LightGray, fontSize = 15.sp)
+                        val fetched = if (german) "Kurve abgerufen" else "Curve retrieved"
+                        Text("$fetched · ${formatDate(item.fetchedAtMillis)}", color = Color.LightGray, fontSize = 13.sp)
                         Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
                             Box(Modifier.fillMaxWidth()) {
                                 Column(Modifier.fillMaxWidth().padding(if (landscape) 6.dp else 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {

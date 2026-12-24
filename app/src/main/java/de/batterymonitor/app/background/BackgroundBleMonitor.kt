@@ -47,8 +47,7 @@ object BackgroundBleMonitor {
         uiVisible = visible
         if (visible) ChargingProbeJob.cancel(context)
         if (visible && HistoryAutoSyncService.alarmOnlyPending) {
-            runCatching { context.startService(Intent(context, HistoryAutoSyncService::class.java)
-                .setAction(HistoryAutoSyncService.ACTION_CANCEL)) }
+            HistoryAutoSyncService.cancelProbe(context)
             HistoryAutoSyncService.alarmOnlyPending = false
         }
         if (!visible && !hasBackgroundPermission(context)) stop(context)

@@ -155,6 +155,10 @@ class HistoryPresentationTest {
             startVoltage = 9.80f,
             rawValue = 2L,
         )
+        val other = ok.copy(deviceAddress = "AA:00:00:00:00:00", timeMillis = ok.timeMillis + 1)
+        val stop = ok.copy(eventType = 3, timeMillis = ok.timeMillis + 2)
+        assertEquals(ok, latestHistoryStart(listOf(other, stop, ok, weak), ok.deviceAddress.lowercase()))
+        assertEquals(null, latestHistoryStart(listOf(other, stop), ok.deviceAddress))
         assertEquals(
             setOf(Instant.ofEpochMilli(weak.timeMillis).atZone(berlin).toLocalDate()),
             historyWeakStartDays(listOf(weak, ok), berlin),

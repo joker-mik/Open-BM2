@@ -66,6 +66,19 @@ Background location permission is requested separately to allow detection of
 known BM2 monitors even while the app is closed. Granting it is optional;
 without it, background monitoring is limited.
 
+With a selected monitor and background location granted, opening the app
+starts a foreground service with an ongoing Bluetooth notification. It keeps
+listening for filtered advertisements while the screen is locked. The app
+opens GATT connections for individual reads and releases them afterwards.
+Parking still requires the parking switch and a fresh location fix.
+Android or manufacturer power management can interrupt reception.
+
+During a history download the toolbar shows the approximate percentage of
+requested slots received. The app reports completion after saving the result.
+The cranking screen distinguishes the estimated start time from history
+from the time a curve was retrieved. A history event alone cannot recreate
+a missing curve.
+
 Location permission for BLE scanning does not mean that Open-BM2 records a
 GPS route. Actual geographical coordinates are accessed only for the parking
 feature described below.
