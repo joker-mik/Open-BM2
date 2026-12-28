@@ -106,6 +106,7 @@ import de.batterymonitor.app.ble.ScanDevice
 import de.batterymonitor.app.ble.latestBatteryType
 import de.batterymonitor.app.ble.latestMeasurement
 import de.batterymonitor.app.ble.broadcastSavedStart
+import de.batterymonitor.app.ble.latestSavedCurve
 import de.batterymonitor.app.ble.BROADCAST_INDICATOR_MS
 import de.batterymonitor.app.ble.hasRecentAdvertisement
 import de.batterymonitor.app.ble.hasActiveGattConnection
@@ -578,13 +579,13 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
     val batteryType = state.latestBatteryType(preferred) ?: vm.preferredBatteryType
     val voltagePoints by vm.voltageTrends.collectAsState()
 
-    // This deliberately uses *only* the BM2 broadcast (bytes 11..13).
-    // E6 cache data may describe a different, older start and must not silently
-    // replace the advertised register value on the overview screen.
-    val broadcastStart = state.broadcastSavedStart(preferred)
-    val lastCrankText = broadcastStart?.let {
-        "${crankRatingName(it.rating, german)} (%.2f V)".format(Locale.US, it.voltage)
-    } ?: tr("– (noch kein Startwert im Broadcast)", "– (no start value in broadcast)")
+    val curves by vm.crankHistory.collectAsState()
+    val curve = remember(preferred, curves) { latestSavedCurve(preferred, curves) }
+    val broadcast = state.broadcastSavedStart(preferred)
+    val broadcastText = broadcast?.let {
+        val value = "%.2f V".format(Locale.US, it.voltage)
+        "${tr("Startwert (Broadcast)", "Start value (broadcast)")} · $value · ${formatDate(it.receivedAtMillis)}"
+    } ?: tr("Noch kein Startwert im Broadcast", "No start value in broadcast yet")
 
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val details: @Composable () -> Unit = {
@@ -597,7 +598,16 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
             fontWeight = FontWeight.Bold,
             color = status?.let(::statusColor) ?: Color.LightGray,
         )
-        Text("${tr("Letzter Motorstart", "Last engine start")}: $lastCrankText", fontSize = 15.sp)
+        if (curve != null) {
+            val value = "%.2f V".format(Locale.US, curve.crankVoltage)
+            val date = DateFormat.getDateInstance(DateFormat.SHORT).format(Date(curve.fetchedAtMillis))
+            Text("${tr("Kurve abgerufen", "Curve retrieved")} $date · $value · ${crankRatingName(curve.status, german)}",
+                fontSize = 13.sp)
+        }
+        Text(broadcastText, fontSize = 12.sp, color = Color.LightGray)
+        if (curve == null && broadcast != null) {
+            Text(crankRatingName(broadcast.rating, german), fontSize = 13.sp)
+        }
     }
     val typeName = batteryType?.let { batteryTypeName(it, german) } ?: tr("Blei-Säure", "Lead-acid")
     val body = Modifier.fillMaxSize().padding(pad).background(AppBlack).padding(horizontal = 12.dp, vertical = 6.dp)
@@ -610,7 +620,7 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
             BoxWithConstraints(Modifier.weight(1.2f).fillMaxHeight()) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     details()
-                    Box(Modifier.fillMaxWidth().height((this@BoxWithConstraints.maxHeight - 80.dp).coerceAtLeast(116.dp))) {
+                    Box(Modifier.fillMaxWidth().height((this@BoxWithConstraints.maxHeight - 104.dp).coerceAtLeast(116.dp))) {
                         VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
                     }
                 }

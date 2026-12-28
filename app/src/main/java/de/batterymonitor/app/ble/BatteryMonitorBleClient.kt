@@ -29,6 +29,7 @@ import de.batterymonitor.app.historyOemAnchorMillis
 import de.batterymonitor.app.historySocCurveForBatteryType
 import de.batterymonitor.app.HistorySyncMode
 import de.batterymonitor.app.CrankStore
+import de.batterymonitor.app.background.BackgroundScanReceiver
 import de.batterymonitor.app.background.CrankAutoReadPreferences
 import de.batterymonitor.app.background.ChargeAlarmLog
 import de.batterymonitor.app.background.BackgroundAlertEvaluator
@@ -235,12 +236,11 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
         val selectedAddress = context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_PREFERRED_DEVICE_ADDRESS, null)
-        val acceptedAdv = adv?.takeIf {
-            isBm2 && (
-                matchesTarget ||
-                    selectedAddress?.equals(device.address, ignoreCase = true) == true
-            )
-        }
+        // A manufacturer frame can arrive without a scan-response name.
+        // Discovery still filters new devices by name. A known monitor's
+        // selected address is sufficient for its decoded measurements.
+        val selected = selectedAddress.equals(device.address, ignoreCase = true)
+        val acceptedAdv = adv?.takeIf { matchesTarget || selected }
         val displayName = rawName?.takeIf { it.isNotBlank() }
             ?: if (isBm2) "BM2" else "Unbenanntes BLE-Gerät"
         val existing = old.devices.firstOrNull { it.address.equals(device.address, ignoreCase = true) }
@@ -289,6 +289,12 @@ class BatteryMonitorBleClient(private val context: Context) {
             lastSeenAtMillis = if (matchesTarget || selectedAddress?.equals(device.address, true) == true) maxOf(old.lastSeenAtMillis ?: 0L, receivedAt) else withSample.lastSeenAtMillis,
             statusText = status,
         )
+        // Save directly from the scan callback. A conflated UI collector can
+        // skip a frame and cannot recover its original monotonic timestamp.
+        if (selected && acceptedAdv != null && withSample !== old) {
+            BackgroundScanReceiver.storeSnapshot(context, device.address, acceptedAdv, receivedAt,
+                result.timestampNanos.takeIf { it in 1L..SystemClock.elapsedRealtimeNanos() })
+        }
     }
 
     @SuppressLint("MissingPermission")

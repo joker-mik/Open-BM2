@@ -231,7 +231,6 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     s.advertisementAddress.equals(preferredAddress, ignoreCase = true)
                 ) {
                     val adv = s.advertisement
-                    BackgroundScanReceiver.storeSnapshot(application, requireNotNull(s.advertisementAddress), adv, s.advertisementReceivedAtMillis)
                     val advAddress = requireNotNull(s.advertisementAddress)
                     CrankAutoReadPreferences.observe(getApplication(), advAddress, adv,
                         s.advertisementReceivedAtMillis)

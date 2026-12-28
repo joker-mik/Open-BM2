@@ -207,8 +207,10 @@ buffer wrap and motor-running inference remain open.
 
 Electrical charging activity is not a reliable proof of physical engine
 operation. The 30-second charging warning is an app heuristic, not a direct
-motion or alternator diagnosis. The overview's last engine start value
-denotes the BM2's last advertised saved start value, not the curve minimum.
+motion or alternator diagnosis. The overview shows the E6 header voltage with its curve retrieval date
+and the BM2's advertised start register with its own reception time. A new
+advertisement may repeat an older register. Neither timestamp establishes
+when the engine started. The minimum of the waveform is a separate value.
 
 Earlier Android background reception, retained readings and device-control
 changes are documented in [the reliability notes](docs/APP_RELIABILITY_2026-10-21.md).

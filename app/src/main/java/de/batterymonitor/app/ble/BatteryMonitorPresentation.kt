@@ -1,6 +1,7 @@
 package de.batterymonitor.app.ble
 
 import de.batterymonitor.app.protocol.ReAdvertisement
+import de.batterymonitor.app.StoredCrankTest
 
 enum class MeasurementSource { LIVE, ADVERTISEMENT }
 
@@ -29,6 +30,15 @@ fun BatteryMonitorState.broadcastSavedStart(address: String?): DisplayBroadcastS
     val receivedAt = advertisementReceivedAtMillis?.takeIf { it > 0L } ?: return null
     if (!adv.savedCrankVoltage.isFinite() || adv.savedCrankVoltage <= 0f || adv.savedCrankVoltage > 20f) return null
     return DisplayBroadcastStart(adv.savedCrankVoltage, adv.crankStatus, receivedAt)
+}
+
+/** A broadcast receipt says nothing about when the monitor wrote its
+ * start register. Select the last downloaded curve independently. */
+internal fun latestSavedCurve(address: String?, curves: List<StoredCrankTest>): StoredCrankTest? {
+    if (address.isNullOrBlank()) return null
+    return curves.asSequence()
+        .filter { it.deviceAddress.equals(address, true) && it.fetchedAtMillis > 0L }
+        .maxByOrNull { it.fetchedAtMillis }
 }
 
 /** A transport change is not a measurement. Always show the newest received sample. */
