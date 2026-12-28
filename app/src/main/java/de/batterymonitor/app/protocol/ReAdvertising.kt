@@ -13,6 +13,8 @@ data class ReAdvertisement(
     val plainHex: String,
 )
 
+internal data class StartRegister(val voltage: Float, val rating: Int)
+
 object ReAdvertising {
     /**
      * Parse BM2 manufacturer data from raw ScanRecord.bytes.
@@ -28,15 +30,21 @@ object ReAdvertising {
      * as a company ID while this BM2 format is simply AD type 0xFF followed by
      * one encrypted 16-byte block.
      */
-    fun parse(record: ByteArray, sourceAddress: String): ReAdvertisement? {
+    fun parse(record: ByteArray, sourceAddress: String): ReAdvertisement? =
+        parse(record, sourceAddress, null)
+
+    // A matched BM2 may have an unfamiliar live field. In that case only
+    // release its start register, never a partial live sample or alarm input.
+    internal fun parse(record: ByteArray, sourceAddress: String, onStartOnly: ((StartRegister) -> Unit)?): ReAdvertisement? {
         val source = normalizeAddress(sourceAddress) ?: return null
         var plausibleFallback: ReAdvertisement? = null
+        var register: StartRegister? = null
         var pos = 0
 
         while (pos < record.size) {
             val length = record[pos].toInt() and 0xff
             if (length == 0) break
-            if (length > record.size - pos - 1) return plausibleFallback
+            if (length > record.size - pos - 1) break
 
             // length counts AD type + payload. BM2 needs at least 1 + 16 bytes.
             if (length >= 17 && record[pos + 1] == 0xff.toByte()) {
@@ -46,17 +54,30 @@ object ReAdvertising {
                     val clear = runCatching {
                         Bm2Protocol.decrypt(record.copyOfRange(cipherStart, cipherEnd))
                     }.getOrNull()
-                    val decoded = clear?.let(::decodePlausibleBm2)
-                    if (decoded != null) {
+                    if (clear != null && clear.size == 16) {
+                        val decoded = decodePlausibleBm2(clear)
                         val embedded = Bm2Protocol.toHex(clear.copyOfRange(0, 6).reversedArray())
-                        if (embedded == source) return decoded
-                        if (plausibleFallback == null) plausibleFallback = decoded
+                        if (embedded == source) {
+                            if (decoded != null) return decoded
+                            if (length == 17 && onStartOnly != null) register = startRegister(clear)
+                        } else if (plausibleFallback == null) plausibleFallback = decoded
                     }
                 }
             }
             pos += length + 1
         }
+        if (register != null && onStartOnly != null) {
+            onStartOnly(register)
+            return null
+        }
         return plausibleFallback
+    }
+
+    private fun startRegister(clear: ByteArray): StartRegister? {
+        if ((0..5).all { clear[it] == 0.toByte() } || (0..5).all { clear[it] == (-1).toByte() }) return null
+        val raw = ((clear[11].toInt() and 255) shl 8) or (clear[12].toInt() and 255)
+        val rating = clear[13].toInt() and 255
+        return if (raw in 1..2000 && rating in 1..2) StartRegister(raw / 100f, rating) else null
     }
 
     private fun decodePlausibleBm2(clear: ByteArray): ReAdvertisement? {

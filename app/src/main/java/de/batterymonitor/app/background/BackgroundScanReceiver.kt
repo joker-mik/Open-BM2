@@ -13,6 +13,8 @@ import android.provider.Settings
 import android.util.Log
 import de.batterymonitor.app.protocol.ReAdvertisement
 import de.batterymonitor.app.protocol.ReAdvertising
+import de.batterymonitor.app.protocol.StartRegister
+import de.batterymonitor.app.ble.DisplayBroadcastStart
 import java.util.Locale
 
 data class BackgroundAdvertisementSnapshot(
@@ -20,6 +22,8 @@ data class BackgroundAdvertisementSnapshot(
     val advertisement: ReAdvertisement,
     val receivedAtMillis: Long,
 )
+
+internal data class StartObservation(val address: String, val start: DisplayBroadcastStart, val changedAt: Long?)
 
 class BackgroundScanReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -51,8 +55,10 @@ class BackgroundScanReceiver : BroadcastReceiver() {
             val address = runCatching { result.device.address.uppercase(Locale.ROOT) }.getOrNull() ?: continue
             if (address !in knownAddresses) continue
             val raw = result.scanRecord?.bytes ?: continue
-            val adv = ReAdvertising.parse(raw, address) ?: continue
             val observedAt = BackgroundScanTimestamps.receivedAtMillis(result.timestampNanos, elapsedNanos, now) ?: continue
+            val adv = ReAdvertising.parse(raw, address) {
+                storeStartOnly(context, address, it, observedAt, result.timestampNanos)
+            } ?: continue
             if (!storeSnapshot(context, address, adv, observedAt, result.timestampNanos)) continue
 
             // Keep every known device's data, but notifications remain scoped to
@@ -112,6 +118,41 @@ class BackgroundScanReceiver : BroadcastReceiver() {
             return readSnapshot(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), address)
         }
 
+        internal fun loadStart(context: Context, address: String): StartObservation? {
+            val p = devicePreferences(context, address)
+            val at = p.getLong("register_time", 0L)
+            val voltage = p.getFloat("register_voltage", 0f)
+            if (at <= 0L || voltage <= 0f) return null
+            return StartObservation(address, DisplayBroadcastStart(voltage, p.getInt("register_rating", 0), at),
+                p.getLong("register_changed", 0L).takeIf { it > 0L })
+        }
+
+        private fun writeRegister(p: SharedPreferences, editor: SharedPreferences.Editor,
+            value: StartRegister, at: Long, nanos: Long, boot: Int): Boolean {
+            val oldAt = p.getLong("register_time", p.getLong("time", 0L))
+            if (!BackgroundScanTimestamps.isNewer(nanos, at, boot,
+                    p.getLong("register_nanos", p.getLong("observed_elapsed_nanos", 0L)), oldAt,
+                    p.getInt("register_boot", p.getInt("boot_count", -1)))) return false
+            val previous = p.getFloat("register_voltage", p.getFloat("crank_voltage", 0f))
+            val changed = BackgroundScanTimestamps.voltageChange(previous, value.voltage,
+                p.getLong("register_changed", 0L), at)
+            editor.putLong("register_time", at).putLong("register_nanos", nanos).putInt("register_boot", boot)
+                .putFloat("register_voltage", value.voltage).putInt("register_rating", value.rating)
+                .putLong("register_changed", changed)
+            return true
+        }
+
+        @Synchronized
+        internal fun storeStartOnly(context: Context, address: String, value: StartRegister, at: Long, nanos: Long) {
+            val p = devicePreferences(context, address)
+            val edit = p.edit()
+            val boot = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1)
+            if (!writeRegister(p, edit, value, at, nanos, boot)) return
+            edit.apply()
+            val shared = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            shared.edit().putLong(KEY_SNAPSHOT_REVISION, shared.getLong(KEY_SNAPSHOT_REVISION, 0L) + 1L).apply()
+        }
+
         @Synchronized
         fun storeSnapshot(
             context: Context,
@@ -143,7 +184,10 @@ class BackgroundScanReceiver : BroadcastReceiver() {
                     observedNanos, receivedAtMillis, bootCount,
                     previous.getLong("observed_elapsed_nanos", 0L), previous.getLong("time", 0L), previous.getInt("boot_count", -1),
                 )) return false
-            writeSnapshot(prefs.edit(), address, advertisement, receivedAtMillis)
+            val deviceEdit = prefs.edit()
+            writeRegister(prefs, deviceEdit, StartRegister(advertisement.savedCrankVoltage, advertisement.crankStatus),
+                receivedAtMillis, observedNanos, bootCount)
+            writeSnapshot(deviceEdit, address, advertisement, receivedAtMillis)
                 .putLong("observed_elapsed_nanos", observedNanos)
                 .putInt("boot_count", bootCount)
                 .apply()

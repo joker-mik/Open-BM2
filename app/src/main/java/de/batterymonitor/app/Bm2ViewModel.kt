@@ -124,6 +124,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     val voltageTrends = _voltageTrends.asStateFlow()
     private var trendAddress: String? = null
 
+    private val _startObservation = MutableStateFlow<de.batterymonitor.app.background.StartObservation?>(null)
+    internal val startObservation = _startObservation.asStateFlow()
+
     private val backgroundListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == BackgroundScanReceiver.KEY_SNAPSHOT_REVISION || key == "time") publishBackgroundSnapshot()
         if (key == BackgroundScanReceiver.KEY_HISTORY_SYNC_REVISION) client.refreshStoredHistory()
@@ -1222,6 +1225,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun publishBackgroundSnapshot() {
         val preferred = preferredAddress ?: return
+        _startObservation.value = BackgroundScanReceiver.loadStart(getApplication(), preferred)
         val snapshot = BackgroundScanReceiver.loadSnapshot(getApplication(), preferred) ?: return
         val adv = snapshot.advertisement
         client.applyBackgroundAdvertisement(snapshot.address, adv, snapshot.receivedAtMillis)

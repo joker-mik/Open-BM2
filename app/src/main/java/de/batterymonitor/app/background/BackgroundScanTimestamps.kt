@@ -7,6 +7,14 @@ internal object BackgroundScanTimestamps {
         return (nowMillis - (nowElapsedNanos - timestampNanos) / 1_000_000L).takeIf { it > 0L }
     }
 
+    // First reception is a baseline. Repeated packets and changes to other
+    // fields do not establish a new start voltage.
+    fun voltageChange(previous: Float, current: Float, changedAt: Long, receivedAt: Long): Long = when {
+        previous <= 0f || current <= 0f -> 0L
+        previous == current -> changedAt
+        else -> receivedAt
+    }
+
     fun isNewer(
         observedNanos: Long,
         receivedAtMillis: Long,

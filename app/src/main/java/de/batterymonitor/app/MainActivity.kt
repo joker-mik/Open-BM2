@@ -581,7 +581,11 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
 
     val curves by vm.crankHistory.collectAsState()
     val curve = remember(preferred, curves) { latestSavedCurve(preferred, curves) }
-    val broadcast = state.broadcastSavedStart(preferred)
+    val observed by vm.startObservation.collectAsState()
+    val packet = state.broadcastSavedStart(preferred)
+    val register = observed?.takeIf { it.address.equals(preferred, true) &&
+        it.start.receivedAtMillis >= (state.advertisementReceivedAtMillis ?: 0L) }
+    val broadcast = register?.start ?: packet
     val broadcastText = broadcast?.let {
         val value = "%.2f V".format(Locale.US, it.voltage)
         "${tr("Startwert (Broadcast)", "Start value (broadcast)")} · $value · ${formatDate(it.receivedAtMillis)}"
@@ -605,6 +609,12 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
                 fontSize = 13.sp)
         }
         Text(broadcastText, fontSize = 12.sp, color = Color.LightGray)
+        if (broadcast != null) {
+            val changed = register?.changedAt
+            val changeText = if (changed == null) tr("Noch keine Änderung des Startwerts beobachtet", "No voltage change observed yet")
+                else tr("Startwert geändert", "Start value changed") + " · " + formatDate(changed)
+            Text(changeText, fontSize = 12.sp, color = Color.LightGray)
+        }
         if (curve == null && broadcast != null) {
             Text(crankRatingName(broadcast.rating, german), fontSize = 13.sp)
         }

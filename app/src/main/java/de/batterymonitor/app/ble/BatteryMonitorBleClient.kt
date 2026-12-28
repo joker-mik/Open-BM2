@@ -220,7 +220,6 @@ class BatteryMonitorBleClient(private val context: Context) {
 
         val device = result.device
         val raw = result.scanRecord?.bytes
-        val adv = raw?.let { ReAdvertising.parse(it, device.address) }
         val advertisedName = result.scanRecord?.deviceName
         val systemName = runCatching { device.name }.getOrNull()
         val rawName = advertisedName ?: systemName
@@ -240,6 +239,15 @@ class BatteryMonitorBleClient(private val context: Context) {
         // Discovery still filters new devices by name. A known monitor's
         // selected address is sufficient for its decoded measurements.
         val selected = selectedAddress.equals(device.address, ignoreCase = true)
+        val elapsed = SystemClock.elapsedRealtimeNanos()
+        val receivedAt = scanObservationTimeMillis(result.timestampNanos, elapsed, System.currentTimeMillis())
+        val adv = raw?.let { packet ->
+            ReAdvertising.parse(packet, device.address) { register ->
+                if (selected && result.timestampNanos in 1L..elapsed) {
+                    BackgroundScanReceiver.storeStartOnly(context, device.address, register, receivedAt, result.timestampNanos)
+                }
+            }
+        }
         val acceptedAdv = adv?.takeIf { matchesTarget || selected }
         val displayName = rawName?.takeIf { it.isNotBlank() }
             ?: if (isBm2) "BM2" else "Unbenanntes BLE-Gerät"
@@ -248,7 +256,6 @@ class BatteryMonitorBleClient(private val context: Context) {
         // decoded for this address, keep it if a later scan result contains only
         // the name (or an undecodable packet). This prevents the card from
         // flickering between "battery type known" and "unknown".
-        val receivedAt = scanObservationTimeMillis(result.timestampNanos, SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
         if (acceptedAdv != null && device.address.equals(selectedAddress, true)) {
             ParkingLocation.onSample(context, device.address, acceptedAdv.status, receivedAt)
             // Do not depend on the ViewModel's conflated StateFlow collector:
