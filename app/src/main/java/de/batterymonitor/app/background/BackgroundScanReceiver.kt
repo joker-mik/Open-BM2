@@ -2,6 +2,7 @@ package de.batterymonitor.app.background
 
 import de.batterymonitor.app.ParkingLocation
 import android.bluetooth.le.BluetoothLeScanner
+import de.batterymonitor.app.BroadcastDebug
 import android.bluetooth.le.ScanResult
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -56,9 +57,14 @@ class BackgroundScanReceiver : BroadcastReceiver() {
             if (address !in knownAddresses) continue
             val raw = result.scanRecord?.bytes ?: continue
             val observedAt = BackgroundScanTimestamps.receivedAtMillis(result.timestampNanos, elapsedNanos, now) ?: continue
+            var startOnly = false
             val adv = ReAdvertising.parse(raw, address) {
+                startOnly = true
                 storeStartOnly(context, address, it, observedAt, result.timestampNanos)
-            } ?: continue
+            }
+            if (address.equals(preferred, true)) BroadcastDebug.record(address, raw, observedAt, result.timestampNanos,
+                result.rssi, "PendingIntent", if (adv != null) "OK" else if (startOnly) "Start only" else "Rejected / no BM2")
+            if (adv == null) continue
             if (!storeSnapshot(context, address, adv, observedAt, result.timestampNanos)) continue
 
             // Keep every known device's data, but notifications remain scoped to

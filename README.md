@@ -160,6 +160,23 @@ A separate charging warning can evaluate fresh F5 activity at least
 See [current synchronization behavior](docs/features/history-auto-update.md)
 and [measurement/implementation cross-check (alpha76)](docs/audits/2026-12-08-alpha76-sync-check/README.md).
 
+### Broadcast debug
+
+Open **Broadcast debug** in the drawer and tap **Record**. The app keeps the
+latest 100 packets for the selected device in memory until cleared or the
+process exits. Pause before copying. The output includes device identifiers,
+the scan record, manufacturer bytes, decoded fields and the parser result.
+A rejected packet can still show candidate bytes for inspection. Recording
+uses the existing scan and does not open a connection.
+
+### History transfer
+
+After a verified sync, the app requests the E7 count increase plus 32 previous
+slots. It checks the raw words and slot positions against local data before
+committing. An unknown baseline, a suspected reset or wrap, an implausible
+time gap or a failed comparison triggers a full download. A fresh installation
+therefore needs one full read. The percentage refers to the current request.
+
 ## Technical details
 
 - Android 8.0 and later (minSdk 26); Android 16 target (targetSdk 36).

@@ -128,7 +128,7 @@ private val Warn = Color(0xFFFFB14A)
 private val Bad = Color(0xFFFF625A)
 private val Orange = Color(0xFFFF6A00)
 
-private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, NOTIFICATIONS, LANGUAGE, EXPORT, HISTORY_UPDATE, LICENSE }
+private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, NOTIFICATIONS, LANGUAGE, EXPORT, DEBUG, HISTORY_UPDATE, LICENSE }
 private enum class HistoryType { ALL, EVENTS, STARTS, STOPS }
 
 class MainActivity : ComponentActivity() {
@@ -244,6 +244,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                         DrawerEntry(R.drawable.ic_nav_history, tr("Aktualisierung History", "History updates")) { drawerPage = DrawerPage.HISTORY_UPDATE; scope.launch { drawer.close() } }
                         ParkingLocationToggle(german)
                         DrawerEntry(R.drawable.ic_database, tr("Datenexport", "Data export")) { drawerPage = DrawerPage.EXPORT; scope.launch { drawer.close() } }
+                        DrawerEntry(R.drawable.ic_database, tr("Broadcast-Debug", "Broadcast debug")) { drawerPage = DrawerPage.DEBUG; scope.launch { drawer.close() } }
                         DrawerEntry(R.drawable.ic_license, tr("Lizenz", "License")) { drawerPage = DrawerPage.LICENSE; scope.launch { drawer.close() } }
                         Spacer(Modifier.height(12.dp))
                     }
@@ -273,6 +274,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                     DrawerPage.NOTIFICATIONS -> tr("Meldungen", "Notifications")
                                     DrawerPage.LANGUAGE -> tr("Sprache", "Language")
                                     DrawerPage.LICENSE -> tr("Lizenz", "License")
+                                    DrawerPage.DEBUG -> tr("Broadcast-Debug", "Broadcast debug")
                                     DrawerPage.EXPORT -> tr("Datenexport", "Data export")
                                     DrawerPage.HISTORY_UPDATE -> tr("Aktualisierung History", "History updates")
                                     DrawerPage.NONE -> displayName
@@ -386,6 +388,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerPage.DEVICES -> DeviceSelectionScreen(state, vm, pad, german) { scanWithPermission(true) }
                 DrawerPage.DEVICE_INFO -> DeviceInfoScreen(state, vm, pad, german) { drawerPage = DrawerPage.NONE; page = 0 }
                 DrawerPage.BATTERY -> BatteryParametersScreen(state, vm, pad, german) { drawerPage = DrawerPage.SETTINGS }
+                DrawerPage.DEBUG -> BroadcastDebugScreen(vm.preferredAddress, pad, german)
                 DrawerPage.LICENSE -> LicenseScreen(pad, german)
                 DrawerPage.LANGUAGE -> LanguageScreen(vm, pad, languageMode, german)
                 DrawerPage.NOTIFICATIONS -> NotificationSettingsScreen(pad, german)
