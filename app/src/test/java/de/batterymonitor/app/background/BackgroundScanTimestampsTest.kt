@@ -45,4 +45,14 @@ class BackgroundScanTimestampsTest {
         assertTrue(BackgroundScanTimestamps.isNewer(10L, 1_100L, 5, 0L, 1_000L, -1))
         assertFalse(BackgroundScanTimestamps.isNewer(10L, 900L, 5, 0L, 1_000L, -1))
     }
+
+    @Test fun onlyAnObservedChangeOfStartVoltageAdvancesItsTimestamp() {
+        val clock = BackgroundScanTimestamps
+        assertEquals(0L, clock.voltageChange(0f, 13.38f, 0L, 10L))
+        assertEquals(0L, clock.voltageChange(13.38f, 13.38f, 0L, 20L))
+        val changed = clock.voltageChange(13.38f, 9.77f, 0L, 30L)
+        assertEquals(30L, changed)
+        assertEquals(30L, clock.voltageChange(9.77f, 9.77f, changed, 40L))
+        assertEquals(0L, clock.voltageChange(9.77f, 0f, changed, 50L))
+    }
 }

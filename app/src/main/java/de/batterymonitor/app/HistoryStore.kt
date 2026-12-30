@@ -196,6 +196,7 @@ internal class HistoryStore(context: Context) :
         socCurve: List<Float>? = null,
         socCurveReadAtMillis: Long? = null,
         estimatedAnchorMillis: Long = historyOemAnchorMillis(syncAtMillis),
+        prefixSlots: Int? = null,
     ): HistoryStoreMergeResult {
         val address = normalize(deviceAddress)
         val serial = deviceSerialNumber(address)
@@ -216,6 +217,10 @@ internal class HistoryStore(context: Context) :
 
             val meta = latestGeneration(db, address)
             val existing = meta?.let { loadGenerationNewest(db, address, it.generation) }.orEmpty()
+            if (prefixSlots != null && (deviceCount == null ||
+                !verifiedHistoryPrefix(samplesNewestFirst, existing, meta, deviceCount, prefixSlots))) {
+                throw HistoryPrefixMismatch()
+            }
             val plan = planHistoryMerge(
                 samplesNewestFirst = samplesNewestFirst,
                 existingNewestFirst = existing,
@@ -224,6 +229,9 @@ internal class HistoryStore(context: Context) :
                 syncAtMillis = syncAtMillis,
                 estimatedAnchorMillis = estimatedAnchorMillis,
             )
+
+            if (prefixSlots != null && (plan.newGeneration ||
+                plan.overlap?.newIndex != deviceCount!! - meta!!.lastDeviceCount!!)) throw HistoryPrefixMismatch()
 
             if (plan.newGeneration) {
                 val values = ContentValues().apply {

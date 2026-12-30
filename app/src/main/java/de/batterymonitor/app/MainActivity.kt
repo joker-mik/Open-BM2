@@ -106,6 +106,7 @@ import de.batterymonitor.app.ble.ScanDevice
 import de.batterymonitor.app.ble.latestBatteryType
 import de.batterymonitor.app.ble.latestMeasurement
 import de.batterymonitor.app.ble.broadcastSavedStart
+import de.batterymonitor.app.ble.latestSavedCurve
 import de.batterymonitor.app.ble.BROADCAST_INDICATOR_MS
 import de.batterymonitor.app.ble.hasRecentAdvertisement
 import de.batterymonitor.app.ble.hasActiveGattConnection
@@ -127,7 +128,7 @@ private val Warn = Color(0xFFFFB14A)
 private val Bad = Color(0xFFFF625A)
 private val Orange = Color(0xFFFF6A00)
 
-private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, NOTIFICATIONS, LANGUAGE, EXPORT, HISTORY_UPDATE, LICENSE }
+private enum class DrawerPage { NONE, SETTINGS, DEVICES, DEVICE_INFO, BATTERY, NOTIFICATIONS, LANGUAGE, EXPORT, DEBUG, HISTORY_UPDATE, LICENSE }
 private enum class HistoryType { ALL, EVENTS, STARTS, STOPS }
 
 class MainActivity : ComponentActivity() {
@@ -172,6 +173,19 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
     }
     fun tr(de: String, en: String) = if (german) de else en
 
+    val compact = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val serviceProgress by de.batterymonitor.app.background.HistoryAutoSyncService.progress.collectAsState()
+    val backgroundPercent = serviceProgress?.takeIf { it.first.equals(vm.preferredAddress, true) }?.second
+    var completed by remember(state.deviceAddress) { mutableStateOf(false) }
+    var previousRevision by remember(state.deviceAddress) { mutableStateOf(state.historyResultRevision) }
+    LaunchedEffect(state.historyResultRevision, state.historyLoading) {
+        completed = !state.historyLoading && state.historyResultRevision > previousRevision
+        previousRevision = state.historyResultRevision
+        if (completed) {
+            delay(1500L)
+            completed = false
+        }
+    }
     var page by rememberSaveable { mutableIntStateOf(0) }
     var drawerPage by rememberSaveable { mutableStateOf(DrawerPage.NONE) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -230,6 +244,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                         DrawerEntry(R.drawable.ic_nav_history, tr("Aktualisierung History", "History updates")) { drawerPage = DrawerPage.HISTORY_UPDATE; scope.launch { drawer.close() } }
                         ParkingLocationToggle(german)
                         DrawerEntry(R.drawable.ic_database, tr("Datenexport", "Data export")) { drawerPage = DrawerPage.EXPORT; scope.launch { drawer.close() } }
+                        DrawerEntry(R.drawable.ic_database, tr("Broadcast-Debug", "Broadcast debug")) { drawerPage = DrawerPage.DEBUG; scope.launch { drawer.close() } }
                         DrawerEntry(R.drawable.ic_license, tr("Lizenz", "License")) { drawerPage = DrawerPage.LICENSE; scope.launch { drawer.close() } }
                         Spacer(Modifier.height(12.dp))
                     }
@@ -247,6 +262,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
             containerColor = AppBlack,
             topBar = {
                 TopAppBar(
+                    expandedHeight = if (compact) 48.dp else 64.dp,
                     title = {
                         Column {
                             Text(
@@ -258,6 +274,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                     DrawerPage.NOTIFICATIONS -> tr("Meldungen", "Notifications")
                                     DrawerPage.LANGUAGE -> tr("Sprache", "Language")
                                     DrawerPage.LICENSE -> tr("Lizenz", "License")
+                                    DrawerPage.DEBUG -> tr("Broadcast-Debug", "Broadcast debug")
                                     DrawerPage.EXPORT -> tr("Datenexport", "Data export")
                                     DrawerPage.HISTORY_UPDATE -> tr("Aktualisierung History", "History updates")
                                     DrawerPage.NONE -> displayName
@@ -279,6 +296,14 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                         }
                     },
                     actions = {
+                        if (state.historyLoading || completed || backgroundPercent != null) {
+                            val percent = when {
+                                state.historyLoading -> de.batterymonitor.app.ble.historyPercent(state.historyReceivedBytes, state.historyRequestedCount)
+                                backgroundPercent != null -> backgroundPercent
+                                else -> 100
+                            }
+                            Text(percent?.let { "History $it %" } ?: "History …", color = Accent, fontSize = 14.sp)
+                        }
                         if (drawerPage in listOf(DrawerPage.NONE, DrawerPage.SETTINGS, DrawerPage.DEVICE_INFO)) {
                             val selected = vm.preferredAddress
                             val receivedAt = state.advertisementReceivedAtMillis
@@ -324,7 +349,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                         R.drawable.ic_nav_trips,
                         R.drawable.ic_nav_history,
                     )
-                    NavigationBar(containerColor = Color.Black) {
+                    NavigationBar(containerColor = Color.Black, modifier = if (compact) Modifier.height(48.dp) else Modifier) {
                         labels.forEachIndexed { i, label ->
                             NavigationBarItem(
                                 selected = page == i,
@@ -332,11 +357,11 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                                 icon = {
                                     Icon(
                                         painter = painterResource(icons[i]),
-                                        contentDescription = null,
+                                        contentDescription = if (compact) label else null,
                                         modifier = Modifier.size(24.dp),
                                     )
                                 },
-                                label = { Text(label, fontSize = 10.sp) },
+                                label = if (compact) null else ({ Text(label, fontSize = 10.sp) }),
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = Color.White,
                                     unselectedIconColor = Color.White,
@@ -363,6 +388,7 @@ private fun BatteryMonitorApp(vm: Bm2ViewModel) {
                 DrawerPage.DEVICES -> DeviceSelectionScreen(state, vm, pad, german) { scanWithPermission(true) }
                 DrawerPage.DEVICE_INFO -> DeviceInfoScreen(state, vm, pad, german) { drawerPage = DrawerPage.NONE; page = 0 }
                 DrawerPage.BATTERY -> BatteryParametersScreen(state, vm, pad, german) { drawerPage = DrawerPage.SETTINGS }
+                DrawerPage.DEBUG -> BroadcastDebugScreen(vm.preferredAddress, pad, german)
                 DrawerPage.LICENSE -> LicenseScreen(pad, german)
                 DrawerPage.LANGUAGE -> LanguageScreen(vm, pad, languageMode, german)
                 DrawerPage.NOTIFICATIONS -> NotificationSettingsScreen(pad, german)
@@ -402,7 +428,10 @@ private fun ParkingLocationToggle(german: Boolean) {
             .toggleable(
                 value = enabled,
                 role = Role.Switch,
-                onValueChange = { ParkingLocation.setEnabled(context, it) },
+                onValueChange = {
+                    ParkingLocation.setEnabled(context, it)
+                    de.batterymonitor.app.background.BackgroundBleMonitor.refreshService(context, refresh = true)
+                },
             )
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -553,25 +582,20 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
     val batteryType = state.latestBatteryType(preferred) ?: vm.preferredBatteryType
     val voltagePoints by vm.voltageTrends.collectAsState()
 
-    // This deliberately uses *only* the BM2 broadcast (bytes 11..13).
-    // E6 cache data may describe a different, older start and must not silently
-    // replace the advertised register value on the overview screen.
-    val broadcastStart = state.broadcastSavedStart(preferred)
-    val lastCrankText = broadcastStart?.let {
-        "${crankRatingName(it.rating, german)} (%.2f V)".format(Locale.US, it.voltage)
-    } ?: tr("– (noch kein Startwert im Broadcast)", "– (no start value in broadcast)")
+    val curves by vm.crankHistory.collectAsState()
+    val curve = remember(preferred, curves) { latestSavedCurve(preferred, curves) }
+    val observed by vm.startObservation.collectAsState()
+    val packet = state.broadcastSavedStart(preferred)
+    val register = observed?.takeIf { it.address.equals(preferred, true) &&
+        it.start.receivedAtMillis >= (state.advertisementReceivedAtMillis ?: 0L) }
+    val broadcast = register?.start ?: packet
+    val broadcastText = broadcast?.let {
+        val value = "%.2f V".format(Locale.US, it.voltage)
+        "${tr("Startwert (Broadcast)", "Start value (broadcast)")} · $value · ${formatDate(it.receivedAtMillis)}"
+    } ?: tr("Noch kein Startwert im Broadcast", "No start value in broadcast yet")
 
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    Column(
-        Modifier.fillMaxSize().padding(pad).background(AppBlack)
-            .then(if (landscape) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        Box(Modifier.fillMaxWidth()) {
-            BatteryGauge(voltage, soc, batteryType?.let { batteryTypeName(it, german) } ?: tr("Blei-Säure", "Lead-acid"))
-            ParkingButton(preferred, german, Modifier.align(Alignment.TopEnd))
-        }
+    val details: @Composable () -> Unit = {
         Text("${tr("Letzte Messung", "Last measurement")}: ${updatedAt?.let(::formatDate) ?: "–"}", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Color.LightGray, fontSize = 12.sp)
         Text(
             overviewStatusName(status, german),
@@ -581,16 +605,56 @@ private fun VoltageScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Pad
             fontWeight = FontWeight.Bold,
             color = status?.let(::statusColor) ?: Color.LightGray,
         )
-        Text("${tr("Letzter Motorstart", "Last engine start")}: $lastCrankText", fontSize = 15.sp)
-        // Portrait uses all remaining space, including the removed broadcast details.
-        Box(Modifier.fillMaxWidth().then(if (landscape) Modifier.height(260.dp) else Modifier.weight(1f))) {
-            VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
+        if (curve != null) {
+            val value = "%.2f V".format(Locale.US, curve.crankVoltage)
+            val date = DateFormat.getDateInstance(DateFormat.SHORT).format(Date(curve.fetchedAtMillis))
+            Text("${tr("Kurve abgerufen", "Curve retrieved")} $date · $value · ${crankRatingName(curve.status, german)}",
+                fontSize = 13.sp)
+        }
+        Text(broadcastText, fontSize = 12.sp, color = Color.LightGray)
+        if (broadcast != null) {
+            val changed = register?.changedAt
+            val changeText = if (changed == null) tr("Noch keine Änderung des Startwerts beobachtet", "No voltage change observed yet")
+                else tr("Startwert geändert", "Start value changed") + " · " + formatDate(changed)
+            Text(changeText, fontSize = 12.sp, color = Color.LightGray)
+        }
+        if (curve == null && broadcast != null) {
+            Text(crankRatingName(broadcast.rating, german), fontSize = 13.sp)
+        }
+    }
+    val typeName = batteryType?.let { batteryTypeName(it, german) } ?: tr("Blei-Säure", "Lead-acid")
+    val body = Modifier.fillMaxSize().padding(pad).background(AppBlack).padding(horizontal = 12.dp, vertical = 6.dp)
+    if (landscape) {
+        Row(body, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                BatteryGauge(voltage, soc, typeName, minOf(maxHeight * 1.1f, maxWidth - 100.dp))
+                ParkingButton(preferred, german, Modifier.align(Alignment.TopEnd))
+            }
+            BoxWithConstraints(Modifier.weight(1.2f).fillMaxHeight()) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    details()
+                    Box(Modifier.fillMaxWidth().height((this@BoxWithConstraints.maxHeight - 104.dp).coerceAtLeast(116.dp))) {
+                        VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
+                    }
+                }
+            }
+        }
+    } else {
+        Column(body, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Box(Modifier.fillMaxWidth()) {
+                BatteryGauge(voltage, soc, typeName)
+                ParkingButton(preferred, german, Modifier.align(Alignment.TopEnd))
+            }
+            details()
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                VoltageTrendChart(voltagePoints.toList(), updatedAt, german)
+            }
         }
     }
 }
 
 @Composable
-private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String) {
+private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String, limit: androidx.compose.ui.unit.Dp = 270.dp) {
     val fraction = soc?.coerceIn(0, 100)?.div(100f)
     val yellow = Color(0xFFFFCA28)
     val socColor = when {
@@ -599,7 +663,8 @@ private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String) {
         else -> lerp(yellow, Good, (fraction - 0.5f) * 2f)
     }
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-        val diameter = minOf(270.dp, (maxWidth - 48.dp).coerceAtLeast(1.dp))
+        val diameter = minOf(limit, 270.dp, maxWidth - 48.dp).coerceAtLeast(1.dp)
+        val scale = (diameter.value / 270f).coerceIn(0.6f, 1f)
         // The 270-degree arc ends above the bottom of its bounding circle.
         val arcHeight = diameter * 0.8535534f + 18.dp * 0.1464466f
         Canvas(Modifier.width(diameter).height(arcHeight)) {
@@ -623,10 +688,10 @@ private fun BatteryGauge(voltage: Float?, soc: Int?, batteryType: String) {
         }
         Box(Modifier.height(arcHeight).padding(top = diameter - arcHeight), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(voltage?.let { "%.2f V".format(Locale.US, it) } ?: "--.-- V", fontSize = 33.sp, fontWeight = FontWeight.Bold)
-                Text(soc?.let { "$it % · SOC" } ?: "-- % · SOC", fontSize = 24.sp,
+                Text(voltage?.let { "%.2f V".format(Locale.US, it) } ?: "--.-- V", fontSize = (33 * scale).sp, fontWeight = FontWeight.Bold)
+                Text(soc?.let { "$it % · SOC" } ?: "-- % · SOC", fontSize = (24 * scale).sp,
                     color = socColor, fontWeight = FontWeight.Bold)
-                Text(batteryType, fontSize = 13.sp, color = Color.LightGray)
+                Text(batteryType, fontSize = (13 * scale).sp, color = Color.LightGray)
             }
         }
     }
@@ -741,7 +806,13 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
     val all by vm.crankHistory.collectAsState()
     val readPhase by vm.crankReadPhase.collectAsState()
     val stored = all.filter { it.deviceAddress.equals(vm.preferredAddress, ignoreCase = true) }.take(5)
+    val historyStart = remember(vm.preferredAddress, state.storedHistory) {
+        latestHistoryStart(state.storedHistory, vm.preferredAddress)
+    }
     val pager = rememberPagerState(pageCount = { stored.size.coerceAtLeast(1) })
+    LaunchedEffect(vm.preferredAddress, stored.firstOrNull()?.fetchedAtMillis) {
+        if (stored.isNotEmpty()) pager.scrollToPage(0)
+    }
     DisposableEffect(vm, vm.preferredAddress) {
         vm.onCrankScreenOpened()
         onDispose { vm.onCrankScreenClosed() }
@@ -754,29 +825,38 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
             if (readPhase in listOf(CrankReadPhase.WAITING, CrankReadPhase.CONNECTING)) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            // Opening this tab never starts a GATT request. Missing E6 results
-            // are normal: retain and display locally saved curves without errors.
+            historyStart?.let { point ->
+                val label = if (german) "Letzter Start laut History" else "Latest start in history"
+                val value = "%.2f V".format(Locale.US, point.secondaryRaw / 100f)
+                Text("$label · $value · ≈ ${formatDate(point.timeMillis)}", color = Accent, fontSize = 13.sp)
+            }
+            state.crankFailureDetail?.takeIf { state.deviceAddress.equals(vm.preferredAddress, true) }?.let { detail ->
+                Text(if (german) detail else "Could not read the cranking curve.",
+                    color = Warn, fontSize = 13.sp)
+            }
             if (stored.isEmpty()) {
                 CrankHelpButton(german, Modifier.align(Alignment.End))
                 Text(if (german) "Noch keine Startkurven gespeichert." else "No cranking curves saved yet.", color = Color.LightGray)
             } else {
                 HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { index ->
                     val item = stored[index]
-                    Column(Modifier.fillMaxSize().then(if (landscape) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(formatDate(item.fetchedAtMillis), color = Color.LightGray, fontSize = 15.sp)
+                    val summary: @Composable () -> Unit = {
+                        val fetched = if (german) "Kurve abgerufen" else "Curve retrieved"
+                        Text("$fetched · ${formatDate(item.fetchedAtMillis)}", color = Color.LightGray, fontSize = 13.sp)
                         Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth()) {
                             Box(Modifier.fillMaxWidth()) {
-                                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Column(Modifier.fillMaxWidth().padding(if (landscape) 6.dp else 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(if (german) "Startspannung" else "Cranking voltage", color = Color.LightGray)
-                                    Text("%.2f V".format(Locale.US, item.crankVoltage), fontSize = 38.sp, fontWeight = FontWeight.Bold)
+                                    Text("%.2f V".format(Locale.US, item.crankVoltage), fontSize = if (landscape) 28.sp else 38.sp, fontWeight = FontWeight.Bold)
                                     Text(crankRatingName(item.status, german), color = if (item.status == 1) Good else Warn, fontWeight = FontWeight.Bold)
                                     CrankVoltageRange(item.crankVoltage, german)
                                 }
                                 CrankHelpButton(german, Modifier.align(Alignment.TopEnd).padding(6.dp))
                             }
                         }
-                        Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = Modifier.fillMaxWidth().then(if (landscape) Modifier.height(240.dp) else Modifier.weight(1f))) {
+                    }
+                    val plot: @Composable (Modifier) -> Unit = { bounds ->
+                        Card(colors = CardDefaults.cardColors(containerColor = Panel), modifier = bounds) {
                             Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(if (german) "Spannungsverlauf" else "Voltage curve", fontWeight = FontWeight.SemiBold)
                                 CrankingVoltageChart(item.curve, Modifier.weight(1f).fillMaxWidth())
@@ -784,9 +864,20 @@ private fun CrankScreen(state: BatteryMonitorState, vm: Bm2ViewModel, pad: Paddi
                             }
                         }
                     }
+                    if (landscape) {
+                        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { summary() }
+                            plot(Modifier.weight(1.2f).fillMaxHeight())
+                        }
+                    } else {
+                        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            summary()
+                            plot(Modifier.fillMaxWidth().weight(1f))
+                        }
+                    }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    repeat(5) { index ->
+                    repeat(stored.size) { index ->
                         Box(Modifier.padding(horizontal = 7.dp, vertical = 6.dp).size(if (pager.currentPage == index) 11.dp else 8.dp)
                             .background(if (index < stored.size && pager.currentPage == index) Accent else Panel2, androidx.compose.foundation.shape.CircleShape))
                     }

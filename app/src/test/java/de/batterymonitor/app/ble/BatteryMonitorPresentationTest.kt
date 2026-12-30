@@ -208,4 +208,27 @@ class BatteryMonitorPresentationTest {
         assertFalse(state.hasActiveGattConnection(otherAddress))
     }
 
+
+    @Test fun changingStartRegisterUpdatesEvenWhenBatteryVoltageStaysConstant() {
+        val adv = advertisement(12.84f).copy(savedCrankVoltage = 13.38f, crankStatus = 1)
+        val before = BatteryMonitorState().forDevice(address).withAdvertisement(address, adv, 1000L)
+        val changed = adv.copy(savedCrankVoltage = 9.77f, crankStatus = 2)
+        val after = before.withAdvertisement(address, changed, 2000L)
+            .withAdvertisement(address, adv, 1500L)
+            .withAdvertisement(otherAddress, adv, 3000L)
+        assertEquals(DisplayBroadcastStart(9.77f, 2, 2000L), after.broadcastSavedStart(address))
+        assertEquals(12.84f, after.latestMeasurement(address)!!.voltage, 0.001f)
+    }
+
+    @Test fun newerReceptionDoesNotDateOrReplaceAnIndependentCurve() {
+        val curve = de.batterymonitor.app.StoredCrankTest(
+            1000L, address, 1, 9.77f, 1, listOf(12f, 9f), 9f, "sample")
+        val curves = listOf(curve.copy(deviceAddress = otherAddress, fetchedAtMillis = 3000L),
+            curve.copy(fetchedAtMillis = 900L), curve)
+        val adv = advertisement(12.84f).copy(savedCrankVoltage = 13.38f, crankStatus = 1)
+        val state = BatteryMonitorState().forDevice(address).withAdvertisement(address, adv, 2000L)
+        assertEquals(curve, latestSavedCurve(address.lowercase(), curves))
+        assertNull(latestSavedCurve(null, curves))
+        assertEquals(DisplayBroadcastStart(13.38f, 1, 2000L), state.broadcastSavedStart(address))
+    }
 }

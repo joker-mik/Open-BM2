@@ -233,3 +233,34 @@ internal fun findHistoryOverlap(
     // new generation than to silently attach samples to the wrong timestamp.
     return best.singleOrNull()
 }
+
+// E7 counts physical slots, including empty ones. Check the newest 32 old
+// slots as well as the new prefix. A full ring can advance at constant count.
+private const val CHECK_SLOTS = 32
+internal fun historyDownloadCount(total: Int, meta: HistoryGenerationMeta?, now: Long): Int {
+    val old = meta?.lastDeviceCount ?: return total
+    if (old <= CHECK_SLOTS || old > total || total >= 25_200) return total
+    val elapsed = now - meta.lastSyncAtMillis
+    val delta = total - old
+    if (elapsed < 0 || elapsed / HISTORY_SLOT_MILLIS > delta + 2L) return total
+    return delta + CHECK_SLOTS
+}
+
+internal class HistoryPrefixMismatch : Exception()
+
+/** Never let a short response start a new generation or update slot counts
+ * unless the entire expected overlap matches in this database transaction. */
+internal fun verifiedHistoryPrefix(
+    incoming: List<HistorySample>, existing: List<StoredHistoryPoint>,
+    meta: HistoryGenerationMeta?, total: Int, requested: Int,
+): Boolean {
+    val old = meta?.lastDeviceCount ?: return false
+    val delta = total - old
+    if (delta < 0 || requested != delta + CHECK_SLOTS || existing.size < CHECK_SLOTS ||
+        incoming.size != requested || incoming.indices.any { incoming[it].slotIndex != it }) return false
+    val head = existing.first().slotKeyMillis
+    return (0 until CHECK_SLOTS).all { i ->
+        existing[i].rawValue == incoming[delta + i].rawValue &&
+            head - existing[i].slotKeyMillis == i * HISTORY_SLOT_MILLIS
+    }
+}

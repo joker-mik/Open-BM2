@@ -228,4 +228,31 @@ class HistorySyncLogicTest {
         assertEquals(2, unverified.samplesToInsert.size)
     }
 
+
+    @Test fun downloadOnlyTheNewPrefixWithAComparisonWindow() {
+        val old = HistoryGenerationMeta(1, 12000, 1_000L)
+        assertEquals(35, historyDownloadCount(12003, old, 361_000L))
+        assertEquals(32, historyDownloadCount(12000, old, 1_100L))
+        assertEquals(12003, historyDownloadCount(12003, null, 361_000L))
+        assertEquals(12003, historyDownloadCount(12003, old.copy(lastDeviceCount = null), 361_000L))
+        assertEquals(1000, historyDownloadCount(1000, old, 361_000L))
+        assertEquals(12000, historyDownloadCount(12000, old, 600_000L))
+        assertEquals(25200, historyDownloadCount(25200, old, 361_000L))
+    }
+
+    @Test fun verifyAllOldWordsAndSlotPositionsBeforeCommittingAPrefix() {
+        val meta = HistoryGenerationMeta(1, 12000, 1_000L)
+        val old = List(50) { stored(it, 100L + it) }
+        val fresh = List(35) { sample(it, 97L + it) }
+        assertTrue(verifiedHistoryPrefix(fresh, old, meta, 12003, 35))
+        val plan = planHistoryMerge(fresh, old, meta, 12003, 2_000_000L)
+        assertEquals(3, plan.samplesToInsert.size)
+        assertFalse(plan.newGeneration)
+        assertFalse(verifiedHistoryPrefix(fresh.dropLast(1), old, meta, 12003, 35))
+        assertFalse(verifiedHistoryPrefix(fresh.dropLast(1) + sample(34, 1L), old, meta, 12003, 35))
+        assertFalse(verifiedHistoryPrefix(fresh, old.drop(1), meta, 12003, 35))
+        assertFalse(verifiedHistoryPrefix(fresh, old, meta, 12004, 35))
+        assertFalse(verifiedHistoryPrefix(fresh, old.take(31), meta, 12003, 35))
+        assertFalse(verifiedHistoryPrefix(fresh, old, null, 12003, 35))
+    }
 }

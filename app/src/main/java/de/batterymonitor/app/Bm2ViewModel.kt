@@ -124,6 +124,9 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     val voltageTrends = _voltageTrends.asStateFlow()
     private var trendAddress: String? = null
 
+    private val _startObservation = MutableStateFlow<de.batterymonitor.app.background.StartObservation?>(null)
+    internal val startObservation = _startObservation.asStateFlow()
+
     private val backgroundListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == BackgroundScanReceiver.KEY_SNAPSHOT_REVISION || key == "time") publishBackgroundSnapshot()
         if (key == BackgroundScanReceiver.KEY_HISTORY_SYNC_REVISION) client.refreshStoredHistory()
@@ -231,7 +234,6 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
                     s.advertisementAddress.equals(preferredAddress, ignoreCase = true)
                 ) {
                     val adv = s.advertisement
-                    BackgroundScanReceiver.storeSnapshot(application, requireNotNull(s.advertisementAddress), adv, s.advertisementReceivedAtMillis)
                     val advAddress = requireNotNull(s.advertisementAddress)
                     CrankAutoReadPreferences.observe(getApplication(), advAddress, adv,
                         s.advertisementReceivedAtMillis)
@@ -359,6 +361,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
     fun onUiStarted() {
         val enteringForeground = !uiVisible
         uiVisible = true
+        _crankHistory.value = loadCrankHistory()
         client.refreshStoredHistory()
         BackgroundBleMonitor.setUiVisible(getApplication(), true)
         client.refreshBluetoothAvailability()
@@ -377,14 +380,14 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onUiStopped() {
         uiVisible = false
-        cancelCrankRead()
+        // A requested E6 can disappear from the monitor after this one read.
+        // Leave the bounded reader and its lease intact across screen lock.
+        val reading = autoHistoryAddress != null || (crankReadAddress != null && state.value.crankLoading)
+        if (!reading) cancelCrankRead()
         cancelAlarmProbe()
-        if (autoHistoryAddress != null) finishAutoHistorySync(successful = false)
         BackgroundBleMonitor.setUiVisible(getApplication(), false)
         cancelBatterySave()
-        // Im Hintergrund kein dauerhaftes GATT: sonst würde das BM2 nicht mehr
-        // advertis-en und die passiven Warnungen hätten keine Datenquelle.
-        if (state.value.connected || state.value.connecting) client.disconnect()
+        if (!reading && (state.value.connected || state.value.connecting)) client.disconnect()
         client.stopScan()
         BackgroundBleMonitor.startForKnownDevices(getApplication())
     }
@@ -711,7 +714,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         val settingsReadOwnsConnection = settingsPage != SettingsPage.NONE && settingsReadGeneration == generation
         val pendingReadFinished = !snapshot.historyLoading && !snapshot.crankLoading &&
             !snapshot.firmwareLoading && !snapshot.batteryConfigLoading
-        if (keepSettings && settingsPage != SettingsPage.NONE &&
+        if (uiVisible && keepSettings && settingsPage != SettingsPage.NONE &&
             (settingsReadOwnsConnection || pendingReadFinished)) {
             settingsConnectionOwned = true
             return
@@ -719,7 +722,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
         if (snapshot.canReleasePassiveGatt(
                 address, generation,
                 batterySaving = _batterySaveInProgress.value,
-                settingsActive = keepSettings && settingsReadOwnsConnection,
+                settingsActive = uiVisible && keepSettings && settingsReadOwnsConnection,
             )) disconnect()
     }
 
@@ -1222,6 +1225,7 @@ class Bm2ViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun publishBackgroundSnapshot() {
         val preferred = preferredAddress ?: return
+        _startObservation.value = BackgroundScanReceiver.loadStart(getApplication(), preferred)
         val snapshot = BackgroundScanReceiver.loadSnapshot(getApplication(), preferred) ?: return
         val adv = snapshot.advertisement
         client.applyBackgroundAdvertisement(snapshot.address, adv, snapshot.receivedAtMillis)

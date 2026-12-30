@@ -14,6 +14,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanCallback
+import de.batterymonitor.app.BroadcastDebug
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -25,10 +26,13 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import de.batterymonitor.app.HistoryStore
+import de.batterymonitor.app.historyDownloadCount
+import de.batterymonitor.app.HistoryPrefixMismatch
 import de.batterymonitor.app.historyOemAnchorMillis
 import de.batterymonitor.app.historySocCurveForBatteryType
 import de.batterymonitor.app.HistorySyncMode
 import de.batterymonitor.app.CrankStore
+import de.batterymonitor.app.background.BackgroundScanReceiver
 import de.batterymonitor.app.background.CrankAutoReadPreferences
 import de.batterymonitor.app.background.ChargeAlarmLog
 import de.batterymonitor.app.background.BackgroundAlertEvaluator
@@ -48,7 +52,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.asStateFlow
-import java.io.ByteArrayOutputStream
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -159,7 +162,7 @@ class BatteryMonitorBleClient(private val context: Context) {
     private var historyCoverageAtMillis: Long = 0L
     private var pendingHistoryAfterBatteryConfig: Int? = null
     private var enrichHistoryStartDetails = true
-    private val historyBuffer = ByteArrayOutputStream()
+    private val historyBuffer = HistoryBuffer()
     private var crankTransfer: CrankTransfer? = null
     private val crankMode: Boolean get() = crankTransfer != null
     private var crankTimeout: Runnable? = null
@@ -220,7 +223,6 @@ class BatteryMonitorBleClient(private val context: Context) {
 
         val device = result.device
         val raw = result.scanRecord?.bytes
-        val adv = raw?.let { ReAdvertising.parse(it, device.address) }
         val advertisedName = result.scanRecord?.deviceName
         val systemName = runCatching { device.name }.getOrNull()
         val rawName = advertisedName ?: systemName
@@ -236,12 +238,24 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
         val selectedAddress = context.getSharedPreferences(USER_PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_PREFERRED_DEVICE_ADDRESS, null)
-        val acceptedAdv = adv?.takeIf {
-            isBm2 && (
-                matchesTarget ||
-                    selectedAddress?.equals(device.address, ignoreCase = true) == true
-            )
+        // A manufacturer frame can arrive without a scan-response name.
+        // Discovery still filters new devices by name. A known monitor's
+        // selected address is sufficient for its decoded measurements.
+        val selected = selectedAddress.equals(device.address, ignoreCase = true)
+        val elapsed = SystemClock.elapsedRealtimeNanos()
+        val receivedAt = scanObservationTimeMillis(result.timestampNanos, elapsed, System.currentTimeMillis())
+        var startOnly = false
+        val adv = raw?.let { packet ->
+            ReAdvertising.parse(packet, device.address) { register ->
+                if (selected && result.timestampNanos in 1L..elapsed) {
+                    startOnly = true
+                    BackgroundScanReceiver.storeStartOnly(context, device.address, register, receivedAt, result.timestampNanos)
+                }
+            }
         }
+        if (selected && raw != null) BroadcastDebug.record(device.address, raw, receivedAt, result.timestampNanos,
+            result.rssi, "Scan", if (adv != null) "OK" else if (startOnly) "Start only" else "Rejected / no BM2")
+        val acceptedAdv = adv?.takeIf { matchesTarget || selected }
         val displayName = rawName?.takeIf { it.isNotBlank() }
             ?: if (isBm2) "BM2" else "Unbenanntes BLE-Gerät"
         val existing = old.devices.firstOrNull { it.address.equals(device.address, ignoreCase = true) }
@@ -249,7 +263,6 @@ class BatteryMonitorBleClient(private val context: Context) {
         // decoded for this address, keep it if a later scan result contains only
         // the name (or an undecodable packet). This prevents the card from
         // flickering between "battery type known" and "unknown".
-        val receivedAt = scanObservationTimeMillis(result.timestampNanos, SystemClock.elapsedRealtimeNanos(), System.currentTimeMillis())
         if (acceptedAdv != null && device.address.equals(selectedAddress, true)) {
             ParkingLocation.onSample(context, device.address, acceptedAdv.status, receivedAt)
             // Do not depend on the ViewModel's conflated StateFlow collector:
@@ -290,6 +303,12 @@ class BatteryMonitorBleClient(private val context: Context) {
             lastSeenAtMillis = if (matchesTarget || selectedAddress?.equals(device.address, true) == true) maxOf(old.lastSeenAtMillis ?: 0L, receivedAt) else withSample.lastSeenAtMillis,
             statusText = status,
         )
+        // Save directly from the scan callback. A conflated UI collector can
+        // skip a frame and cannot recover its original monotonic timestamp.
+        if (selected && acceptedAdv != null && withSample !== old) {
+            BackgroundScanReceiver.storeSnapshot(context, device.address, acceptedAdv, receivedAt,
+                result.timestampNanos.takeIf { it in 1L..SystemClock.elapsedRealtimeNanos() })
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -651,10 +670,11 @@ class BatteryMonitorBleClient(private val context: Context) {
         historyRequestStartedElapsedNanos = null
         historyRequestConnectionGeneration = null
         historyEstimatedAnchorMillis = null
+        runCatching { gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
         beginBatteryConfig("Lese E8/E9 für History-SOC …")
         awaitingBatteryReadback = true
         _state.value = _state.value.copy(
-            historyLoading = true,
+            historyLoading = true, historyRequestedCount = null, historyReceivedBytes = 0,
             statusText = "Lese Batteriekennlinie für History-SOC …",
         )
         if (!send(Bm2Protocol.cmdBatteryType)) {
@@ -1073,7 +1093,7 @@ class BatteryMonitorBleClient(private val context: Context) {
 
     private fun handleNotification(encrypted: ByteArray, receivedAtMillis: Long, observedElapsedNanos: Long) {
         val plain = runCatching { Bm2Protocol.decrypt(encrypted) }.getOrNull() ?: return
-        _state.value = _state.value.copy(lastSeenAtMillis = maxOf(_state.value.lastSeenAtMillis ?: 0L, receivedAtMillis))
+        if (!historyMode) _state.value = _state.value.copy(lastSeenAtMillis = maxOf(_state.value.lastSeenAtMillis ?: 0L, receivedAtMillis))
         val transfer = crankTransfer
         val live = if (transfer != null) {
             when (val update = transfer.receive(plain, observedElapsedNanos, _state.value.connectionGeneration)) {
@@ -1118,7 +1138,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         }
 
         // An unsolicited or cancelled E6 reply never completes a later request.
-        if (plain.indexOfSequence(CRANK_START) >= 0) return
+        if (!historyMode && plain.indexOfSequence(CRANK_START) >= 0) return
 
         if (_state.value.chargePhase == 1 && Bm2Protocol.isChargeStage1Ack(plain)) {
             _state.value = _state.value.copy(
@@ -1251,7 +1271,13 @@ class BatteryMonitorBleClient(private val context: Context) {
             pendingHistoryRequest = null
             if (pending != null) {
                 if (count > 0) {
-                    requestHistory(if (pending == ALL_HISTORY) count else pending.coerceIn(1, count), receivedAtMillis)
+                    val requested = if (pending == ALL_HISTORY) {
+                        val meta = _state.value.deviceAddress?.let { address ->
+                            runCatching { historyStore.latestGenerationMeta(address) }.getOrNull()
+                        }
+                        historyDownloadCount(count, meta, receivedAtMillis)
+                    } else pending.coerceIn(1, count)
+                    requestHistory(requested, receivedAtMillis, pending == ALL_HISTORY && requested < count)
                 } else {
                     recordEmptyHistorySync(count)
                 }
@@ -1263,14 +1289,22 @@ class BatteryMonitorBleClient(private val context: Context) {
             val startedAt = historyRequestStartedElapsedNanos
             if (!historyMode || startedAt == null || observedElapsedNanos < startedAt ||
                 historyRequestConnectionGeneration != _state.value.connectionGeneration) return
-            historyBuffer.write(plain)
+            if (historyBuffer.size() + plain.size > MAX_HISTORY_TRANSFER_BYTES) {
+                abortHistory("History abgebrochen: Transfer zu groß")
+                return
+            }
+            val frame = historyBuffer.append(plain)
+            if (frame != null) {
+                finishHistory(frame)
+                return
+            }
             val received = historyBuffer.size()
-            _state.value = _state.value.copy(historyLoading = true, historyReceivedBytes = received, statusText = "History: $received Byte empfangen")
-            if (received > MAX_HISTORY_TRANSFER_BYTES) { abortHistory("History abgebrochen: Transfer zu groß"); return }
-            val all = historyBuffer.toByteArray()
-            // Recognize the original three-byte terminator after the actual
-            // header. A missing/nonstandard footer length must not block E3.
-            if (Bm2Protocol.hasHistoryTerminator(all)) finishHistory(all)
+            val current = _state.value
+            val percent = historyPercent(received, current.historyRequestedCount)
+            if (percent != historyPercent(current.historyReceivedBytes, current.historyRequestedCount)) {
+                _state.value = current.copy(historyReceivedBytes = received, statusText = "History: $percent %",
+                    lastSeenAtMillis = maxOf(current.lastSeenAtMillis ?: 0L, receivedAtMillis))
+            }
         }
     }
 
@@ -1379,7 +1413,11 @@ class BatteryMonitorBleClient(private val context: Context) {
         )
     }
 
-    private fun requestHistory(count: Int, e7ReceivedAtMillis: Long) {
+    private var incrementalHistory = false
+
+    private fun requestHistory(count: Int, e7ReceivedAtMillis: Long, incremental: Boolean = false) {
+        incrementalHistory = incremental
+        Log.d("BatteryMonitor", "History E3 request=$count available=${_state.value.historyCount} incremental=$incremental")
         val safe = count.coerceIn(1, 0xFFFFFF); historyMode = true; historyBuffer.reset()
         historyEstimatedAnchorMillis = historyOemAnchorMillis(e7ReceivedAtMillis)
         historyRequestStartedElapsedNanos = SystemClock.elapsedRealtimeNanos()
@@ -1395,7 +1433,14 @@ class BatteryMonitorBleClient(private val context: Context) {
             abortHistory("History-Abrufanzahl fehlt")
             return
         }
+        fun retryFull(): Boolean {
+            if (!incrementalHistory) return false
+            val total = _state.value.historyCount ?: return false
+            requestHistory(total, historyEstimatedAnchorMillis ?: System.currentTimeMillis())
+            return true
+        }
         val parsed = Bm2Protocol.parseHistoryTransfer(raw, expectedSlotCount = requested) ?: run {
+            if (retryFull()) return
             Log.w("BatteryMonitor", "E3 framing rejected: requested=$requested, receivedBytes=${raw.size}")
             abortHistory("History-Antwort fehlerhaft: Start-/Endrahmen oder zusätzlicher Header")
             return
@@ -1422,7 +1467,7 @@ class BatteryMonitorBleClient(private val context: Context) {
         // E7 is a snapshot. A partial or mismatching E3 must not make
         // a reliable count delta out of an unverified number of slots.
         val deviceCount = current.historyCount?.takeIf {
-            it == requested && parsed.trailingBytes == 0 &&
+            (it == requested || incrementalHistory) && parsed.trailingBytes == 0 &&
                 parsed.rawPayloadBytes / 4 == requested
         }
         val anchor = historyEstimatedAnchorMillis?.coerceAtMost(now) ?: historyOemAnchorMillis(now)
@@ -1436,8 +1481,10 @@ class BatteryMonitorBleClient(private val context: Context) {
                 socCurve = curve,
                 socCurveReadAtMillis = curveReadAt,
                 estimatedAnchorMillis = anchor,
+                prefixSlots = requested.takeIf { incrementalHistory },
             )
         }.getOrElse {
+            if (it is HistoryPrefixMismatch && retryFull()) return
             abortHistory("History konnte lokal nicht gespeichert werden")
             return
         }

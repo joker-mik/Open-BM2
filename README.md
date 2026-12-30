@@ -66,6 +66,19 @@ Background location permission is requested separately to allow detection of
 known BM2 monitors even while the app is closed. Granting it is optional;
 without it, background monitoring is limited.
 
+With a selected monitor and background location granted, opening the app
+starts a foreground service with an ongoing Bluetooth notification. It keeps
+listening for filtered advertisements while the screen is locked. The app
+opens GATT connections for individual reads and releases them afterwards.
+Parking still requires the parking switch and a fresh location fix.
+Android or manufacturer power management can interrupt reception.
+
+During a history download the toolbar shows the approximate percentage of
+requested slots received. The app reports completion after saving the result.
+The cranking screen distinguishes the estimated start time from history
+from the time a curve was retrieved. A history event alone cannot recreate
+a missing curve.
+
 Location permission for BLE scanning does not mean that Open-BM2 records a
 GPS route. Actual geographical coordinates are accessed only for the parking
 feature described below.
@@ -147,6 +160,23 @@ A separate charging warning can evaluate fresh F5 activity at least
 See [current synchronization behavior](docs/features/history-auto-update.md)
 and [measurement/implementation cross-check (alpha76)](docs/audits/2026-12-08-alpha76-sync-check/README.md).
 
+### Broadcast debug
+
+Open **Broadcast debug** in the drawer and tap **Record**. The app keeps the
+latest 100 packets for the selected device in memory until cleared or the
+process exits. Pause before copying. The output includes device identifiers,
+the scan record, manufacturer bytes, decoded fields and the parser result.
+A rejected packet can still show candidate bytes for inspection. Recording
+uses the existing scan and does not open a connection.
+
+### History transfer
+
+After a verified sync, the app requests the E7 count increase plus 32 previous
+slots. It checks the raw words and slot positions against local data before
+committing. An unknown baseline, a suspected reset or wrap, an implausible
+time gap or a failed comparison triggers a full download. A fresh installation
+therefore needs one full read. The percentage refers to the current request.
+
 ## Technical details
 
 - Android 8.0 and later (minSdk 26); Android 16 target (targetSdk 36).
@@ -194,8 +224,10 @@ buffer wrap and motor-running inference remain open.
 
 Electrical charging activity is not a reliable proof of physical engine
 operation. The 30-second charging warning is an app heuristic, not a direct
-motion or alternator diagnosis. The overview's last engine start value
-denotes the BM2's last advertised saved start value, not the curve minimum.
+motion or alternator diagnosis. The overview shows the E6 header voltage with its curve retrieval date
+and the BM2's advertised start register with its own reception time. A new
+advertisement may repeat an older register. Neither timestamp establishes
+when the engine started. The minimum of the waveform is a separate value.
 
 Earlier Android background reception, retained readings and device-control
 changes are documented in [the reliability notes](docs/APP_RELIABILITY_2026-10-21.md).

@@ -135,8 +135,10 @@ internal fun HistoryChartScreen(
         java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM, locale).format(Date(it))
     } ?: tr("Noch kein erfolgreicher Abruf", "No completed sync yet")
     val recordedDays = remember(points, zone) { historyRecordedDays(points, zone) }
-    val weakStartDays = remember(state.storedHistory, zone) {
-        historyWeakStartDays(state.storedHistory, zone)
+    val weakStartDays = remember(state.storedHistory, zone, address, state.deviceAddress) {
+        if (address != null && state.deviceAddress.equals(address, true))
+            historyWeakStartDays(state.storedHistory.filter { it.deviceAddress.equals(address, true) }, zone)
+        else emptySet()
     }
 
     var days by rememberSaveable(address) { mutableIntStateOf(1) }
@@ -186,7 +188,7 @@ internal fun HistoryChartScreen(
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 4.dp)) {
             if (maxWidth > maxHeight && maxWidth >= 540.dp) {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) { controls() }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { controls() }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         chart(Modifier.fillMaxWidth().weight(1f))
                     }
@@ -418,8 +420,16 @@ private fun HistoryPlot(
             selectedPoint?.let { point ->
                 val x = xFor(point.timeMillis)
                 drawLine(HistoryCursor, Offset(x, top), Offset(x, bottom), 1.5.dp.toPx())
-                if (showVoltage) drawCircle(HistoryCursor, 4.5.dp.toPx(), Offset(x, voltageY(point.voltage)))
-                if (showSoc) drawCircle(HistoryCursor, 4.5.dp.toPx(), Offset(x, socY(point.soc)))
+                if (showVoltage) {
+                    val center = Offset(x, voltageY(point.voltage))
+                    drawCircle(Color.Black, 5.5.dp.toPx(), center)
+                    drawCircle(HistoryVoltage, 4.5.dp.toPx(), center)
+                }
+                if (showSoc) {
+                    val center = Offset(x, socY(point.soc))
+                    drawCircle(Color.Black, 5.5.dp.toPx(), center)
+                    drawCircle(HistorySoc, 4.5.dp.toPx(), center)
+                }
             }
         }
 
@@ -571,7 +581,7 @@ private fun HistoryStartDateDialog(
                                 Spacer(Modifier.weight(1f).height(48.dp))
                             } else {
                                 val hasRecords = day in recordedDays
-                                val hasWeakStart = day in weakStartDays
+                                val hasWeakStart = hasRecords && day in weakStartDays
                                 val isSelected = day == selectedDay
                                 Column(
                                     Modifier
@@ -579,13 +589,13 @@ private fun HistoryStartDateDialog(
                                         .heightIn(min = 48.dp)
                                         .padding(2.dp)
                                         .background(
-                                            if (isSelected) HistoryAccent else Color.Transparent,
+                                            if (isSelected) HistoryAccent.copy(alpha = 0.20f) else Color.Transparent,
                                             RoundedCornerShape(10.dp),
                                         )
                                         .then(
-                                            if (day == today) Modifier.border(
+                                            if (isSelected || day == today) Modifier.border(
                                                 1.dp,
-                                                HistoryAccent.copy(alpha = 0.65f),
+                                                if (isSelected) HistoryAccent else HistoryAccent.copy(alpha = 0.45f),
                                                 RoundedCornerShape(10.dp),
                                             ) else Modifier,
                                         )
@@ -612,7 +622,7 @@ private fun HistoryStartDateDialog(
                                         day.dayOfMonth.toString(),
                                         fontSize = 15.sp,
                                         fontWeight = if (hasRecords) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isSelected) Color.Black else Color.White,
+                                        color = Color.White,
                                     )
                                     Spacer(Modifier.height(3.dp))
                                     Box(
@@ -620,7 +630,6 @@ private fun HistoryStartDateDialog(
                                             when {
                                                 hasWeakStart -> Color(0xFFFF3B30)
                                                 !hasRecords -> Color.Transparent
-                                                isSelected -> Color.Black
                                                 else -> HistoryAccent
                                             },
                                             CircleShape,
